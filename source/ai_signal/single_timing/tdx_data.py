@@ -24,7 +24,8 @@ class BarRecord:
 
 
 def fetch_tdx_bars(codes: Iterable[str], *, market: int = 0, category: int = 4,
-                   count: int = 800, host: str = "119.147.212.81", port: int = 7709) -> list[BarRecord]:
+                   count: int = 800, host: str = "119.147.212.81", port: int = 7709,
+                   retries: int = 2) -> list[BarRecord]:
     """Fetch bars from TongDaXin through optional pytdx dependency.
 
     category=4 is daily; use category=7 for one-minute data when the server supports it.
@@ -33,24 +34,32 @@ def fetch_tdx_bars(codes: Iterable[str], *, market: int = 0, category: int = 4,
         from pytdx.hq import TdxHq_API
     except ImportError as exc:
         raise RuntimeError("TDX access requires: pip install pytdx") from exc
-    api = TdxHq_API()
-    try:
-        connected = api.connect(host, port, time_out=5)
-    except TypeError:  # older pytdx releases
-        connected = api.connect(host, port)
-    if not connected:
-        raise ConnectionError(f"cannot connect to TDX server {host}:{port}")
-    try:
-        result: list[BarRecord] = []
-        for code in codes:
-            rows = api.get_security_bars(category, market, code, 0, count) or []
-            for row in rows:
-                ts = datetime.strptime(str(row["datetime"]), "%Y-%m-%d %H:%M")
-                result.append(BarRecord(code, ts, float(row["open"]), float(row["high"]),
-                                        float(row["low"]), float(row["close"]), float(row["vol"])))
-        return result
-    finally:
-        api.disconnect()
+    errors: list[str] = []
+    for attempt in range(max(1, retries + 1)):
+        api = TdxHq_API()
+        try:
+            try:
+                connected = api.connect(host, port, time_out=5)
+            except TypeError:  # older pytdx releases
+                connected = api.connect(host, port)
+            if not connected:
+                raise ConnectionError("connect returned false")
+            result: list[BarRecord] = []
+            for code in codes:
+                rows = api.get_security_bars(category, market, code, 0, count) or []
+                for row in rows:
+                    ts = datetime.strptime(str(row["datetime"]), "%Y-%m-%d %H:%M")
+                    result.append(BarRecord(code, ts, float(row["open"]), float(row["high"]),
+                                            float(row["low"]), float(row["close"]), float(row["vol"])))
+            return result
+        except Exception as exc:
+            errors.append(f"attempt {attempt + 1}: {type(exc).__name__}: {exc}")
+        finally:
+            try:
+                api.disconnect()
+            except Exception:
+                pass
+    raise ConnectionError(f"TDX server {host}:{port} unavailable; " + " | ".join(errors))
 
 
 def write_csv(rows: Iterable[BarRecord], path: str | Path) -> None:
