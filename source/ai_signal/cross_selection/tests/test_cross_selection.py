@@ -1,4 +1,5 @@
 import json
+import math
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -48,3 +49,11 @@ class CrossSelectionTests(unittest.TestCase):
             (p / "metrics.json").write_text(json.dumps({"publishable": True}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 ModelRegistry(d).publish("lgbm_cross", "v1")
+
+    def test_invalid_tick_and_unknown_code_are_rejected(self):
+        ts = datetime.now(timezone.utc)
+        with self.assertRaises(ValueError):
+            Tick("A", ts, math.nan)
+        runtime = CrossSelectionRuntime(["A"], CrossSelectionPredictor())
+        with self.assertRaises(ValueError):
+            runtime.on_tick(Tick("B", ts, 10))

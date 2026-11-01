@@ -20,7 +20,11 @@ class SingleTimingRuntime:
         self.signal_generator = signal_generator or SignalGenerator()
 
     def on_tick(self, tick: Tick) -> list[Signal]:
-        snapshot = self.engines[tick.code].on_tick(tick)
+        try:
+            engine = self.engines[tick.code]
+        except KeyError as exc:
+            raise ValueError(f"unknown timing code: {tick.code}") from exc
+        snapshot = engine.on_tick(tick)
         score, confidence, direction = self.predictor.predict(snapshot)
         signal = self.signal_generator.generate(Prediction(
             "timing", tick.code, snapshot.ts, score, confidence, direction, self.model_version))

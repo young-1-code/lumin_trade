@@ -24,8 +24,10 @@ class Tick:
     ask_volume: float = 0.0
 
     def __post_init__(self) -> None:
-        if not self.code or self.price <= 0 or self.volume < 0:
+        if not self.code or not isfinite(self.price) or not isfinite(self.volume) or self.price <= 0 or self.volume < 0:
             raise ValueError("invalid tick")
+        if any(not isfinite(value) or value < 0 for value in (self.bid_volume, self.ask_volume)):
+            raise ValueError("invalid tick quote volume")
         object.__setattr__(self, "ts", ensure_utc(self.ts))
 
 
@@ -41,12 +43,14 @@ class Bar:
     volume: float
 
     def __post_init__(self) -> None:
-        if self.end <= self.start or min(self.open, self.high, self.low, self.close) <= 0:
+        start, end = ensure_utc(self.start), ensure_utc(self.end)
+        prices = (self.open, self.high, self.low, self.close)
+        if end <= start or any(not isfinite(value) for value in (*prices, self.volume)) or min(prices) <= 0 or self.volume < 0:
             raise ValueError("invalid bar")
         if self.high < max(self.open, self.close) or self.low > min(self.open, self.close):
             raise ValueError("bar high/low does not contain open/close")
-        object.__setattr__(self, "start", ensure_utc(self.start))
-        object.__setattr__(self, "end", ensure_utc(self.end))
+        object.__setattr__(self, "start", start)
+        object.__setattr__(self, "end", end)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +59,13 @@ class FeatureSnapshot:
     ts: datetime
     values: Mapping[str, float]
     bars: tuple[Bar, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.code:
+            raise ValueError("feature snapshot code is required")
+        object.__setattr__(self, "ts", ensure_utc(self.ts))
+        if any(not isfinite(float(value)) for value in self.values.values()):
+            raise ValueError("feature snapshot contains non-finite value")
 
 
 @dataclass(frozen=True, slots=True)

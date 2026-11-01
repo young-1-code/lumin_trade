@@ -21,6 +21,8 @@ class SignalPolicy:
 class SignalGenerator:
     def __init__(self, policies: dict[str, SignalPolicy] | None = None) -> None:
         self.policies = policies or {"cross": SignalPolicy(), "timing": SignalPolicy(cooldown=timedelta(minutes=1))}
+        if set(self.policies) != {"cross", "timing"}:
+            raise ValueError("policies must define exactly cross and timing")
         self._last: dict[tuple[str, str], datetime] = {}
 
     def generate(self, prediction: Prediction) -> Signal | None:

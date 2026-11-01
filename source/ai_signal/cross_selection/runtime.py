@@ -21,7 +21,11 @@ class CrossSelectionRuntime:
         self.signal_generator = signal_generator or SignalGenerator()
 
     def on_tick(self, tick: Tick) -> FeatureSnapshot:
-        return self.engines[tick.code].on_tick(tick)
+        try:
+            engine = self.engines[tick.code]
+        except KeyError as exc:
+            raise ValueError(f"unknown cross-selection code: {tick.code}") from exc
+        return engine.on_tick(tick)
 
     def predict(self, ts: datetime | None = None) -> list[Signal]:
         snapshots = {code: self._snapshot(engine, ts) for code, engine in self.engines.items()}
