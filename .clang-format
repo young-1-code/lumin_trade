@@ -1,0 +1,31 @@
+---
+# 与 docs/C与C++编码规范.md §3 配套;格式细则以本文件为准。
+# 需要 clang-format >= 13。
+Language: Cpp
+BasedOnStyle: Google
+Standard: c++17
+
+# 缩进与行宽
+IndentWidth: 4
+ContinuationIndentWidth: 4
+ColumnLimit: 120
+AccessModifierOffset: -3
+
+# 指针与引用靠类型侧:const char* data
+PointerAlignment: Left
+DerivePointerAlignment: false
+
+# 大括号:仅函数定义另起一行;类/结构体/枚举/控制流/lambda 随行尾
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterFunction: true
+  SplitEmptyFunction: false
+
+# 单行压缩:只允许无 else 的单行 if 守卫、类内内联短函数
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortLoopsOnASingleLine: false
+
+# include:保留空行分块(对应规范的三段式顺序),块内按字母序
+IncludeBlocks: Preserve
+SortIncludes: CaseSensitive
