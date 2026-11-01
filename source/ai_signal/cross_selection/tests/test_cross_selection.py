@@ -10,6 +10,7 @@ from ai_signal.cross_selection import (
     Prediction, SignalGenerator, SignalPolicy, Tick,
 )
 from ai_signal.cross_selection.contracts import FeatureSnapshot
+from ai_signal.cross_selection.train import train
 
 
 class CrossSelectionTests(unittest.TestCase):
@@ -57,3 +58,12 @@ class CrossSelectionTests(unittest.TestCase):
         runtime = CrossSelectionRuntime(["A"], CrossSelectionPredictor())
         with self.assertRaises(ValueError):
             runtime.on_tick(Tick("B", ts, 10))
+
+    def test_training_produces_model_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            source, target = Path(d) / "bars.csv", Path(d) / "model.json"
+            source.write_text("code,datetime,open,high,low,close,volume\n" + "\n".join(
+                f"A,2026-01-01 09:{i:02d},10,10.2,9.8,{10 + i * .01:.4f},{100 + i}" for i in range(20)), encoding="utf-8")
+            model = train(source, target)
+            self.assertTrue(target.exists())
+            self.assertEqual(model["model_type"], "linear_cross_baseline")

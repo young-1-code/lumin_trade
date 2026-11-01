@@ -53,9 +53,60 @@ PYTHONPATH=source python3 -m unittest discover \
 python3 -m compileall -q source/ai_signal
 ```
 
-LightGBM、PyTorch、gRPC 和 Parquet 适配器尚未作为运行时依赖安装，生产模型接入应通过各自目录中的 predictor 接口完成。
+TDX 数据获取额外需要 `pytdx`：
 
-## 4. 选股预测使用方式
+```bash
+python3 -m pip install pytdx
+```
+
+如果当前环境不能访问 TDX 行情服务器，可以使用相同 CSV 格式的历史回放文件完成训练和测试。当前训练脚本使用标准库基线模型，生产模型接入应通过各自目录中的 predictor 接口完成。
+
+## 4. TDX 数据获取、训练与测试
+
+### 4.1 获取选股数据
+
+`category=4` 获取日线；TDX 服务支持时可以使用 `category=7` 获取 1 分钟线。
+
+```bash
+PYTHONPATH=source python3 -m ai_signal.cross_selection.fetch_tdx \
+  --codes 000001 600000 --count 800 --output /tmp/cross_bars.csv
+```
+
+### 4.2 训练选股基线
+
+```bash
+PYTHONPATH=source python3 -m ai_signal.cross_selection.train \
+  --input /tmp/cross_bars.csv --output /tmp/cross_model.json
+```
+
+脚本使用 1 根收益、振幅和成交量变化训练一个标准库线性 ranking 基线。
+
+### 4.3 获取单票数据并训练
+
+```bash
+PYTHONPATH=source python3 -m ai_signal.single_timing.fetch_tdx \
+  --codes 000001 --count 800 --output /tmp/timing_bars.csv
+
+PYTHONPATH=source python3 -m ai_signal.single_timing.train \
+  --input /tmp/timing_bars.csv --output /tmp/timing_model.json
+```
+
+单票训练使用下一根 bar 的涨跌方向作为标签，输出 `accuracy` 用于回放检查。
+
+### 4.4 检查训练结果
+
+```bash
+python3 - <<'PY'
+import json
+for path in ("/tmp/cross_model.json", "/tmp/timing_model.json"):
+    model = json.load(open(path, encoding="utf-8"))
+    print(path, model["model_type"], model["metrics"], model["publishable"])
+PY
+```
+
+当前脚本会将 `publishable` 设为 `false`，因为三组基线的真实对照和完整样本外评估尚未完成，训练产物不能直接用于实盘。
+
+## 5. 选股预测使用方式
 
 选股通道在同一个时间点接收多个标的的特征，输出每个标的的相对强弱分数。业务调度器应每 5 分钟调用一次 `predict()`。
 
@@ -98,7 +149,7 @@ predict(snapshots: Mapping[str, FeatureSnapshot])
 
 当前 predictor 是联调基线，不代表训练模型效果。
 
-## 5. 单票预测使用方式
+## 6. 单票预测使用方式
 
 单票通道按标的接收 tick，特征引擎增量维护当前 bar；业务调度器可在每个 tick 或 1 分钟 bar 更新时调用 `on_tick()`。
 
@@ -137,7 +188,7 @@ predict(snapshot: FeatureSnapshot)
 
 生产实现应在 `single_timing/predictor.py` 中加载 TCN encoder 和分类头，输出未来 N 分钟方向分类结果，不输出价格回归值。
 
-## 6. 信号过滤与信号字段
+## 7. 信号过滤与信号字段
 
 每个通道都有自己的 `SignalGenerator` 和 `SignalPolicy`。默认规则：
 
@@ -174,7 +225,7 @@ predict(snapshot: FeatureSnapshot)
 }
 ```
 
-## 7. 模型目录与发布
+## 8. 模型目录与发布
 
 每个模型族使用自己的模型仓库根目录。推荐目录结构：
 
@@ -214,7 +265,7 @@ print(model.version)
 
 `single_timing` 使用同样的注册接口，但应使用独立的模型仓库和版本配置，不能复用 `cross` 的模型文件。
 
-## 8. 接入真实模型
+## 9. 接入真实模型
 
 ### 8.1 LightGBM 选股模型
 
@@ -236,7 +287,7 @@ print(model.version)
 4. 支持后续增加因果卷积缓存，但不能改变 `predict()` 输出契约。
 5. 模型异常时返回无信号，由上层监控告警。
 
-## 9. 当前限制与后续开发
+## 10. 当前限制与后续开发
 
 当前已完成：
 
