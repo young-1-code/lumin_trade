@@ -34,7 +34,11 @@ def fetch_tdx_bars(codes: Iterable[str], *, market: int = 0, category: int = 4,
     except ImportError as exc:
         raise RuntimeError("TDX access requires: pip install pytdx") from exc
     api = TdxHq_API()
-    if not api.connect(host, port):
+    try:
+        connected = api.connect(host, port, time_out=5)
+    except TypeError:  # older pytdx releases
+        connected = api.connect(host, port)
+    if not connected:
         raise ConnectionError(f"cannot connect to TDX server {host}:{port}")
     try:
         result: list[BarRecord] = []
