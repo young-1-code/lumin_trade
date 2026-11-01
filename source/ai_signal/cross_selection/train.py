@@ -1,21 +1,16 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import json
-import math
-from collections import defaultdict
 from pathlib import Path
+
+from .data.csv import read_bars
 
 FEATURES = ("return_1", "range", "volume_change")
 
 
 def _read(path: str | Path) -> dict[str, list[dict[str, float]]]:
-    groups: dict[str, list[dict[str, float]]] = defaultdict(list)
-    with Path(path).open(encoding="utf-8", newline="") as fp:
-        for row in csv.DictReader(fp):
-            groups[row["code"]].append({k: float(row[k]) for k in ("open", "high", "low", "close", "volume")})
-    return groups
+    return read_bars(path)
 
 
 def _samples(groups):

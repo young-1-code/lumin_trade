@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from .tdx_data import fetch_tdx_bars, write_csv
+from .tdx import fetch_tdx_bars, write_csv
 
 parser = argparse.ArgumentParser(description="Fetch TDX bars for cross-selection training")
 parser.add_argument("--codes", nargs="+", required=True)

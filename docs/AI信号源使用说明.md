@@ -7,7 +7,7 @@
 - `cross_selection`：多标的截面选股预测，对应 `cross`。
 - `single_timing`：单标的时序择时预测，对应 `timing`。
 
-两个目录完全隔离，各自拥有数据契约、特征引擎、信号生成、模型注册、健康检查、预测器和运行时。两者不能互相导入运行时代码。
+两个目录完全隔离，各自拥有数据契约、特征引擎、信号生成、模型注册、健康检查、预测器和运行时。两者不能互相导入运行时代码。训练和推理只依赖标准化 Bar 数据；TDX 位于 `data/` 目录，仅作为临时行情替代适配器。
 
 ## 2. 目录结构
 
@@ -21,6 +21,7 @@ source/ai_signal/
 │   ├── health.py          # 选股模型健康检查
 │   ├── predictor.py       # LightGBM 接入边界
 │   ├── runtime.py         # 5 分钟截面运行时
+│   ├── data/               # 标准 Bar 数据和可替换数据适配器
 │   └── tests/              # 选股通道测试
 └── single_timing/
     ├── contracts.py       # 单票通道的数据契约
@@ -30,6 +31,7 @@ source/ai_signal/
     ├── health.py          # 单票模型健康检查
     ├── predictor.py       # TCN 接入边界
     ├── runtime.py         # 单票时序运行时
+    ├── data/               # 标准 Bar 数据和可替换数据适配器
     └── tests/              # 单票通道测试
 ```
 
@@ -59,7 +61,7 @@ TDX 数据获取额外需要 `pytdx`：
 python3 -m pip install pytdx
 ```
 
-如果当前环境不能访问 TDX 行情服务器，可以使用相同 CSV 格式的历史回放文件完成训练和测试。当前训练脚本使用标准库基线模型，生产模型接入应通过各自目录中的 predictor 接口完成。
+如果当前环境不能访问 TDX 行情服务器，可以使用相同 CSV 格式的历史回放文件完成训练和测试。训练脚本不会导入 `pytdx`，生产模型接入应通过各自目录中的 predictor 接口完成。
 
 ## 4. TDX 数据获取、训练与测试
 
@@ -68,7 +70,7 @@ python3 -m pip install pytdx
 `category=4` 获取日线；TDX 服务支持时可以使用 `category=7` 获取 1 分钟线。
 
 ```bash
-PYTHONPATH=source python3 -m ai_signal.cross_selection.fetch_tdx \
+PYTHONPATH=source python3 -m ai_signal.cross_selection.data.fetch_tdx \
   --codes 000001 600000 --count 800 --output /tmp/cross_bars.csv
 ```
 
@@ -84,7 +86,7 @@ PYTHONPATH=source python3 -m ai_signal.cross_selection.train \
 ### 4.3 获取单票数据并训练
 
 ```bash
-PYTHONPATH=source python3 -m ai_signal.single_timing.fetch_tdx \
+PYTHONPATH=source python3 -m ai_signal.single_timing.data.fetch_tdx \
   --codes 000001 --count 800 --output /tmp/timing_bars.csv
 
 PYTHONPATH=source python3 -m ai_signal.single_timing.train \
