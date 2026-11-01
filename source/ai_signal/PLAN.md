@@ -1,12 +1,13 @@
 # AI 信号源开发计划
 
-本目录是《AI模型信号源架构设计》的第一阶段可运行骨架。两个模型族完全隔离，各自维护契约、特征、信号、模型注册和健康检查，实现顺序按交易风险从低到高排列。
+本目录是《AI模型信号源架构设计》的第一阶段可运行骨架。两个模型族完全隔离，各自维护契约、特征、信号、模型注册和健康检查，实现顺序按交易风险从低到高排列。训练与预测只依赖标准化行情数据，TDX 仅位于各目录的 `data/` 适配器中，作为临时数据替代方案。
 
 ## 已完成：P0 推理契约与双通道骨架
 
 - `cross_selection/`：独立的 contracts、features、signals、model_registry、health、predictor 和 runtime。
 - `single_timing/`：独立的 contracts、features、signals、model_registry、health、predictor 和 runtime。
 - 两个目录之间不共享运行时代码；只有测试目录分别导入各自模块。
+- `data/csv.py` 是训练默认输入；`data/tdx.py` 只负责把外部行情转换为同一 CSV/Bar 格式。
 
 ## P1：离线特征与训练管线
 
