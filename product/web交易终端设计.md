@@ -303,8 +303,10 @@ WS push (parent.updated / child.updated / parent.progress)
 | `parent:{id}` | `child.updated` / `child.fill` | 子单生命周期、成交明细 |
 | `parent:{id}` | `parent.progress` | 周期性进度快照（1s 粒度，进度条用） |
 | `t0:{id}` | `t0.updated` / `t0.signal` / `t0.position` | 实例状态、信号触发日志、敞口快照 |
-| `risk:{acct}` | `risk.blocked` | 风控拦截事件（哪道闸、内容） |
+| `risk:{acct}` | `risk.blocked` | 风控拦截事件：`rule`(G/M/K 编号)、`action`(D0–D5)、错误码、`detail` 键值——字段对齐 RiskEvent（《风控设计规则》§8.2） |
 | `account:{acct}` | `account.changed` | 资金/持仓/两融负债变动 |
+
+风控事件呈现分级（动作分级定义见《产品说明文档》§8.3）：**D2/D5**（级联终止/全局急停）弹窗告警 + 全站横幅；**D1**（当笔拦截）toast + 消息中心记录；**D0**（纯告警）消息中心静默记录，不打扰交易员。
 
 ### 5.4 订阅鉴权
 
@@ -361,7 +363,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 ### 7.1 通用约定
 
 - 前缀 `/api/v1`，JSON，统一响应信封 `{code, message, data}`；
-- 错误码分段：`1xxxx` 参数/前置校验、`2xxxx` 柜台拒绝、`3xxxx` 风控拦截、`4xxxx` 权限、`5xxxx` 系统异常；
+- 错误码分段：`1xxxx` 参数/前置校验、`2xxxx` 柜台拒绝、`3xxxx` 风控拦截、`4xxxx` 权限、`5xxxx` 系统异常；`3xxxx` 内部按风控道次细分（《风控设计规则》§8.1）：`31xxx` 资金闸、`32xxx` 价格闸、`33xxx` 数量闸、`34xxx` 频率闸、`35xxx` 名单闸、`36xxx` 级联闸、`37xxx` 盘中监控（M1–M6）、`38xxx` 预占额度、`39xxx` 急停/禁开仓；
 - 变更类接口带 `Idempotency-Key` 头（防连点重复下单）。
 
 ### 7.2 接口清单
@@ -390,7 +392,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 | T0 | `POST /t0-instances` | 创建实例 |
 | | `GET /t0-instances?date=` | 实例列表 |
 | | `GET /t0-instances/{id}` | 详情（含子单+信号日志） |
-| | `POST /t0-instances/{id}/actions` | `{action: pause\|resume\|stop}` |
+| | `POST /t0-instances/{id}/actions` | `{action: start\|pause\|resume\|stop}`（start：LOADED→RUNNING 人工启动，《策略架构设计》§2.2） |
 | 风控 | `GET /risk-alerts?date=` | 拦截/告警历史 |
 | 审计 | `GET /audit-logs` | 投资经理/风控可查（权限控制） |
 

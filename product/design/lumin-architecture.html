@@ -1,0 +1,368 @@
+<title>lumin 总体架构</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* 布局概念：工程蓝图式文档 —— 冷灰纸面、细规则线、两枚语义色（订单热路径 / 行情信号流） */
+:root {
+  --bg: #F2F3F5;
+  --fg: #1A1E24;
+  --muted: #5D6570;
+  --surface: #FFFFFF;
+  --surface2: #FAFBFC;
+  --line: #DDE1E6;
+  --line2: #C6CCD4;
+  --hot: #B4470F;   /* 订单流：下单 / 子单 / 回报 */
+  --sig: #0E7490;   /* 行情与 AI 信号流 */
+  --sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --serif: "Noto Serif SC", "Songti SC", serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171B; --fg: #E8EAEE; --muted: #97A0AB;
+    --surface: #1E2229; --surface2: #191D23;
+    --line: #333A44; --line2: #3D4550;
+    --hot: #F08A4C; --sig: #41BFC9;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171B; --fg: #E8EAEE; --muted: #97A0AB;
+  --surface: #1E2229; --surface2: #191D23;
+  --line: #333A44; --line2: #3D4550;
+  --hot: #F08A4C; --sig: #41BFC9;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font-family: var(--sans); font-size: 14px; line-height: 1.65;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 1200px; margin: 0 auto; padding-block: 44px 64px; min-width: 0; }
+
+/* 页头 */
+.eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .22em; color: var(--muted); }
+h1 { font-family: var(--serif); font-size: 33px; line-height: 1.25; margin: 10px 0 14px; font-weight: 700; text-wrap: balance; }
+.lead { max-width: 64ch; margin: 0 0 18px; }
+.meta { font-size: 12.5px; color: var(--muted); border-block: 1px solid var(--line2); padding: 9px 2px; display: flex; flex-wrap: wrap; gap: 6px 22px; }
+.meta b { color: var(--fg); font-weight: 600; }
+
+/* 章节与图 */
+section { margin-top: 42px; min-width: 0; }
+.sec-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.sec-no { font-family: var(--serif); font-size: 15px; font-weight: 700; color: var(--muted); white-space: nowrap; }
+.sec-title { font-family: var(--serif); font-size: 21px; font-weight: 700; margin: 0; text-wrap: balance; }
+figure { margin: 0; min-width: 0; }
+.fig-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 8px 4px; }
+.fig-scroll svg { display: block; width: 100%; height: auto; }
+.fig-main svg { min-width: 1020px; }
+.fig-sub svg { min-width: 620px; }
+figcaption { font-size: 12.5px; color: var(--muted); padding: 10px 4px 2px; line-height: 1.6; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; align-items: start; }
+@media (max-width: 880px) { .grid2 { grid-template-columns: 1fr; } }
+
+/* 表格 */
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+th { font-size: 11px; letter-spacing: .12em; color: var(--muted); font-weight: 700; white-space: nowrap; }
+td:first-child { font-weight: 600; white-space: nowrap; }
+td .lat { font-family: var(--mono); font-size: 11.5px; color: var(--hot); }
+
+/* SVG 通用 */
+svg { font-family: var(--sans); }
+.bd { fill: var(--surface); stroke: var(--line2); stroke-width: 1; }
+.bc { fill: var(--surface2); stroke: var(--line2); stroke-width: 1; }
+.bo { fill: var(--surface); stroke: var(--muted); stroke-width: 1; stroke-dasharray: 5 4; }
+.tt { font-size: 15px; font-weight: 700; fill: var(--fg); }
+.tst { font-size: 10.5px; fill: var(--muted); }
+.tm { font-size: 11.5px; font-weight: 600; fill: var(--fg); }
+.tm tspan { fill: var(--muted); font-weight: 400; }
+.tb { font-size: 11px; font-weight: 700; letter-spacing: .18em; fill: var(--muted); }
+.ln { font-size: 10px; font-weight: 600; fill: var(--fg); }
+.lh { font-size: 10px; font-weight: 600; fill: var(--hot); }
+.ls { font-size: 10px; font-weight: 600; fill: var(--sig); }
+.lm { font-size: 10px; font-weight: 600; fill: var(--muted); }
+.lc { font-size: 9px; fill: var(--muted); }
+.cp { fill: var(--surface2); }
+.cpt { font-size: 9.5px; font-weight: 700; letter-spacing: .05em; fill: var(--muted); }
+.dv { stroke: var(--line); stroke-width: 1; }
+.en { stroke: var(--fg); stroke-width: 1.6; fill: none; }
+.eh { stroke: var(--hot); stroke-width: 1.8; fill: none; }
+.es { stroke: var(--sig); stroke-width: 1.8; fill: none; }
+.em { stroke: var(--muted); stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px; font-size: 12px; color: var(--muted); }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&family=JetBrains+Mono:wght@500&display=swap">
+
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">lumin · A 股量化交易系统 · 现货 / 两融 / 期货</div>
+  <h1>总体架构</h1>
+  <p class="lead">一套面向机构投资者的量化交易终端：核心单体为三个 C++ 进程（交易网关、策略引擎、行情与信号网关），以 byte_channel 共享内存 IPC 承载微秒级热路径；Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与 Go 配置/监控服务构成接入与管控外围。</p>
+  <div class="meta">
+    <span><b>架构形态</b> 核心单体 + 周边服务</span>
+    <span><b>中间件</b> byte_channel · Redis · MySQL · gRPC</span>
+    <span><b>依据</b> 产品 / 框架 / 终端 / 后台 / AI 信号源 五份设计文档（V1.0–V1.1）</span>
+  </div>
+</header>
+
+<section id="fig1">
+  <div class="sec-head"><span class="sec-no">图一</span><h2 class="sec-title">总体架构拓扑</h2></div>
+  <figure>
+    <div class="fig-scroll fig-main">
+<svg viewBox="0 0 1440 970" role="img" aria-label="lumin 总体架构拓扑：用户层两个终端经 BFF 层接入 C++ 三进程交易核心与 Python AI 信号服务，向下对接 LDP/CTP 柜台与行情源">
+<defs>
+<marker id="an" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--fg)"/></marker>
+<marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--hot)"/></marker>
+<marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--sig)"/></marker>
+<marker id="am" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--muted)"/></marker>
+</defs>
+
+<!-- 层带眉标 -->
+<text class="tb" x="40" y="46">① 用户层（交易面 / 管控面）</text>
+<text class="tb" x="40" y="216">② 接入与管控层</text>
+<text class="tb" x="40" y="392">③ 交易核心与 AI 信号层</text>
+<text class="tb" x="40" y="842">④ 外部柜台与行情源</text>
+<text class="tb" x="1110" y="444">AI 模型信号源 · 独立部署</text>
+
+<!-- ① 用户层 -->
+<rect class="bd" x="110" y="64" width="440" height="96" rx="10"/>
+<text class="tt" x="132" y="100">Web 交易终端</text>
+<text class="tst" x="132" y="121">React SPA · 交易员 / 投资经理 · 权限按产品与账户过滤</text>
+<text x="132" y="143" font-size="11" font-weight="500" fill="var(--fg)" opacity=".85">普通委托 · 算法拆单 · T0 交易 · 实时行情 / 消息中心</text>
+<rect class="bd" x="890" y="64" width="440" height="96" rx="10"/>
+<text class="tt" x="912" y="100">运维管理后台</text>
+<text class="tst" x="912" y="121">React + AntD · 内网隔离 · 系统管理员 / 风控岗（四眼原则）</text>
+<text x="912" y="143" font-size="11" font-weight="500" fill="var(--fg)" opacity=".85">基础配置 · 风控阈值 · 运行监控 · 审计查询</text>
+
+<!-- ② 接入与管控层 -->
+<rect class="bd" x="140" y="232" width="380" height="88" rx="10"/>
+<text class="tt" x="162" y="262">交易 BFF</text>
+<rect class="cp" x="454" y="244" width="52" height="20" rx="10"/><text class="cpt" x="480" y="258" text-anchor="middle">Node.js</text>
+<text class="tst" x="162" y="283">REST + WS 推送网关 · 鉴权 / 限流 / 首屏聚合</text>
+<text class="tst" x="162" y="300">topic 订阅 · seq 单调去重 · 断线差量补推</text>
+<rect class="bd" x="890" y="232" width="180" height="88" rx="10"/>
+<text class="tt" x="908" y="262">Admin-BFF</text>
+<rect class="cp" x="1004" y="244" width="52" height="20" rx="10"/><text class="cpt" x="1030" y="258" text-anchor="middle">Node.js</text>
+<text class="tst" x="908" y="283">管控面 API</text>
+<text class="tst" x="908" y="300">双人复核 · 审计留痕</text>
+<rect class="bd" x="1090" y="232" width="290" height="88" rx="10"/>
+<text class="tt" x="1108" y="262">配置 / 监控服务</text>
+<rect class="cp" x="1336" y="244" width="30" height="20" rx="10"/><text class="cpt" x="1351" y="258" text-anchor="middle">Go</text>
+<text class="tst" x="1108" y="283">配置中心 · 审批 · 监控聚合 · 审计入库</text>
+<text class="tst" x="1108" y="300">Redis pub/sub + 版本 KV · MySQL 审计（只增）</text>
+
+<!-- ③ 交易核心容器 -->
+<rect class="bc" x="60" y="400" width="1000" height="390" rx="12"/>
+<text x="80" y="430" font-size="12.5" font-weight="700" fill="var(--fg)">交易核心 · C++ 三进程</text>
+
+<rect class="bd" x="100" y="452" width="280" height="280" rx="10"/>
+<text class="tt" x="114" y="482">交易网关</text>
+<rect class="cp" x="330" y="462" width="36" height="20" rx="10"/><text class="cpt" x="348" y="476" text-anchor="middle">C++</text>
+<text class="tst" x="114" y="500">柜台接入 · 唯一下单入口</text>
+<line class="dv" x1="114" y1="512" x2="366" y2="512"/>
+<text class="tm" x="114" y="534">LDP / CTP 适配器<tspan> · 每资金账户一实例</tspan></text>
+<text class="tm" x="114" y="561">委托处理器<tspan> · 全局 ClOrdID</tspan></text>
+<text class="tm" x="114" y="588">风控模块 · 嵌入<tspan> · K→G1..G6→M6 ≤10μs</tspan></text>
+<text class="tm" x="114" y="615">盘中监控 M1–M5<tspan> · 独立线程 → 原子状态位</tspan></text>
+<text class="tm" x="114" y="642">回报路由器<tspan> · 幂等去重 · 双路分发</tspan></text>
+<text class="tm" x="114" y="669">账户 / 持仓<tspan> · 试算 · 母单预占 · STP 索引</tspan></text>
+<text class="tm" x="114" y="696">Journal<tspan> · 顺序落盘 · 异步入 MySQL</tspan></text>
+
+<rect class="bd" x="430" y="452" width="280" height="280" rx="10"/>
+<text class="tt" x="444" y="482">策略引擎</text>
+<rect class="cp" x="660" y="462" width="36" height="20" rx="10"/><text class="cpt" x="678" y="476" text-anchor="middle">C++</text>
+<text class="tst" x="444" y="500">母单执行 · 信号驱动</text>
+<line class="dv" x1="444" y1="512" x2="696" y2="512"/>
+<text class="tm" x="444" y="534">事件泵<tspan> · 按母单哈希 · 同母单同线程</tspan></text>
+<text class="tm" x="444" y="567">母单执行器池<tspan> · 拆单 / T0 执行器</tspan></text>
+<text class="tm" x="444" y="600">策略库 IAlgo<tspan> · TWAP / VWAP / POV</tspan></text>
+<text class="tm" x="444" y="633">终审 E1–E3<tspan> · 敞口 / 价格带 / 置信度 · 14:50 强平</tspan></text>
+<text class="tm" x="444" y="666">母单 Journal<tspan> · WAL · 重启回放</tspan></text>
+<text class="tm" x="444" y="699">进度快照<tspan> · 1s → BFF</tspan></text>
+
+<rect class="bd" x="760" y="452" width="280" height="280" rx="10"/>
+<text class="tt" x="774" y="482">行情与信号网关</text>
+<rect class="cp" x="990" y="462" width="36" height="20" rx="10"/><text class="cpt" x="1008" y="476" text-anchor="middle">C++</text>
+<text class="tst" x="774" y="500">行情 / 信号统一分发</text>
+<line class="dv" x1="774" y1="512" x2="1026" y2="512"/>
+<text class="tm" x="774" y="534">LDP / CTP 行情接入<tspan> · 双源</tspan></text>
+<text class="tm" x="774" y="567">L1 + 五档聚合<tspan> · 涨跌停 / 停牌标记</tspan></text>
+<text class="tm" x="774" y="600">AI 信号接入<tspan> · ts 时效 / 版本校验</tspan></text>
+<text class="tm" x="774" y="633">订阅管理<tspan> · 位图 · 按标的增量订阅</tspan></text>
+<text class="tm" x="774" y="666">行情静止检测<tspan> · N 秒无更新告警</tspan></text>
+<text class="tm" x="774" y="699">gRPC 行情流<tspan> · → BFF → 页面</tspan></text>
+<!-- ③ AI 模型信号源 -->
+<rect class="bd" x="1110" y="452" width="290" height="216" rx="10"/>
+<text class="tt" x="1124" y="482">AI 推理服务</text>
+<rect class="cp" x="1332" y="462" width="54" height="20" rx="10"/><text class="cpt" x="1359" y="476" text-anchor="middle">Python</text>
+<text class="tst" x="1124" y="500">双模型 · 事件驱动 · CPU 常驻</text>
+<line class="dv" x1="1124" y1="512" x2="1386" y2="512"/>
+<text class="tm" x="1124" y="532">特征引擎<tspan> · tick O(1) 增量 ≤3ms</tspan></text>
+<text class="tm" x="1124" y="563">LightGBM 截面<tspan> · 5min 滚动 rank ≤50ms</tspan></text>
+<text class="tm" x="1124" y="594">TCN 时序<tspan> · 1min bar 流式 ≤10ms</tspan></text>
+<text class="tm" x="1124" y="625">信号生成<tspan> · 置信度阈值 + 冷却</tspan></text>
+<text class="tm" x="1124" y="656">模型管理器<tspan> · 热加载 · 双版本灰度</tspan></text>
+<rect class="bo" x="1110" y="700" width="290" height="90" rx="10"/>
+<text x="1124" y="726" font-size="12.5" font-weight="700" fill="var(--fg)">离线训练 · 盘后 T+1</text>
+<text class="tst" x="1124" y="746">数据采集 Parquet → 样本构建 → 训练 · 基线对照</text>
+<text class="tst" x="1124" y="763">model_store 版本化 · 预检发布 · 紧急回滚</text>
+<text class="tst" x="1124" y="780">与交易核心物理隔离 · 盘中不切版本</text>
+
+<!-- 连线：用户层 → BFF -->
+<path class="en" d="M330,160 V232" marker-end="url(#an)"/><text class="ln" x="340" y="202">REST / WSS</text>
+<path class="en" d="M980,160 V232" marker-end="url(#an)"/><text class="ln" x="990" y="202">REST</text>
+<path class="en" d="M1235,160 V232" marker-end="url(#an)"/><text class="ln" x="1245" y="202">REST</text>
+<path class="en" d="M1070,276 H1090" marker-end="url(#an)"/>
+
+<!-- BFF → 核心 -->
+<path class="eh" d="M330,320 V368 H200 V452" marker-end="url(#ah)"/><text class="lh" x="338" y="360">gRPC 下单 · 回报流</text>
+<path class="es" d="M460,320 V382 H860 V452" marker-end="url(#as)"/><text class="ls" x="650" y="375">gRPC 行情流 · quote topic → 页面</text>
+<path class="em" d="M1235,320 V388 H1000 V400" marker-end="url(#am)"/><text class="lm" x="1115" y="381">Redis pub/sub · 阈值 / 急停 ≤2s</text>
+
+<!-- 核心进程间：byte_channel -->
+<path class="eh" d="M430,545 H380" marker-end="url(#ah)"/><text class="lh" x="405" y="537" text-anchor="middle">子单指令</text>
+<path class="eh" d="M380,590 H430" marker-end="url(#ah)"/><text class="lh" x="405" y="606" text-anchor="middle">回报 · 行情</text>
+<text class="lc" x="405" y="522" text-anchor="middle">byte_channel</text>
+<text class="lc" x="405" y="622" text-anchor="middle">SPSC · μs 级</text>
+<path class="es" d="M940,452 V440 H570 V452" marker-end="url(#as)"/>
+<path class="es" d="M980,452 V424 H280 V452" marker-end="url(#as)"/>
+<text class="ls" x="640" y="417" text-anchor="middle">byte_channel 行情 / 信号扇出 → 策略引擎 · 交易网关</text>
+
+<!-- AI 推理 ↔ 网关 -->
+<path class="es" d="M1040,515 H1110" marker-end="url(#as)"/><text class="ls" x="1075" y="507" text-anchor="middle">行情拉流</text>
+<path class="es" d="M1110,560 H1040" marker-end="url(#as)"/><text class="ls" x="1075" y="576" text-anchor="middle">AiSignal</text>
+<path class="em" d="M1255,700 V668" marker-end="url(#am)"/><text class="lm" x="1269" y="690">盘后发布 · 热加载</text>
+
+<!-- T+1 归因回流 -->
+<path class="em" d="M360,732 V812 H1255 V790" marker-end="url(#am)"/><text class="lm" x="770" y="806" text-anchor="middle">T+1 Journal · 成交归因（signal_id 追溯）</text>
+
+<!-- ④ 外部柜台与行情源 -->
+<rect class="bd" x="100" y="858" width="280" height="80" rx="10"/>
+<text x="114" y="890" font-size="13.5" font-weight="700" fill="var(--fg)">LDP 柜台</text>
+<text class="tst" x="114" y="911">现货 / 两融 · 华鑫奇点</text>
+<rect class="bd" x="430" y="858" width="280" height="80" rx="10"/>
+<text x="444" y="890" font-size="13.5" font-weight="700" fill="var(--fg)">CTP 柜台</text>
+<text class="tst" x="444" y="911">期货 · 本期仅普通委托</text>
+<rect class="bd" x="760" y="858" width="280" height="80" rx="10"/>
+<text x="774" y="890" font-size="13.5" font-weight="700" fill="var(--fg)">行情源</text>
+<text class="tst" x="774" y="911">LDP / CTP · L1 快照 + 五档</text>
+
+<path class="eh" d="M200,732 V858" marker-start="url(#ah)" marker-end="url(#ah)"/><text class="lh" x="190" y="798" text-anchor="end">委托 · 回报</text>
+<path class="eh" d="M300,732 V830 H570 V858" marker-end="url(#ah)"/><text class="lh" x="558" y="824" text-anchor="end">委托 · 回报</text>
+<path class="es" d="M900,858 V732" marker-end="url(#as)"/><text class="ls" x="912" y="798">L1 + 五档</text>
+
+<!-- 图例 -->
+<rect class="bd" x="1080" y="846" width="310" height="108" rx="10"/>
+<text class="tb" x="1096" y="868">图例</text>
+<line class="en" x1="1096" y1="884" x2="1122" y2="884" marker-end="url(#an)"/><text class="tst" x="1132" y="888">控制 / 查询调用（REST · gRPC）</text>
+<line class="eh" x1="1096" y1="902" x2="1122" y2="902" marker-end="url(#ah)"/><text class="tst" x="1132" y="906">订单流 · 下单 / 子单 / 回报</text>
+<line class="es" x1="1096" y1="920" x2="1122" y2="920" marker-end="url(#as)"/><text class="tst" x="1132" y="924">行情与 AI 信号流</text>
+<line class="em" x1="1096" y1="938" x2="1122" y2="938" marker-end="url(#am)"/><text class="tst" x="1132" y="942">盘后离线 · T+1 归因 / 发布</text>
+</svg>
+    </div>
+    <figcaption>四层结构自上而下即一次请求的路径：用户层（交易面 / 管控面物理隔离）→ 接入与管控层 → 交易核心与 AI 信号层 → 外部柜台与行情源。母单指令同样经交易网关中转 byte_channel 进入策略引擎；进程隔离的设计收益是「策略崩溃不中断柜台连接与在场子单撤单」。</figcaption>
+  </figure>
+</section>
+<section>
+  <div class="grid2">
+    <figure id="fig2">
+      <div class="sec-head"><span class="sec-no">图二</span><h2 class="sec-title">交易热路径</h2></div>
+      <div class="fig-scroll fig-sub">
+      <svg viewBox="0 0 910 340" role="img" aria-label="交易热路径：手工委托与算法子单在委托处理器汇合，共用风控闸与 Journal 落盘后发往柜台，回报原路推回页面">
+      <text class="tst" x="455" y="24" text-anchor="middle">所有下单走同一条路径 —— 普通委托与算法子单在委托处理器汇合，六道闸一视同仁</text>
+      <!-- 手工委托 -->
+      <rect class="bd" x="20" y="48" width="130" height="44" rx="8"/><text x="85" y="75" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">页面 · 下单面板</text>
+      <rect class="bd" x="190" y="48" width="120" height="44" rx="8"/><text x="250" y="75" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">交易 BFF</text>
+      <path class="en" d="M150,70 H190" marker-end="url(#an)"/><text class="ln" x="170" y="61" text-anchor="middle">REST</text>
+      <path class="eh" d="M310,70 H332 V120 H360" marker-end="url(#ah)"/><text class="lh" x="318" y="62">gRPC ≤5ms</text>
+      <!-- 算法子单 -->
+      <rect class="bd" x="20" y="168" width="190" height="44" rx="8"/><text x="115" y="195" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">策略引擎 · decide 轮询</text>
+      <path class="eh" d="M210,190 H420 V143" marker-end="url(#ah)"/><text class="lh" x="315" y="182" text-anchor="middle">byte_channel ≤100μs · 合批</text>
+      <!-- 公共路径 -->
+      <rect class="bd" x="360" y="97" width="120" height="46" rx="8"/><text x="420" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">委托处理器</text><text class="tst" x="420" y="133" text-anchor="middle">全局 ClOrdID</text>
+      <rect class="bd" x="510" y="97" width="120" height="46" rx="8"/><text x="570" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">风控闸 · 嵌入</text><text class="tst" x="570" y="133" text-anchor="middle">K→G1..G6→M6 ≤10μs</text>
+      <rect class="bd" x="650" y="97" width="110" height="46" rx="8"/><text x="705" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Journal</text><text class="tst" x="705" y="133" text-anchor="middle">同步写</text>
+      <rect class="bd" x="780" y="97" width="110" height="46" rx="8"/><text x="835" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">柜台适配器</text><text class="tst" x="835" y="133" text-anchor="middle">LDP / CTP</text>
+      <path class="eh" d="M480,120 H510" marker-end="url(#ah)"/>
+      <path class="eh" d="M630,120 H650" marker-end="url(#ah)"/>
+      <path class="eh" d="M760,120 H780" marker-end="url(#ah)"/>
+      <!-- 回报 -->
+      <rect class="bd" x="790" y="238" width="100" height="44" rx="8"/><text x="840" y="265" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">柜台</text>
+      <path class="eh" d="M835,143 V238" marker-start="url(#ah)" marker-end="url(#ah)"/>
+      <rect class="bd" x="620" y="238" width="140" height="44" rx="8"/><text x="690" y="259" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">回报路由器</text><text class="tst" x="690" y="275" text-anchor="middle">幂等去重</text>
+      <rect class="bd" x="430" y="238" width="130" height="44" rx="8"/><text x="495" y="265" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">BFF 推送流</text>
+      <rect class="bd" x="250" y="238" width="120" height="44" rx="8"/><text x="310" y="265" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">页面</text>
+      <path class="eh" d="M790,260 H760" marker-end="url(#ah)"/><text class="lh" x="775" y="252" text-anchor="middle">回报</text>
+      <path class="eh" d="M620,260 H560" marker-end="url(#ah)"/><text class="lh" x="590" y="252" text-anchor="middle">μs · gRPC</text>
+      <path class="eh" d="M430,260 H370" marker-end="url(#ah)"/><text class="lh" x="400" y="252" text-anchor="middle">WS 推送</text>
+      <text class="tst" x="455" y="318" text-anchor="middle">柜台回报为唯一事实 · 回报 → 页面 ≤200ms P99 · 算法子单风控额度按母单预占</text>
+      </svg>
+      </div>
+      <figcaption>风控为嵌入式设计（决策记录见《风控设计规则》§1.5）：G1–G6+M6 同步过闸，M1–M5 盘中监控经原子状态位生效，不阻塞下单路径。母单创建时预占风控额度、子单执行消耗、终止释放，避免并发子单超发；引擎到柜台前置耗时预算 ≤100μs，全链路瓶颈在柜台。</figcaption>
+    </figure>
+
+    <figure id="fig3">
+      <div class="sec-head"><span class="sec-no">图三</span><h2 class="sec-title">AI 信号日度闭环</h2></div>
+      <div class="fig-scroll fig-sub">
+      <svg viewBox="0 0 760 300" role="img" aria-label="AI 信号日度闭环：盘中行情驱动推理产信号经网关校验与引擎终审转化为子单，盘后按 signal_id 归因回流训练，次日新版本生效">
+      <text class="ls" x="18" y="48" font-size="11" font-weight="700" letter-spacing=".18em">盘中 · 在线</text>
+      <text class="lm" x="18" y="182" font-size="11" font-weight="700" letter-spacing=".18em">盘后 · 离线 T+1</text>
+      <rect class="bd" x="18" y="64" width="132" height="52" rx="8"/><text x="84" y="85" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">行情网关</text><text class="tst" x="84" y="102" text-anchor="middle">gRPC 拉流</text>
+      <rect class="bd" x="166" y="64" width="132" height="52" rx="8"/><text x="232" y="85" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">AI 推理</text><text class="tst" x="232" y="102" text-anchor="middle">截面 5min · TCN 1min</text>
+      <rect class="bd" x="314" y="64" width="132" height="52" rx="8"/><text x="380" y="85" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">信号生成</text><text class="tst" x="380" y="102" text-anchor="middle">阈值 + 冷却去抖</text>
+      <rect class="bd" x="462" y="64" width="132" height="52" rx="8"/><text x="528" y="85" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">网关校验</text><text class="tst" x="528" y="102" text-anchor="middle">ts · model_version</text>
+      <rect class="bd" x="610" y="64" width="132" height="52" rx="8"/><text x="676" y="85" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">引擎终审</text><text class="tst" x="676" y="102" text-anchor="middle">E1–E3 敞口 / 价格 / 置信度</text>
+      <path class="es" d="M150,90 H166" marker-end="url(#as)"/><path class="es" d="M298,90 H314" marker-end="url(#as)"/><path class="es" d="M446,90 H462" marker-end="url(#as)"/><path class="es" d="M594,90 H610" marker-end="url(#as)"/>
+      <path class="em" d="M676,116 V196" marker-end="url(#am)"/><text class="lm" x="688" y="160">收盘 · 子单携带 signal_id</text>
+      <rect class="bo" x="610" y="196" width="132" height="52" rx="8"/><text x="676" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Journal 归因</text><text class="tst" x="676" y="234" text-anchor="middle">join signal_id</text>
+      <rect class="bo" x="462" y="196" width="132" height="52" rx="8"/><text x="528" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">质量报表</text><text class="tst" x="528" y="234" text-anchor="middle">命中率 · 校准曲线</text>
+      <rect class="bo" x="314" y="196" width="132" height="52" rx="8"/><text x="380" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">增量训练</text><text class="tst" x="380" y="234" text-anchor="middle">样本外基线对照</text>
+      <rect class="bo" x="166" y="196" width="132" height="52" rx="8"/><text x="232" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">预检 · 发布</text><text class="tst" x="232" y="234" text-anchor="middle">盘后热加载 · 灰度</text>
+      <rect class="bo" x="18" y="196" width="132" height="52" rx="8"/><text x="84" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">次日生效</text><text class="tst" x="84" y="234" text-anchor="middle">model_version 归因</text>
+      <path class="em" d="M610,222 H594" marker-end="url(#am)"/><path class="em" d="M462,222 H446" marker-end="url(#am)"/><path class="em" d="M314,222 H298" marker-end="url(#am)"/><path class="em" d="M166,222 H150" marker-end="url(#am)"/>
+      <path class="em" d="M84,196 V116" marker-end="url(#am)"/><text class="lm" x="96" y="160">次日开盘</text>
+      <text class="tst" x="380" y="278" text-anchor="middle">盘中不切版本 —— 热加载只在盘后；信号异常的最坏结果是「没有信号」，不会直接造成错误交易</text>
+      </svg>
+      </div>
+      <figcaption>上线门槛：任一模型样本外指标须优于 DLinear / GBM+手工时序特征 / naive 三基线，否则不予注册发布。</figcaption>
+    </figure>
+  </div>
+</section>
+<section>
+  <div class="grid2">
+    <div>
+      <div class="sec-head"><span class="sec-no">附表 A</span><h2 class="sec-title">进程与服务清单</h2></div>
+      <table>
+        <tr><th>进程 / 服务</th><th>语言</th><th>职责</th></tr>
+        <tr><td>交易网关</td><td>C++</td><td>柜台适配（LDP / CTP）、嵌入式风控模块（G1–G6+M6 同步闸链、盘中监控 M1–M5、账本/预占/STP）、委托与回报路由、账户持仓管理</td></tr>
+        <tr><td>策略引擎</td><td>C++</td><td>母单执行器、拆单算法、T0 信号策略、母单状态机</td></tr>
+        <tr><td>行情与信号网关</td><td>C++</td><td>行情接入、L1 + 五档聚合、AI 信号校验接入、订阅扇出</td></tr>
+        <tr><td>AI 模型服务</td><td>Python</td><td>双模型推理（LightGBM 截面 / TCN 时序）、盘后训练与模型治理</td></tr>
+        <tr><td>交易 BFF / Admin-BFF</td><td>Node.js</td><td>鉴权、REST / WS 推送网关、首屏聚合、管控面 API</td></tr>
+        <tr><td>配置 / 监控服务</td><td>Go</td><td>配置中心（阈值 / 急停下发）、审批、监控聚合、审计入库</td></tr>
+      </table>
+    </div>
+    <div>
+      <div class="sec-head"><span class="sec-no">附表 B</span><h2 class="sec-title">进程间通道与延迟预算</h2></div>
+      <table>
+        <tr><th>通道</th><th>技术</th><th>延迟</th></tr>
+        <tr><td>策略引擎 ↔ 交易网关</td><td>byte_channel SPSC 双向</td><td><span class="lat">≤100μs</span></td></tr>
+        <tr><td>行情网关 → 引擎 / 网关</td><td>byte_channel 单向扇出</td><td><span class="lat">μs 级</span></td></tr>
+        <tr><td>AI 服务 → 行情与信号网关</td><td>gRPC 推送 AiSignal</td><td><span class="lat">毫秒级</span></td></tr>
+        <tr><td>BFF ↔ 交易网关</td><td>gRPC 下单 / 回报流</td><td><span class="lat">≤5ms</span></td></tr>
+        <tr><td>配置中心 → 核心进程</td><td>Redis pub/sub + 版本号</td><td><span class="lat">≤5s · 急停 ≤2s</span></td></tr>
+        <tr><td>回报 → 页面（P99）</td><td>gRPC 流 + WS</td><td><span class="lat">≤200ms</span></td></tr>
+        <tr><td>行情 → 页面（P99）</td><td>gRPC 流 + WS</td><td><span class="lat">≤300ms</span></td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+
+<footer>
+  依据：《产品说明文档》V1.0+（2026-11-04 增补盘中监控 M1–M6）、《交易系统设计框架》V1.1（2026-11-04 嵌入式风控）、《风控设计规则》V0.9（2026-11-04）、《web交易终端设计》V1.0、《运维管理后台系统》V1.0、《AI模型信号源架构设计》V1.1；《策略架构设计》文档待写（拆单节奏、T0 信号模型、执行质量指标暂未覆盖）。梳理日期 2026-11-04。
+</footer>
+</div>
