@@ -98,10 +98,22 @@ class Journal {
 public:
   enum class Event { Accepted, Report, CancelRequested };
   struct Record { Event event; uint64_t cl_ord_id; OrderStatus status; };
-  void append(Event event, uint64_t cl_ord_id, OrderStatus status);
+  virtual ~Journal() = default;
+  virtual void append(Event event, uint64_t cl_ord_id, OrderStatus status);
   const std::vector<Record>& records() const { return records_; }
-private:
+protected:
   std::vector<Record> records_;
+};
+
+class FileJournal final : public Journal {
+public:
+  explicit FileJournal(std::string path);
+  void append(Event event, uint64_t cl_ord_id, OrderStatus status) override;
+  bool healthy() const { return healthy_; }
+private:
+  void load();
+  std::string path_;
+  bool healthy_{true};
 };
 
 class GatewayCore {

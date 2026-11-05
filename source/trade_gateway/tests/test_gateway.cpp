@@ -1,6 +1,7 @@
 #include "trade_gateway/trade_gateway.hpp"
 
 #include <cassert>
+#include <cstdio>
 #include <memory>
 
 using namespace lumin::trade_gateway;
@@ -10,6 +11,20 @@ static OrderRequest request(const char* key) {
 }
 
 int main() {
+  const char* journal_path = "/tmp/lumin_trade_gateway_test.wal";
+  std::remove(journal_path);
+  {
+    FileJournal journal(journal_path);
+    journal.append(Journal::Event::Accepted, 42, OrderStatus::Unreported);
+    assert(journal.healthy());
+  }
+  {
+    FileJournal journal(journal_path);
+    assert(journal.healthy());
+    assert(journal.records().size() == 1);
+    assert(journal.records()[0].cl_ord_id == 42);
+  }
+
   auto adapter = std::make_shared<MockAdapter>();
   auto journal = std::make_shared<Journal>();
   GatewayCore gateway(adapter, journal);

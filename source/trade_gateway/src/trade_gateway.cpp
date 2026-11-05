@@ -1,6 +1,7 @@
 #include "trade_gateway/trade_gateway.hpp"
 
 #include <algorithm>
+#include <fstream>
 #include <stdexcept>
 
 namespace lumin::trade_gateway {
@@ -46,6 +47,50 @@ void MockAdapter::emit_duplicate_last_report() {
 
 void Journal::append(Event event, uint64_t cl_ord_id, OrderStatus status) {
   records_.push_back({event, cl_ord_id, status});
+}
+
+namespace {
+constexpr uint32_t kJournalMagic = 0x4c544a31; // LTJ1
+struct DiskRecord {
+  uint32_t magic;
+  uint8_t event;
+  uint8_t status;
+  uint16_t reserved;
+  uint64_t cl_ord_id;
+};
+
+uint8_t status_value(OrderStatus status) {
+  return static_cast<uint8_t>(status);
+}
+}
+
+FileJournal::FileJournal(std::string path) : path_(std::move(path)) { load(); }
+
+void FileJournal::load() {
+  std::ifstream input(path_, std::ios::binary);
+  if (!input) return;
+  DiskRecord disk{};
+  while (input.read(reinterpret_cast<char*>(&disk), sizeof(disk))) {
+    if (disk.magic != kJournalMagic || disk.event > 2 || disk.status > 7) {
+      healthy_ = false;
+      break;
+    }
+    records_.push_back({static_cast<Event>(disk.event), disk.cl_ord_id,
+                        static_cast<OrderStatus>(disk.status)});
+  }
+  if (!input.eof()) healthy_ = false;
+}
+
+void FileJournal::append(Event event, uint64_t cl_ord_id, OrderStatus status) {
+  if (!healthy_) return;
+  DiskRecord disk{kJournalMagic, static_cast<uint8_t>(event), status_value(status), 0, cl_ord_id};
+  std::ofstream output(path_, std::ios::binary | std::ios::app);
+  if (!output || !output.write(reinterpret_cast<const char*>(&disk), sizeof(disk))) {
+    healthy_ = false;
+    return;
+  }
+  output.flush();
+  Journal::append(event, cl_ord_id, status);
 }
 
 GatewayCore::GatewayCore(std::shared_ptr<ITradingAdapter> adapter,
