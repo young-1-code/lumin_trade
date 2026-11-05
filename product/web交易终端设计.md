@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 文档版本 | V1.0 |
-| 上游文档 | 《产品说明文档》V1.0 |
+| 上游文档 | 《产品说明文档》V1.0、《通信数据结构设计》V0.9（消息契约） |
 | 技术栈 | React 18 + TypeScript + Vite / Node.js BFF |
 | 文档边界 | 浏览器前端 + BFF 层 + 前后端通信协议（REST + WebSocket） |
 | 文档状态 | 初稿（待评审） |
@@ -295,7 +295,7 @@ WS push (parent.updated / child.updated / parent.progress)
 | Topic | 事件 type | 负载要点 |
 |------|---|---|
 | `quote:{code}` | `quote.snapshot` | 最新价、涨跌停、五档、成交量（约 3s/笔节流） |
-| `quote:{code}` | `quote.tick` | 逐笔成交明细（价、量、方向、时间） |
+| `quote:{code}` | `quote.tick` | 逐笔成交明细（价、量、方向、时间；**V1 为 BFF 快照差分合成、标记 synthetic**，《通信数据结构设计》§3.3） |
 | `orders:{acct}` | `order.ack` / `order.accept` / `order.reject` | 委托号、柜台合同号、状态、错误码/原文 |
 | `orders:{acct}` | `order.fill` | 委托号、成交价、量、成交编号 |
 | `orders:{acct}` | `order.cancel` | 委托号、撤单结果 |
@@ -331,6 +331,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 ```
 浏览器 ──HTTPS/WS──▶ BFF (Node.js) ──gRPC/私有协议──▶ 交易核心 (C++)
                      │                  ──gRPC──▶ 行情服务
+                     │                  ──gRPC──▶ 配置/监控服务 (T0 实例清单版本提交, §7.2)
                      ├─ 鉴权: 登录/会话/token 校验, RBAC (三角色)
                      ├─ REST: 下单/撤单/母单 CRUD 转发 (无状态)
                      ├─ 推送网关: 订阅管理 + topic 鉴权 + seq 分配 + 环形缓冲
@@ -363,8 +364,9 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 ### 7.1 通用约定
 
 - 前缀 `/api/v1`，JSON，统一响应信封 `{code, message, data}`；
-- 错误码分段：`1xxxx` 参数/前置校验、`2xxxx` 柜台拒绝、`3xxxx` 风控拦截、`4xxxx` 权限、`5xxxx` 系统异常；`3xxxx` 内部按风控道次细分（《风控设计规则》§8.1）：`31xxx` 资金闸、`32xxx` 价格闸、`33xxx` 数量闸、`34xxx` 频率闸、`35xxx` 名单闸、`36xxx` 级联闸、`37xxx` 盘中监控（M1–M6）、`38xxx` 预占额度、`39xxx` 急停/禁开仓；
-- 变更类接口带 `Idempotency-Key` 头（防连点重复下单）。
+- 错误码分段：`1xxxx` 参数/前置校验、`2xxxx` 柜台拒绝、`3xxxx` 风控拦截、`4xxxx` 权限、`5xxxx` 系统异常；`3xxxx` 内部按风控道次细分（《风控设计规则》§8.1）：`31xxx` 资金闸、`32xxx` 价格闸、`33xxx` 数量闸、`34xxx` 频率闸、`35xxx` 名单闸、`36xxx` 级联闸、`37xxx` 盘中监控（M1–M10）、`38xxx` 预占额度、`39xxx` 急停/禁开仓；`5xxxx` 内部 `51xxx` 为通信层（51001 通道不可用、51002 通道超时、51003 帧校验失败、51004 版本不兼容、51005 序列空洞、51006 订阅非法，《通信数据结构设计》§8）；
+- 变更类接口带 `Idempotency-Key` 头（防连点重复下单）；
+- **数值编码**：金额/价格等定点数值（int64 万分之一、比例 ppm）JSON 序列化一律**字符串**（proto int64 的默认 JSON 行为，规避 JS 2^53 精度上限）；前端 `shared/` 提供定点↔展示换算（《通信数据结构设计》§7.2）。
 
 ### 7.2 接口清单
 
@@ -389,7 +391,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 | | `GET /parent-orders?status=` | 母单列表 |
 | | `GET /parent-orders/{id}` | 详情（含子单） |
 | | `POST /parent-orders/{id}/actions` | 干预：`{action: start\|pause\|resume\|stop\|amend}` + 参数 |
-| T0 | `POST /t0-instances` | 创建实例 |
+| T0 | `POST /t0-instances` | 创建实例（=向配置中心提交实例清单新版本，敞口类参数走风控复核后生效；《通信数据结构设计》§5.2） |
 | | `GET /t0-instances?date=` | 实例列表 |
 | | `GET /t0-instances/{id}` | 详情（含子单+信号日志） |
 | | `POST /t0-instances/{id}/actions` | `{action: start\|pause\|resume\|stop}`（start：LOADED→RUNNING 人工启动，《策略架构设计》§2.2） |
@@ -407,7 +409,7 @@ Idempotency-Key: 6f1c-...
   "code": "600519",
   "side": "buy",
   "orderType": "limit",        // limit | market(五档即成剩撤等)
-  "price": 1688.00,
+  "price": "16880000",         // int64 万分之一定点, JSON 序列化为字符串(§7.1)
   "quantity": 100,
   "marginType": null,          // 两融: collat_buy|collat_sell|fin_buy|sec_sell|buy_to_cover|direct_repay
   "futureFlag": null           // 期货: open_long|open_short|close_long|close_short|close_today
