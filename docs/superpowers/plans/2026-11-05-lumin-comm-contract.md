@@ -256,7 +256,7 @@ git commit -m "feat: add engine<->gateway wire messages (13 structs, size frozen
 
 - [ ] **Step 1: 写失败测试**
 
-sizeof 276/80/36/16；offsetof 抽查 `MdL1Snapshot.bids==112`、`asks==192`、`status_flags==272`、`MdSignal.model_version==44`；flags 位值断言（bit0..bit5 对应停牌/集合竞价/已涨停/已跌停/静止/源降级）；`MdL1Snapshot{};` 全零。
+sizeof 276/80/36/16；offsetof 抽查 `MdL1Snapshot.bids==112`、`asks==192`、`status_flags==272`、`MdSignal.model_version==60`；flags 位值断言（bit0..bit5 对应停牌/集合竞价/已涨停/已跌停/静止/源降级）；`MdL1Snapshot{};` 全零。
 
 - [ ] **Step 2: 运行验证失败**
 
