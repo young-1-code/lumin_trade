@@ -55,6 +55,28 @@ struct Order {
 
 enum class AdapterState { Disconnected, Connected };
 enum class SendResult { Accepted, Unavailable, Rejected };
+enum class RiskCode { Pass = 0, InvalidRequest = 100, KillSwitch = 101 };
+
+struct RiskDecision {
+  RiskCode code{RiskCode::Pass};
+  std::string message;
+  bool passed() const { return code == RiskCode::Pass; }
+};
+
+class IRiskChecker {
+public:
+  virtual ~IRiskChecker() = default;
+  virtual RiskDecision check(const OrderRequest&) const = 0;
+};
+
+class BasicRiskChecker final : public IRiskChecker {
+public:
+  RiskDecision check(const OrderRequest& request) const override;
+  void set_kill_switch(bool enabled) { kill_switch_ = enabled; }
+  bool kill_switch() const { return kill_switch_; }
+private:
+  bool kill_switch_{false};
+};
 
 using ReportSink = std::function<void(const ExecutionReport&)>;
 
@@ -119,7 +141,8 @@ private:
 class GatewayCore {
 public:
   explicit GatewayCore(std::shared_ptr<ITradingAdapter> adapter,
-                       std::shared_ptr<Journal> journal = std::make_shared<Journal>());
+                       std::shared_ptr<Journal> journal = std::make_shared<Journal>(),
+                       std::shared_ptr<IRiskChecker> risk = std::make_shared<BasicRiskChecker>());
 
   void start();
   void stop();
@@ -135,6 +158,7 @@ private:
   bool valid(const OrderRequest& request) const;
   std::shared_ptr<ITradingAdapter> adapter_;
   std::shared_ptr<Journal> journal_;
+  std::shared_ptr<IRiskChecker> risk_;
   uint64_t next_cl_ord_id_{1};
   uint64_t gateway_seq_{0};
   std::unordered_map<uint64_t, Order> orders_;

@@ -27,7 +27,8 @@ int main() {
 
   auto adapter = std::make_shared<MockAdapter>();
   auto journal = std::make_shared<Journal>();
-  GatewayCore gateway(adapter, journal);
+  auto risk = std::make_shared<BasicRiskChecker>();
+  GatewayCore gateway(adapter, journal, risk);
   gateway.start();
 
   adapter->set_place_mode(MockAdapter::PlaceMode::PartialFill);
@@ -49,5 +50,16 @@ int main() {
   bad.quantity = 0;
   const auto rejected = gateway.place(bad);
   assert(gateway.find(rejected)->status == OrderStatus::Rejected);
+
+  risk->set_kill_switch(true);
+  const auto killed = gateway.place(request("killed"));
+  assert(gateway.find(killed)->status == OrderStatus::Rejected);
+
+  risk->set_kill_switch(false);
+  adapter->set_cancel_rejected(true);
+  adapter->set_place_mode(MockAdapter::PlaceMode::Ack);
+  const auto cancel_rejected = gateway.place(request("cancel-rejected"));
+  assert(gateway.cancel(cancel_rejected));
+  assert(gateway.find(cancel_rejected)->status == OrderStatus::CancelRejected);
   gateway.stop();
 }

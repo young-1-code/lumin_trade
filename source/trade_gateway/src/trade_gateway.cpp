@@ -45,6 +45,15 @@ void MockAdapter::emit_duplicate_last_report() {
   if (sink_ && last_report_.cl_ord_id != 0) sink_(last_report_);
 }
 
+RiskDecision BasicRiskChecker::check(const OrderRequest& request) const {
+  if (kill_switch_) return {RiskCode::KillSwitch, "gateway kill switch"};
+  if (request.account_id == 0 || request.symbol.empty() ||
+      request.idempotency_key.empty() || request.price_e4 <= 0 || request.quantity <= 0) {
+    return {RiskCode::InvalidRequest, "invalid order request"};
+  }
+  return {};
+}
+
 void Journal::append(Event event, uint64_t cl_ord_id, OrderStatus status) {
   records_.push_back({event, cl_ord_id, status});
 }
@@ -94,18 +103,16 @@ void FileJournal::append(Event event, uint64_t cl_ord_id, OrderStatus status) {
 }
 
 GatewayCore::GatewayCore(std::shared_ptr<ITradingAdapter> adapter,
-                         std::shared_ptr<Journal> journal)
-    : adapter_(std::move(adapter)), journal_(std::move(journal)) {
+                         std::shared_ptr<Journal> journal,
+                         std::shared_ptr<IRiskChecker> risk)
+    : adapter_(std::move(adapter)), journal_(std::move(journal)), risk_(std::move(risk)) {
   adapter_->set_report_sink([this](const ExecutionReport& report) { on_report(report); });
 }
 
 void GatewayCore::start() { adapter_->start(); }
 void GatewayCore::stop() { adapter_->stop(); }
 
-bool GatewayCore::valid(const OrderRequest& request) const {
-  return request.account_id != 0 && !request.symbol.empty() &&
-         !request.idempotency_key.empty() && request.price_e4 > 0 && request.quantity > 0;
-}
+bool GatewayCore::valid(const OrderRequest& request) const { return risk_->check(request).passed(); }
 
 uint64_t GatewayCore::place(const OrderRequest& request) {
   const auto key = std::to_string(request.account_id) + ":" + request.idempotency_key;
