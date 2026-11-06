@@ -16,6 +16,13 @@ target_link_libraries(test_codec PRIVATE lumin::comm)
 target_compile_options(test_codec PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_codec COMMAND test_codec)
 
+# 统一帧头契约回归(Spec §2.2):40B 编解码往返 / CRC32 标准向量 /
+# 校验顺序 / seq 空洞 / 心跳体 16B
+add_executable(test_frame test_frame.cc)
+target_link_libraries(test_frame PRIVATE lumin::comm)
+target_compile_options(test_frame PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_frame COMMAND test_frame)
+
 # C++/Python 对拍:两侧 --dump 逐行一致(Spec §9 评审门)。找不到
 # Python3 解释器时跳过注册并告警 —— 对拍是加分验收,配置必须总能成功
 find_package(Python3 COMPONENTS Interpreter)
