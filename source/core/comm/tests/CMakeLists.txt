@@ -33,3 +33,10 @@ if(Python3_FOUND)
 else()
     message(WARNING "Python3 解释器未找到,跳过 codec_parity 对拍注册")
 endif()
+
+# 引擎<->网关线上消息结构回归(Spec §3.1/§3.2):13 结构尺寸冻结 /
+# 关键字段 offsetof / value-init 全零 / 聚合初始化 round-trip
+add_executable(test_engine_gateway_msgs test_engine_gateway_msgs.cc)
+target_link_libraries(test_engine_gateway_msgs PRIVATE lumin::comm)
+target_compile_options(test_engine_gateway_msgs PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_engine_gateway_msgs COMMAND test_engine_gateway_msgs)
