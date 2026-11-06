@@ -124,10 +124,14 @@ inline void finalize_crc32(MsgHeader& hdr, const void* body)
     hdr.flags |= kFlagCrc32;
 }
 
-// 编帧:header+body 连续写入 dst,返回总长(40+body_len)。
+// 编帧:header+body 连续写入 dst,返回 0 成功,总长经 out_len 出参带回。
+// 为什么长度走出参而非返回值:全局口径「可失败函数返回 int(0 成功,非 0 取
+// 51xxx)」要求返回值域与错误码不相交 —— 总长(40+body_len)上限 65575 与
+// 51xxx 错误码段重叠(body_len=50963 时总长恰为 51003,即 kErrFrameCheck,
+// 会被误读为失败);长度改由出参承载后,返回值与 decode_frame 同为纯状态码。
 // 容量不足返回 kErrFrameCheck 且不写半截 —— 半截帧留在缓冲里会被下游
-// 误当完整帧消费;契约是「要么整帧,要么不动」
-inline int encode_frame(char* dst, size_t dst_cap, const MsgHeader& hdr, const void* body)
+// 误当完整帧消费;契约是「要么整帧,要么不动」,此时 *out_len 同样不写
+inline int encode_frame(char* dst, size_t dst_cap, const MsgHeader& hdr, const void* body, size_t* out_len)
 {
     const size_t total = kFrameHeaderSize + hdr.body_len;
     if (dst_cap < total) {
@@ -137,7 +141,8 @@ inline int encode_frame(char* dst, size_t dst_cap, const MsgHeader& hdr, const v
     if (hdr.body_len > 0) {  // body_len=0 时 memcpy(nullptr,0) 是 UB,显式跳过
         std::memcpy(dst + kFrameHeaderSize, body, hdr.body_len);
     }
-    return static_cast<int>(total);
+    *out_len = total;
+    return 0;
 }
 
 // 解帧:校验顺序 len>=40 → magic → version → body_len<=len-40 → crc(bit0 开
@@ -149,6 +154,8 @@ inline int decode_frame(const char* src, size_t len, MsgHeader& hdr, const char*
     if (len < kFrameHeaderSize) {
         return comm::kErrFrameCheck;
     }
+    // 先拷后校验:此时 hdr 里已是未校验的原始 40B —— 返回非 0 后 hdr 各字段
+    // 可能是脏数据/攻击载荷,调用方失败后禁止再读 hdr 的任何字段
     std::memcpy(&hdr, src, kFrameHeaderSize);
     if (hdr.magic != kFrameMagic) {
         return comm::kErrFrameCheck;

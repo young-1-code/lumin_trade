@@ -72,12 +72,13 @@ void run_tests()
     assert(hdr.crc32 == lumin::wire::crc32_ieee(body, kBodyLen));
 
     char buf[lumin::wire::kFrameHeaderSize + kBodyLen];
-    const int n = encode_frame(buf, sizeof(buf), hdr, body);
-    assert(n == static_cast<int>(lumin::wire::kFrameHeaderSize + kBodyLen));
+    size_t n = 0;  // 成功路径由出参带回总长,返回值纯状态码(值域与 51xxx 不相交)
+    assert(encode_frame(buf, sizeof(buf), hdr, body, &n) == 0);
+    assert(n == lumin::wire::kFrameHeaderSize + kBodyLen);
 
     MsgHeader out{};
     const char* body_ptr = nullptr;
-    assert(decode_frame(buf, static_cast<size_t>(n), out, body_ptr) == 0);
+    assert(decode_frame(buf, n, out, body_ptr) == 0);
     assert(out.magic == hdr.magic);
     assert(out.version == hdr.version);
     assert(out.msg_type == hdr.msg_type);
@@ -125,11 +126,14 @@ void run_tests()
     broken[flags_off] = static_cast<char>(broken[flags_off] & ~lumin::wire::kFlagCrc32);
     assert(decode_frame(broken, sizeof(broken), bad, body_ptr) == 0);
 
-    // --- encode 容量不足:kErrFrameCheck,且禁止写半截(dst 保持哨兵)
+    // --- encode 容量不足:kErrFrameCheck,禁止写半截(dst 保持哨兵),
+    // 且 *out_len 也不写(保持哨兵值)—— 失败路径零副作用
     char small[lumin::wire::kFrameHeaderSize + kBodyLen];
     std::memset(small, 0xAA, sizeof(small));
     MsgHeader h2 = make_header(lumin::comm::MsgType::kChildOrder, kBodyLen, kSrcEngine, 2);
-    assert(encode_frame(small, lumin::wire::kFrameHeaderSize + kBodyLen - 1, h2, body) == kErrFrameCheck);
+    size_t small_len = 0xC0FFEEu;  // 哨兵:断言失败路径连出参都不动
+    assert(encode_frame(small, lumin::wire::kFrameHeaderSize + kBodyLen - 1, h2, body, &small_len) == kErrFrameCheck);
+    assert(small_len == 0xC0FFEEu);
     for (size_t i = 0; i < sizeof(small); ++i)
         assert(small[i] == '\xAA');
 
@@ -145,11 +149,12 @@ void run_tests()
     MsgHeader hb_hdr = make_header(lumin::comm::MsgType::kHeartbeat, static_cast<uint16_t>(sizeof(hb)), kSrcEngine, 3);
     finalize_crc32(hb_hdr, &hb);
     char hb_buf[lumin::wire::kFrameHeaderSize + sizeof(hb)];
-    assert(encode_frame(hb_buf, sizeof(hb_buf), hb_hdr, &hb) ==
-           static_cast<int>(lumin::wire::kFrameHeaderSize + sizeof(hb)));
+    size_t hb_n = 0;
+    assert(encode_frame(hb_buf, sizeof(hb_buf), hb_hdr, &hb, &hb_n) == 0);
+    assert(hb_n == lumin::wire::kFrameHeaderSize + sizeof(hb));
     MsgHeader hb_out{};
     const char* hb_body = nullptr;
-    assert(decode_frame(hb_buf, sizeof(hb_buf), hb_out, hb_body) == 0);
+    assert(decode_frame(hb_buf, hb_n, hb_out, hb_body) == 0);
     assert(hb_out.body_len == 16);  // 契约冻结:心跳体恰 16B,漂移即坏
     assert(hb_out.msg_type == static_cast<uint16_t>(lumin::comm::MsgType::kHeartbeat));
     lumin::wire::HeartbeatBody hb_back{};
