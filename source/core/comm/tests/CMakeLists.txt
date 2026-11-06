@@ -9,3 +9,20 @@ add_executable(test_id_registry test_id_registry.cc)
 target_link_libraries(test_id_registry PRIVATE lumin::comm)
 target_compile_options(test_id_registry PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_id_registry COMMAND test_id_registry)
+
+# codec 契约回归(Spec §1.3/§4.3):定点换算/标的代码/信号 ID hex/传输时间戳
+add_executable(test_codec test_codec.cc)
+target_link_libraries(test_codec PRIVATE lumin::comm)
+target_compile_options(test_codec PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_codec COMMAND test_codec)
+
+# C++/Python 对拍:两侧 --dump 逐行一致(Spec §9 评审门)。找不到
+# Python3 解释器时跳过注册并告警 —— 对拍是加分验收,配置必须总能成功
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_FOUND)
+    add_test(NAME codec_parity
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/codec_parity.py
+                     $<TARGET_FILE:test_codec> ${CMAKE_CURRENT_SOURCE_DIR}/../codec/lumin_codec.py)
+else()
+    message(WARNING "Python3 解释器未找到,跳过 codec_parity 对拍注册")
+endif()
