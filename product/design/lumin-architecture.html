@@ -101,11 +101,11 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <header>
   <div class="eyebrow">lumin · A 股量化交易系统 · 现货 / 两融 / 期货</div>
   <h1>总体架构</h1>
-  <p class="lead">一套面向机构投资者的量化交易终端：核心单体为三个 C++ 进程（交易网关、策略引擎、行情与信号网关），以 byte_channel 共享内存 IPC 承载微秒级热路径；Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与 Go 配置/监控服务构成接入与管控外围。</p>
+  <p class="lead">一套面向机构投资者的量化交易终端：核心单体为四个 C++ 进程（trade_gateway、query_gateway、策略引擎、行情与信号网关——交易网关拆分为交易路径与查询/推送双进程），以 byte_channel 共享内存 IPC 承载微秒级热路径；Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与 Go 配置/监控服务构成接入与管控外围。</p>
   <div class="meta">
     <span><b>架构形态</b> 核心单体 + 周边服务</span>
     <span><b>中间件</b> byte_channel · Redis · MySQL · gRPC</span>
-    <span><b>依据</b> 产品 / 框架 / 终端 / 后台 / AI 信号源 五份设计文档（V1.0–V1.1）</span>
+    <span><b>依据</b> 产品 / 框架 / 终端 / 后台 / AI 信号源 / 通信契约 设计文档（V1.0–V1.3）</span>
   </div>
 </header>
 
@@ -113,7 +113,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
   <div class="sec-head"><span class="sec-no">图一</span><h2 class="sec-title">总体架构拓扑</h2></div>
   <figure>
     <div class="fig-scroll fig-main">
-<svg viewBox="0 0 1440 970" role="img" aria-label="lumin 总体架构拓扑：用户层两个终端经 BFF 层接入 C++ 三进程交易核心与 Python AI 信号服务，向下对接 LDP/CTP 柜台与行情源">
+<svg viewBox="0 0 1440 970" role="img" aria-label="lumin 总体架构拓扑：用户层两个终端经 BFF 层接入 C++ 四进程交易核心（trade_gateway、query_gateway、策略引擎、行情与信号网关）与 Python AI 信号服务，向下对接 LDP/CTP 柜台与行情源">
 <defs>
 <marker id="an" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--fg)"/></marker>
 <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--hot)"/></marker>
@@ -157,12 +157,12 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 
 <!-- ③ 交易核心容器 -->
 <rect class="bc" x="60" y="400" width="1000" height="390" rx="12"/>
-<text x="80" y="430" font-size="12.5" font-weight="700" fill="var(--fg)">交易核心 · C++ 三进程</text>
+<text x="80" y="430" font-size="12.5" font-weight="700" fill="var(--fg)">交易核心 · C++ 四进程</text>
 
 <rect class="bd" x="100" y="452" width="280" height="280" rx="10"/>
-<text class="tt" x="114" y="482">交易网关</text>
+<text class="tt" x="114" y="482">trade_gateway</text>
 <rect class="cp" x="330" y="462" width="36" height="20" rx="10"/><text class="cpt" x="348" y="476" text-anchor="middle">C++</text>
-<text class="tst" x="114" y="500">柜台接入 · 唯一下单入口</text>
+<text class="tst" x="114" y="500">交易路径 · 柜台接入 · 唯一下单入口</text>
 <line class="dv" x1="114" y1="512" x2="366" y2="512"/>
 <text class="tm" x="114" y="534">LDP / CTP 适配器<tspan> · 每资金账户一实例</tspan></text>
 <text class="tm" x="114" y="561">委托处理器<tspan> · 全局 ClOrdID</tspan></text>
@@ -171,6 +171,13 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <text class="tm" x="114" y="642">回报路由器<tspan> · 幂等去重 · 双路分发</tspan></text>
 <text class="tm" x="114" y="669">账户 / 持仓<tspan> · 试算 · 母单预占 · STP 索引</tspan></text>
 <text class="tm" x="114" y="696">Journal<tspan> · 顺序落盘 · 异步入 MySQL</tspan></text>
+<text class="tm" x="114" y="723">fanout 投影<tspan> · lumin.gw.fanout → query_gateway</tspan></text>
+
+<rect class="bd" x="430" y="734" width="430" height="50" rx="10"/>
+<text class="tt" x="444" y="757">query_gateway</text>
+<rect class="cp" x="824" y="742" width="30" height="20" rx="10"/><text class="cpt" x="839" y="756" text-anchor="middle">C++</text>
+<text class="tst" x="600" y="757">查询与页面推送 · 与交易路径隔离</text>
+<text class="tm" x="444" y="777">消费 lumin.gw.fanout 只读副本<tspan> · 查询 rpc + ReportStream → 交易 BFF</tspan></text>
 
 <rect class="bd" x="430" y="452" width="280" height="280" rx="10"/>
 <text class="tt" x="444" y="482">策略引擎</text>
@@ -219,7 +226,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <path class="en" d="M1070,276 H1090" marker-end="url(#an)"/>
 
 <!-- BFF → 核心 -->
-<path class="eh" d="M330,320 V368 H200 V452" marker-end="url(#ah)"/><text class="lh" x="338" y="360">gRPC 下单 · 回报流</text>
+<path class="eh" d="M330,320 V368 H200 V452" marker-end="url(#ah)"/><text class="lh" x="338" y="360">gRPC 写路径 · 下单 / 母单动作</text>
 <path class="es" d="M460,320 V382 H860 V452" marker-end="url(#as)"/><text class="ls" x="650" y="375">gRPC 行情流 · quote topic → 页面</text>
 <path class="em" d="M1235,320 V388 H1000 V400" marker-end="url(#am)"/><text class="lm" x="1115" y="381">Redis pub/sub · 阈值 / 急停 ≤2s</text>
 
@@ -228,9 +235,10 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <path class="eh" d="M380,590 H430" marker-end="url(#ah)"/><text class="lh" x="405" y="606" text-anchor="middle">回报 · 行情</text>
 <text class="lc" x="405" y="522" text-anchor="middle">byte_channel</text>
 <text class="lc" x="405" y="622" text-anchor="middle">SPSC · μs 级</text>
+<path class="eh" d="M380,700 H410 V760 H430" marker-end="url(#ah)"/>
 <path class="es" d="M940,452 V440 H570 V452" marker-end="url(#as)"/>
 <path class="es" d="M980,452 V424 H280 V452" marker-end="url(#as)"/>
-<text class="ls" x="640" y="417" text-anchor="middle">byte_channel 行情 / 信号扇出 → 策略引擎 · 交易网关</text>
+<text class="ls" x="640" y="417" text-anchor="middle">byte_channel 行情 / 信号扇出 → 策略引擎 · trade_gateway</text>
 
 <!-- AI 推理 ↔ 网关 -->
 <path class="es" d="M1040,515 H1110" marker-end="url(#as)"/><text class="ls" x="1075" y="507" text-anchor="middle">行情拉流</text>
@@ -264,7 +272,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <line class="em" x1="1096" y1="938" x2="1122" y2="938" marker-end="url(#am)"/><text class="tst" x="1132" y="942">盘后离线 · T+1 归因 / 发布</text>
 </svg>
     </div>
-    <figcaption>四层结构自上而下即一次请求的路径：用户层（交易面 / 管控面物理隔离）→ 接入与管控层 → 交易核心与 AI 信号层 → 外部柜台与行情源。母单指令同样经交易网关中转 byte_channel 进入策略引擎；进程隔离的设计收益是「策略崩溃不中断柜台连接与在场子单撤单」。</figcaption>
+    <figcaption>四层结构自上而下即一次请求的路径：用户层（交易面 / 管控面物理隔离）→ 接入与管控层 → 交易核心与 AI 信号层 → 外部柜台与行情源。母单指令同样经交易网关中转 byte_channel 进入策略引擎；进程隔离的设计收益是「策略崩溃不中断柜台连接与在场子单撤单」。网关侧拆为 trade_gateway（交易路径）与 query_gateway（查询与页面推送，仅消费 lumin.gw.fanout 只读副本）双进程，查询与推送负载隔离在交易路径之外（《通信数据结构设计》§1.1）。</figcaption>
   </figure>
 </section>
 <section>
@@ -294,15 +302,15 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
       <rect class="bd" x="790" y="238" width="100" height="44" rx="8"/><text x="840" y="265" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">柜台</text>
       <path class="eh" d="M835,143 V238" marker-start="url(#ah)" marker-end="url(#ah)"/>
       <rect class="bd" x="620" y="238" width="140" height="44" rx="8"/><text x="690" y="259" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">回报路由器</text><text class="tst" x="690" y="275" text-anchor="middle">幂等去重</text>
-      <rect class="bd" x="430" y="238" width="130" height="44" rx="8"/><text x="495" y="265" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">BFF 推送流</text>
+      <rect class="bd" x="430" y="238" width="130" height="44" rx="8"/><text x="495" y="259" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">query_gateway</text><text class="tst" x="495" y="274" text-anchor="middle">ReportStream → BFF</text>
       <rect class="bd" x="250" y="238" width="120" height="44" rx="8"/><text x="310" y="265" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">页面</text>
       <path class="eh" d="M790,260 H760" marker-end="url(#ah)"/><text class="lh" x="775" y="252" text-anchor="middle">回报</text>
-      <path class="eh" d="M620,260 H560" marker-end="url(#ah)"/><text class="lh" x="590" y="252" text-anchor="middle">μs · gRPC</text>
+      <path class="eh" d="M620,260 H560" marker-end="url(#ah)"/><text class="lh" x="590" y="252" text-anchor="middle">μs·fanout</text>
       <path class="eh" d="M430,260 H370" marker-end="url(#ah)"/><text class="lh" x="400" y="252" text-anchor="middle">WS 推送</text>
       <text class="tst" x="455" y="318" text-anchor="middle">柜台回报为唯一事实 · 回报 → 页面 ≤200ms P99 · 算法子单风控额度按母单预占</text>
       </svg>
       </div>
-      <figcaption>风控为嵌入式设计（决策记录见《风控设计规则》§1.5）：G1–G6+M6 同步过闸，M1–M5 盘中监控经原子状态位生效，不阻塞下单路径。母单创建时预占风控额度、子单执行消耗、终止释放，避免并发子单超发；引擎到柜台前置耗时预算 ≤100μs，全链路瓶颈在柜台。</figcaption>
+      <figcaption>风控为嵌入式设计（决策记录见《风控设计规则》§1.5）：G1–G6+M6 同步过闸，M1–M5 盘中监控经原子状态位生效，不阻塞下单路径。母单创建时预占风控额度、子单执行消耗、终止释放，避免并发子单超发；引擎到柜台前置耗时预算 ≤100μs，全链路瓶颈在柜台。网关拆分后，回报路由器的页面推送经 lumin.gw.fanout 线级投影由 query_gateway 承载（ReportStream），交易路径与查询/推送隔离（《通信数据结构设计》§1.1）。</figcaption>
     </figure>
 
     <figure id="fig3">
@@ -338,7 +346,8 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
       <div class="sec-head"><span class="sec-no">附表 A</span><h2 class="sec-title">进程与服务清单</h2></div>
       <table>
         <tr><th>进程 / 服务</th><th>语言</th><th>职责</th></tr>
-        <tr><td>交易网关</td><td>C++</td><td>柜台适配（LDP / CTP）、嵌入式风控模块（G1–G6+M6 同步闸链、盘中监控 M1–M5、账本/预占/STP）、委托与回报路由、账户持仓管理</td></tr>
+        <tr><td>trade_gateway</td><td>C++</td><td>交易路径：柜台适配（LDP / CTP）、嵌入式风控模块（G1–G6+M6 同步闸链、盘中监控 M1–M5、账本/预占/STP）、委托与回报路由、账户持仓管理、lumin.gw.fanout 线级投影</td></tr>
+        <tr><td>query_gateway</td><td>C++</td><td>查询与页面推送：消费 lumin.gw.fanout 维护只读副本，承载查询 rpc 与 ReportStream，与交易路径隔离</td></tr>
         <tr><td>策略引擎</td><td>C++</td><td>母单执行器、拆单算法、T0 信号策略、母单状态机</td></tr>
         <tr><td>行情与信号网关</td><td>C++</td><td>行情接入、L1 + 五档聚合、AI 信号校验接入、订阅扇出</td></tr>
         <tr><td>AI 模型服务</td><td>Python</td><td>双模型推理（LightGBM 截面 / TCN 时序）、盘后训练与模型治理</td></tr>
@@ -350,10 +359,11 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
       <div class="sec-head"><span class="sec-no">附表 B</span><h2 class="sec-title">进程间通道与延迟预算</h2></div>
       <table>
         <tr><th>通道</th><th>技术</th><th>延迟</th></tr>
-        <tr><td>策略引擎 ↔ 交易网关</td><td>byte_channel SPSC 双向</td><td><span class="lat">≤100μs</span></td></tr>
+        <tr><td>策略引擎 ↔ trade_gateway</td><td>byte_channel SPSC 双向</td><td><span class="lat">≤100μs</span></td></tr>
+        <tr><td>trade_gateway → query_gateway</td><td>byte_channel 通用扇出（lumin.gw.fanout 线级投影）</td><td><span class="lat">μs 级</span></td></tr>
         <tr><td>行情网关 → 引擎 / 网关</td><td>byte_channel 单向扇出</td><td><span class="lat">μs 级</span></td></tr>
         <tr><td>AI 服务 → 行情与信号网关</td><td>gRPC 推送 AiSignal</td><td><span class="lat">毫秒级</span></td></tr>
-        <tr><td>BFF ↔ 交易网关</td><td>gRPC 下单 / 回报流</td><td><span class="lat">≤5ms</span></td></tr>
+        <tr><td>BFF ↔ trade_gateway / query_gateway</td><td>gRPC 写路径（下单 / 动作）/ 读路径（查询 + ReportStream）</td><td><span class="lat">≤5ms</span></td></tr>
         <tr><td>配置中心 → 核心进程</td><td>Redis pub/sub + 版本号</td><td><span class="lat">≤5s · 急停 ≤2s</span></td></tr>
         <tr><td>回报 → 页面（P99）</td><td>gRPC 流 + WS</td><td><span class="lat">≤200ms</span></td></tr>
         <tr><td>行情 → 页面（P99）</td><td>gRPC 流 + WS</td><td><span class="lat">≤300ms</span></td></tr>
@@ -363,6 +373,6 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 </section>
 
 <footer>
-  依据：《产品说明文档》V1.0+（2026-11-04 增补盘中监控 M1–M6）、《交易系统设计框架》V1.1（2026-11-04 嵌入式风控）、《风控设计规则》V0.9（2026-11-04）、《web交易终端设计》V1.0、《运维管理后台系统》V1.0、《AI模型信号源架构设计》V1.1；《策略架构设计》文档待写（拆单节奏、T0 信号模型、执行质量指标暂未覆盖）。梳理日期 2026-11-04。
+  依据：《产品说明文档》V1.0+、《交易系统设计框架》V1.3（2026-11-06 网关拆分双进程）、《风控设计规则》V1.1、《web交易终端设计》V1.1、《运维管理后台系统》V1.1、《AI模型信号源架构设计》V1.1、《策略架构设计》V0.10、《通信数据结构设计》V0.9。梳理日期 2026-11-06。
 </footer>
 </div>

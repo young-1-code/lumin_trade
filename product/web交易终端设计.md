@@ -2,12 +2,12 @@
 
 | 项 | 内容 |
 |---|---|
-| 文档版本 | V1.0 |
+| 文档版本 | V1.1（2026-11-06 BFF 双 gRPC 端点：交易动作→trade_gateway、查询与回报流→query_gateway） |
 | 上游文档 | 《产品说明文档》V1.0、《通信数据结构设计》V0.9（消息契约） |
 | 技术栈 | React 18 + TypeScript + Vite / Node.js BFF |
 | 文档边界 | 浏览器前端 + BFF 层 + 前后端通信协议（REST + WebSocket） |
 | 文档状态 | 初稿（待评审） |
-| 编写日期 | 2026-10-12 |
+| 编写日期 | 2026-11-06 |
 | 读者对象 | 前端、BFF、交易核心开发，测试，UI 设计师 |
 
 ---
@@ -329,7 +329,9 @@ subscribe 时 BFF 按 token 权限校验 topic：交易员只能订阅自己账�
 BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴权、协议转换、推送分发、接口聚合**——浏览器不直连交易核心，交易核心不关心 WebSocket。
 
 ```
-浏览器 ──HTTPS/WS──▶ BFF (Node.js) ──gRPC/私有协议──▶ 交易核心 (C++)
+浏览器 ──HTTPS/WS──▶ BFF (Node.js) ──gRPC──▶ 交易核心 (C++)
+                     │  写路径(下单/撤单/母单与实例动作) → trade_gateway
+                     │  读路径(查询类 rpc) + ReportStream → query_gateway
                      │                  ──gRPC──▶ 行情服务
                      │                  ──gRPC──▶ 配置/监控服务 (T0 实例清单版本提交, §7.2)
                      ├─ 鉴权: 登录/会话/token 校验, RBAC (三角色)
@@ -355,7 +357,8 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 2. **双因素登录**：密码 + TOTP；
 3. **错误码映射**：柜台原始错误文本透传展示（hover 详情），同时映射到产品文档 11.3 四分类（柜台拒绝/前置校验/风控拦截/系统异常）驱动 UI 呈现；
 4. **会话与 WS token 分离**：REST 会话 token 与 WS token 独立签发，WS token 短时效（10min）且单连接有效，重连时 refresh 换新——防 token 复用开多条连接；
-5. **横向扩展预留**：V1 单实例（推送网关有连接亲和），V2 按账户一致性哈希分片，协议不变。
+5. **横向扩展预留**：V1 单实例（推送网关有连接亲和），V2 按账户一致性哈希分片，协议不变；
+6. **双 gRPC 端点**（网关拆分，《通信数据结构设计》§5.2）——交易核心网关侧为双进程，同一 `trading.proto` 由两宿主分别实现，BFF 持两个 gRPC 端点：交易动作（`PlaceOrder/CancelOrder/CancelBatch/CreateParent/ParentOrderService.Action/T0InstanceService.Action`）→ **trade_gateway**；查询类 rpc（`GetOrders/GetFills/GetParents/GetParent/GetInstances/GetInstance`）与 `ReportStream` 订阅 → **query_gateway**（数据源为其 `lumin.gw.fanout` 只读副本，事件格式不变）。`Idempotency-Key` 语义不变：BFF 透传 gRPC metadata，去重与 ClOrdID 映射在 trade_gateway。
 
 ---
 
@@ -365,7 +368,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 
 - 前缀 `/api/v1`，JSON，统一响应信封 `{code, message, data}`；
 - 错误码分段：`1xxxx` 参数/前置校验、`2xxxx` 柜台拒绝、`3xxxx` 风控拦截、`4xxxx` 权限、`5xxxx` 系统异常；`3xxxx` 内部按风控道次细分（《风控设计规则》§8.1）：`31xxx` 资金闸、`32xxx` 价格闸、`33xxx` 数量闸、`34xxx` 频率闸、`35xxx` 名单闸、`36xxx` 级联闸、`37xxx` 盘中监控（M1–M10）、`38xxx` 预占额度、`39xxx` 急停/禁开仓；`5xxxx` 内部 `51xxx` 为通信层（51001 通道不可用、51002 通道超时、51003 帧校验失败、51004 版本不兼容、51005 序列空洞、51006 订阅非法，《通信数据结构设计》§8）；
-- 变更类接口带 `Idempotency-Key` 头（防连点重复下单）；
+- 变更类接口带 `Idempotency-Key` 头（防连点重复下单；BFF 透传 gRPC metadata，去重在 trade_gateway，《通信数据结构设计》§5.2）；
 - **数值编码**：金额/价格等定点数值（int64 万分之一、比例 ppm）JSON 序列化一律**字符串**（proto int64 的默认 JSON 行为，规避 JS 2^53 精度上限）；前端 `shared/` 提供定点↔展示换算（《通信数据结构设计》§7.2）。
 
 ### 7.2 接口清单
