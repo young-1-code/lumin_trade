@@ -1,7 +1,7 @@
 #pragma once
-#include "trade_gateway/adapter.hpp"
-#include "trade_gateway/journal.hpp"
-#include "trade_gateway/risk.hpp"
+#include "trade_gateway/adapter/adapter.hpp"
+#include "trade_gateway/journal/journal.hpp"
+#include "trade_gateway/risk/risk.hpp"
 #include <memory>
 #include <unordered_map>
 #include <unordered_set>

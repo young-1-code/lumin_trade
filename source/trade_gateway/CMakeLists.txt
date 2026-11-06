@@ -6,10 +6,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(trade_gateway STATIC
-  src/adapter.cpp
-  src/risk.cpp
-  src/journal.cpp
-  src/core.cpp
+  src/adapter/adapter.cpp
+  src/risk/risk.cpp
+  src/journal/journal.cpp
+  src/core/core.cpp
 )
 target_include_directories(trade_gateway PUBLIC include)
 target_compile_options(trade_gateway PRIVATE -Wall -Wextra -Wpedantic)

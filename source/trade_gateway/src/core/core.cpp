@@ -1,4 +1,4 @@
-#include "trade_gateway/core.hpp"
+#include "trade_gateway/core/core.hpp"
 namespace lumin::trade_gateway {
 GatewayCore::GatewayCore(std::shared_ptr<ITradingAdapter> adapter, std::shared_ptr<Journal> journal, std::shared_ptr<IRiskChecker> risk) : adapter_(std::move(adapter)), journal_(std::move(journal)), risk_(std::move(risk)) { adapter_->set_report_sink([this](const ExecutionReport& r) { on_report(r); }); }
 void GatewayCore::start() { adapter_->start(); }

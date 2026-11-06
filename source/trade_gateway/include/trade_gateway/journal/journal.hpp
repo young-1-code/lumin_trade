@@ -1,5 +1,5 @@
 #pragma once
-#include "trade_gateway/domain.hpp"
+#include "trade_gateway/domain/domain.hpp"
 #include <string>
 #include <vector>
 namespace lumin::trade_gateway {

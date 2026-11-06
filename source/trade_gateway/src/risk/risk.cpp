@@ -1,4 +1,4 @@
-#include "trade_gateway/risk.hpp"
+#include "trade_gateway/risk/risk.hpp"
 namespace lumin::trade_gateway {
 RiskDecision BasicRiskChecker::check(const OrderRequest& request) const {
   if (kill_switch_) return {RiskCode::KillSwitch, "gateway kill switch"};

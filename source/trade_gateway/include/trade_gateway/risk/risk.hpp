@@ -1,5 +1,5 @@
 #pragma once
-#include "trade_gateway/domain.hpp"
+#include "trade_gateway/domain/domain.hpp"
 namespace lumin::trade_gateway {
 enum class RiskCode { Pass = 0, InvalidRequest = 100, KillSwitch = 101 };
 struct RiskDecision { RiskCode code{RiskCode::Pass}; std::string message; bool passed() const { return code == RiskCode::Pass; } };

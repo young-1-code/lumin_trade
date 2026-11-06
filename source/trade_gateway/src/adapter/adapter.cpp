@@ -1,4 +1,4 @@
-#include "trade_gateway/adapter.hpp"
+#include "trade_gateway/adapter/adapter.hpp"
 #include <algorithm>
 namespace lumin::trade_gateway {
 void MockAdapter::start() { state_ = AdapterState::Connected; }

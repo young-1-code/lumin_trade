@@ -1,4 +1,4 @@
-#include "trade_gateway/journal.hpp"
+#include "trade_gateway/journal/journal.hpp"
 #include <fstream>
 namespace lumin::trade_gateway {
 void Journal::append(Event event, uint64_t id, OrderStatus status) { records_.push_back({event, id, status}); }
