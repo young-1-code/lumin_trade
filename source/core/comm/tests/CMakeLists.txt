@@ -40,3 +40,10 @@ add_executable(test_engine_gateway_msgs test_engine_gateway_msgs.cc)
 target_link_libraries(test_engine_gateway_msgs PRIVATE lumin::comm)
 target_compile_options(test_engine_gateway_msgs PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_engine_gateway_msgs COMMAND test_engine_gateway_msgs)
+
+# 行情线上消息结构回归(Spec §3.3):PriceLevel/L1 快照/信号/通道状态四结构
+# 尺寸冻结 / 关键字段 offsetof / status_flags 位值 / value-init 全零
+add_executable(test_md_msgs test_md_msgs.cc)
+target_link_libraries(test_md_msgs PRIVATE lumin::comm)
+target_compile_options(test_md_msgs PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_md_msgs COMMAND test_md_msgs)
