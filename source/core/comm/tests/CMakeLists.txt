@@ -47,3 +47,18 @@ add_executable(test_md_msgs test_md_msgs.cc)
 target_link_libraries(test_md_msgs PRIVATE lumin::comm)
 target_compile_options(test_md_msgs PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_md_msgs COMMAND test_md_msgs)
+
+# byte_channel 进程内往返集成(Spec §2.2/§9 测试要点 1):帧协议建在 SPSC
+# 字节流通道之上的可执行证明 —— 连发 3 帧(心跳/子单/L1 快照)后逐帧取回
+# 解码,体 memcmp 全等、msg_type/seq 正确、seq_gap 连续。byte_channel 是
+# 只读依赖(独立仓库),include 路径从 tests/ 上溯三级到工作区 base 模块
+# (tests→comm→core→source):ipc/ 提供 spsc_channel.hpp,上一级 core/ 是
+# 其内部 #include "channel_comm.h" 的解析根。不进 lumin_comm 本体 —— 契约
+# 头保持自包含,只有集成测试感知传输层。
+add_executable(test_channel_roundtrip test_channel_roundtrip.cc)
+target_link_libraries(test_channel_roundtrip PRIVATE lumin::comm)
+target_include_directories(test_channel_roundtrip PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../base/byte_channel/core/ipc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../base/byte_channel/core)
+target_compile_options(test_channel_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_channel_roundtrip COMMAND test_channel_roundtrip)
