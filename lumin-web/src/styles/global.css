@@ -413,3 +413,20 @@ body,
 .chart {
   width: 100%;
 }
+
+/* ---------- T0 交易 ---------- */
+
+.t0-detail h3 {
+  margin: 20px 0 8px;
+  font-size: 14px;
+}
+
+.countdown {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.countdown.is-over {
+  color: var(--color-up);
+}

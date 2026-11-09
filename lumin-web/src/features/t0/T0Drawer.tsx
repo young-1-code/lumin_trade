@@ -1,0 +1,206 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Descriptions, Drawer, Tag } from 'antd';
+import type { ColDef } from 'ag-grid-community';
+import type { EChartsOption } from 'echarts';
+import { useT0Instance } from '../../api/hooks';
+import Chart from '../../components/Chart';
+import DataGrid from '../../components/DataGrid';
+import { ORDER_STATUS_TEXT, T0_STATUS_TEXT } from '../../shared/constants';
+import { formatDateTime, formatPpm, formatPrice, formatQty } from '../../shared/format';
+import type { ChildOrder, T0Action, T0Status } from '../../shared/types';
+import { allowedT0Actions } from '../parent-order/stateMachine';
+import { formatCountdown, msUntilForcedClose } from './countdown';
+
+const ACTION_TEXT: Record<T0Action, string> = {
+  start: '启动',
+  pause: '暂停',
+  resume: '继续',
+  stop: '停止',
+};
+
+const STATUS_COLOR: Record<T0Status, string> = {
+  LOADED: 'default',
+  RUNNING: 'processing',
+  PAUSED: 'warning',
+  FINISHED: 'success',
+};
+
+const CHILD_COLUMNS: ColDef<ChildOrder>[] = [
+  { headerName: '委托号', field: 'orderId', minWidth: 110 },
+  {
+    headerName: '价格',
+    field: 'price',
+    width: 100,
+    valueFormatter: (params) => (params.value ? formatPrice(params.value) : '市价'),
+  },
+  {
+    headerName: '数量',
+    field: 'quantity',
+    width: 90,
+    valueFormatter: (params) => formatQty(params.value),
+  },
+  {
+    headerName: '状态',
+    field: 'status',
+    width: 100,
+    valueFormatter: (params) =>
+      ORDER_STATUS_TEXT[params.value as keyof typeof ORDER_STATUS_TEXT] ?? '',
+  },
+  {
+    headerName: '时间',
+    field: 'createdAt',
+    width: 100,
+    valueFormatter: (params) => formatDateTime(params.value),
+  },
+];
+
+export default function T0Drawer({
+  instanceId,
+  busy,
+  onClose,
+  onAction,
+}: {
+  instanceId: string | null;
+  busy?: boolean;
+  onClose(): void;
+  onAction(instanceId: string, action: T0Action): void;
+}) {
+  const { data } = useT0Instance(instanceId);
+  const instance = data?.instance;
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const remaining = instance
+    ? msUntilForcedClose(now, instance.forcedCloseAt)
+    : 0;
+
+  const signalOption = useMemo<EChartsOption>(() => {
+    const signals = data?.signals ?? [];
+    const price = (value: string) => Number(value) / 10_000;
+    return {
+      tooltip: { trigger: 'axis' },
+      legend: { data: ['买入信号', '卖出信号'] },
+      grid: { left: 56, right: 24, top: 36, bottom: 28 },
+      xAxis: { type: 'category', data: signals.map((signal) => formatDateTime(signal.ts)) },
+      yAxis: { type: 'value', scale: true, name: '价格' },
+      series: [
+        {
+          name: '买入信号',
+          type: 'scatter',
+          symbol: 'triangle',
+          symbolSize: 12,
+          itemStyle: { color: '#cf1322' },
+          data: signals.map((signal) =>
+            signal.side === 'buy' ? price(signal.price) : null,
+          ),
+        },
+        {
+          name: '卖出信号',
+          type: 'scatter',
+          symbol: 'triangle',
+          symbolRotate: 180,
+          symbolSize: 12,
+          itemStyle: { color: '#389e0d' },
+          data: signals.map((signal) =>
+            signal.side === 'sell' ? price(signal.price) : null,
+          ),
+        },
+      ],
+    };
+  }, [data]);
+
+  const exposureOption = useMemo<EChartsOption>(() => {
+    const series = data?.exposureSeries ?? [];
+    return {
+      tooltip: { trigger: 'axis' },
+      grid: { left: 56, right: 24, top: 24, bottom: 28 },
+      xAxis: { type: 'category', data: series.map((point) => formatDateTime(point.ts)) },
+      yAxis: { type: 'value', name: '净敞口' },
+      series: [
+        {
+          name: '净敞口',
+          type: 'line',
+          smooth: true,
+          areaStyle: { opacity: 0.15 },
+          data: series.map((point) => point.exposure),
+        },
+      ],
+    };
+  }, [data]);
+
+  const actions = instance ? allowedT0Actions(instance.status) : [];
+
+  return (
+    <Drawer
+      open={Boolean(instanceId)}
+      width={760}
+      onClose={onClose}
+      title={instance ? `${instance.code} ${instance.codeName}` : 'T0 详情'}
+      destroyOnHidden
+    >
+      {instance && (
+        <div className="t0-detail">
+          <Descriptions column={2} size="small" bordered>
+            <Descriptions.Item label="状态">
+              <Tag color={STATUS_COLOR[instance.status]}>
+                {T0_STATUS_TEXT[instance.status]}
+              </Tag>
+            </Descriptions.Item>
+            <Descriptions.Item label="底仓">
+              {formatQty(instance.baseQty)}
+            </Descriptions.Item>
+            <Descriptions.Item label="买入">{formatQty(instance.buyQty)}</Descriptions.Item>
+            <Descriptions.Item label="卖出">{formatQty(instance.sellQty)}</Descriptions.Item>
+            <Descriptions.Item label="净敞口">
+              {formatQty(instance.netExposure)}
+            </Descriptions.Item>
+            <Descriptions.Item label="T 收益">
+              {formatPpm(instance.tReturnPpm)}
+            </Descriptions.Item>
+          </Descriptions>
+
+          <h3>{instance.forcedCloseAt} 强平倒计时</h3>
+          <div
+            className={`countdown mono-number${remaining === 0 ? ' is-over' : ''}`}
+            data-testid="t0-countdown"
+          >
+            {remaining === 0 ? '已到强平时间' : formatCountdown(remaining)}
+          </div>
+
+          {actions.length > 0 && (
+            <div className="drawer-actions" data-testid="t0-actions">
+              {actions.map((action) => (
+                <Button
+                  key={action}
+                  type={action === 'stop' ? 'default' : 'primary'}
+                  danger={action === 'stop'}
+                  loading={busy}
+                  onClick={() => onAction(instance.instanceId, action)}
+                >
+                  {ACTION_TEXT[action]}
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <h3>信号与成交</h3>
+          <Chart testId="chart-signals" option={signalOption} height={220} />
+
+          <h3>净敞口曲线</h3>
+          <Chart testId="chart-exposure" option={exposureOption} height={200} />
+
+          <h3>子单</h3>
+          <DataGrid<ChildOrder>
+            columnDefs={CHILD_COLUMNS}
+            rowData={data?.children ?? []}
+            emptyText="暂无子单"
+          />
+        </div>
+      )}
+    </Drawer>
+  );
+}
