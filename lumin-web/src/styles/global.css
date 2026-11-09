@@ -1,0 +1,48 @@
+:root {
+  --top-nav-height: 56px;
+  --left-sidebar-width: 224px;
+  --left-sidebar-collapsed-width: 64px;
+  --right-panel-width: 280px;
+  --status-bar-height: 28px;
+  --color-up: #cf1322;
+  --color-down: #389e0d;
+  --color-bg: #f5f6f8;
+  --color-panel: #ffffff;
+  --color-border: #e8e8e8;
+  --color-text: #1f1f1f;
+  --color-text-secondary: #8c8c8c;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+.login-page {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.text-up {
+  color: var(--color-up);
+}
+
+.text-down {
+  color: var(--color-down);
+}
+
+.mono-number {
+  font-variant-numeric: tabular-nums;
+}
