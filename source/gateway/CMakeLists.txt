@@ -1,0 +1,42 @@
+cmake_minimum_required(VERSION 3.22)
+project(lumin_gateway LANGUAGES CXX)
+
+# 全工程 C++17(禁 gnu 扩展),保证与 comm/byte_channel 编译口径一致
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# comm 是已定版契约模块(自带 LUMIN_COMM_BUILD_TESTS, 默认 ON): 先关掉它的
+# 自带测试再引入, 避免 comm 的测试目标混进 gateway 构建树; 二进制目录名固定
+# lumin_comm, 不依赖默认命名
+set(LUMIN_COMM_BUILD_TESTS OFF)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../core/comm lumin_comm)
+
+# 三告警旗只作用于 gateway 自身: 目录级编译选项只影响其后创建的目标/子目录,
+# 放在 add_subdirectory(lumin_comm) 之后, 不给契约模块的构建口径加码
+add_compile_options(-Wall -Wextra -Wpedantic)
+
+# gateway 公共库 header-only: include 根 = source/, 头文件一律以
+# "gateway/common/xxx.h" 引用(与 comm 模块 "comm/xxx.h" 同一上移一级风格)
+add_library(lumin_gw_common INTERFACE)
+add_library(lumin::gw ALIAS lumin_gw_common)
+target_include_directories(lumin_gw_common INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_compile_features(lumin_gw_common INTERFACE cxx_std_17)
+
+# 公共头直接引用 comm 契约头(boot.h 已用 "comm/codec/time.h"): 把依赖挂
+# INTERFACE 上, 消费方只链 lumin::gw 即自包含, 不必记住双库清单
+target_link_libraries(lumin_gw_common INTERFACE lumin_comm)
+
+# byte_channel 只读依赖(独立仓库, 绝不修改): channel.hpp/spsc_channel.hpp/
+# mem_region.hpp 在 core/ipc 下, 而其内部 #include "channel_comm.h" 的解析根
+# 在 core/ —— 两个 include 根都挂 INTERFACE, 后续 frame_publisher/subscriber
+# 头直接可用, 测试亦然
+target_include_directories(lumin_gw_common INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core/ipc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core)
+
+option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
+if(LUMIN_GATEWAY_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

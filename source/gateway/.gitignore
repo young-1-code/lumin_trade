@@ -1,0 +1,3 @@
+# 本地构建树(brief 约定 cmake -B ./source/gateway/build):不入库,
+# 也保护后续任务 `git add ./source/gateway` 不误提交构建产物
+build/
