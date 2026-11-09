@@ -1,0 +1,228 @@
+// trade_gateway 应用骨架(锚《通信数据结构设计》§2.4 通道拓扑、§2.5 恢复):
+// 三通道接线 + 引擎事件到 fanout 的线级投影 + 引擎 boot 变化触发 RESYNC。
+// 业务内核(GatewayCore)由后续任务桥接,本任务只固化通道平面与恢复协议;
+// 0x0101–0x0104 仅计数占位,避免骨架阶段做半截业务。
+//
+// 线程模型:单线程 step() 驱动 —— 排空 eng.evt、排空 md.snapshot、补两路
+// 心跳;生产者 push 为短自旋(拥塞超时 51002),消费为两段式零等待。
+// Thread/Shared 只影响建通道与接线方式:Shared 按 topic 订阅(重试直至
+// 生产者出现),Thread 由测试注入 shm 指针。
+
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+// byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "channel.hpp"
+#include "spsc_channel.hpp"
+#pragma GCC diagnostic pop
+
+#include "comm/id_registry.h"
+#include "comm/wire/engine_gateway_msgs.h"
+#include "comm/wire/msg_header.h"
+#include "gateway/common/boot.h"
+#include "gateway/common/frame_publisher.h"
+#include "gateway/common/frame_subscriber.h"
+#include "gateway/common/topics.h"
+
+namespace lumin::gw {
+
+struct TradeGwConfig {
+    MemoryType type = MemoryType::Shared;
+    std::string topic_suffix;  // Shared 测试防串台(主进程留空)
+    Timing timing;
+};
+
+class TradeGwApp {
+ public:
+    // Thread 模式必须先 attach_engine/attach_md;Shared 模式按 topic 订阅,
+    // 引擎/行情未启动时阻塞重试(锚 §2.5「重试直至出现」),返回 0。
+    int init(const TradeGwConfig& cfg)
+    {
+        cfg_ = cfg;
+        const std::string reports_topic = std::string(kTopicGwReports) + cfg.topic_suffix;
+        const std::string fanout_topic = std::string(kTopicGwFanout) + cfg.topic_suffix;
+        const std::string engine_topic = std::string(kTopicEngEvt) + cfg.topic_suffix;
+        const std::string md_topic = std::string(kTopicMdSnapshot) + cfg.topic_suffix;
+
+        // 同进程两个生产者共享一个 boot_id(boot.h 约定),心跳才能被对端
+        // 一致识别为同一次网关启动。
+        const uint64_t boot = generate_boot_id();
+        reports_.set_boot_id(boot);
+        fanout_.set_boot_id(boot);
+
+        int result = reports_.create_or_recover(kCapGwReports, reports_topic, cfg.type, cfg.timing);
+        if (result != 0) {
+            return result;
+        }
+        result = fanout_.create_or_recover(kCapGwFanout, fanout_topic, cfg.type, cfg.timing);
+        if (result != 0) {
+            return result;
+        }
+
+        if (cfg.type == MemoryType::Thread) {
+            if (engine_shm_ == nullptr || md_shm_ == nullptr) {
+                return comm::kErrInvalidSubscription;
+            }
+            result = engine_.attach(engine_shm_, PopMode::kCopy, cfg.timing);
+            if (result != 0) {
+                return result;
+            }
+            return md_.attach(md_shm_, PopMode::kPopLock, cfg.timing);
+        }
+        result = engine_.subscribe_retry(engine_topic, PopMode::kCopy, cfg.timing);
+        if (result != 0) {
+            return result;
+        }
+        return md_.subscribe_retry(md_topic, PopMode::kPopLock, cfg.timing);
+    }
+
+    // Thread 模式注入口(init 前调用):测试用生产者 shm 指针直接接线。
+    void attach_engine(void* shm) { engine_shm_ = shm; }
+    void attach_md(void* shm) { md_shm_ = shm; }
+
+    void* reports_shm() const { return reports_.shm(); }
+    void* fanout_shm() const { return fanout_.shm(); }
+
+    // 单轮驱动:排空引擎事件 → 排空行情快照 → 补两路心跳。
+    // 帧校验/订阅类致命码(51xxx)上抛,调用方停循环并拒绝继续(锚 §2.5)。
+    int step(uint64_t now_mono_ns)
+    {
+        int result = drain_engine();
+        if (result != 0) {
+            return result;
+        }
+        result = drain_md();
+        if (result != 0) {
+            return result;
+        }
+        result = reports_.send_heartbeat_if_due(now_mono_ns);
+        if (result != 0) {
+            return result;
+        }
+        return fanout_.send_heartbeat_if_due(now_mono_ns);
+    }
+
+    uint64_t engine_boot_id() const { return engine_.boot_id(); }
+    bool engine_boot_changed() const { return engine_boot_changes_ > 0; }
+    uint64_t fanout_last_seq() const { return fanout_.last_seq(); }
+    uint64_t reports_last_seq() const { return reports_.last_seq(); }
+    uint64_t engine_msg_count() const { return engine_msg_count_; }
+    uint64_t md_frame_count() const { return md_frame_count_; }
+    uint64_t fanout_congestion() const { return fanout_.congestion_count(); }
+    bool md_silent(uint64_t now_mono_ns) const { return md_.silent(now_mono_ns); }
+
+ private:
+    int drain_engine()
+    {
+        Frame frame{};
+        for (;;) {
+            const int result = engine_.pop_frame(frame);
+            if (result == channel_status::kWouldBlock) {
+                break;
+            }
+            if (result != 0) {
+                return result;
+            }
+            const int handled = handle_engine_frame(frame);
+            if (handled != 0) {
+                return handled;
+            }
+        }
+        // take_boot_changed 读后清:每轮只触发一次 RESYNC,避免重复风暴。
+        if (engine_.take_boot_changed()) {
+            ++engine_boot_changes_;
+            return send_resync(engine_.boot_id());
+        }
+        return 0;
+    }
+
+    int drain_md()
+    {
+        Frame frame{};
+        for (;;) {
+            const int result = md_.pop_frame(frame);
+            if (result == channel_status::kWouldBlock) {
+                break;
+            }
+            if (result != 0) {
+                return result;
+            }
+            ++md_frame_count_;
+        }
+        return 0;
+    }
+
+    // 0x0105–0x0107 是引擎状态/进度/事件,按线级原样投影到 fanout
+    // (src_id 保持引擎,seq 由 fanout 通道重编);0x0101–0x0104 是业务
+    // 指令,留给业务内核桥接,骨架只计数。
+    int handle_engine_frame(const Frame& frame)
+    {
+        switch (static_cast<comm::MsgType>(frame.hdr.msg_type)) {
+            case comm::MsgType::kParentState:
+            case comm::MsgType::kProgressSnapshot:
+            case comm::MsgType::kT0Event:
+                return project_to_fanout(frame.hdr, frame.body, frame.body_len);
+            case comm::MsgType::kChildOrder:
+            case comm::MsgType::kChildCancel:
+            case comm::MsgType::kCtrlAck:
+            case comm::MsgType::kResvRequest:
+                ++engine_msg_count_;
+                return 0;
+            default:
+                return 0;  // heartbeat 已在 FrameSubscriber 内跟踪
+        }
+    }
+
+    // 投影保留 msg_type/src_id/ts_ns,只重编本通道 seq 并重算 CRC。
+    int project_to_fanout(const wire::MsgHeader& hdr, const void* body, uint16_t body_len)
+    {
+        wire::MsgHeader projected = hdr;
+        projected.seq = fanout_.last_seq() + 1;
+        wire::finalize_crc32(projected, body);
+        return fanout_.push_raw(projected, body, body_len);
+    }
+
+    // 引擎重启:reports(给引擎)与 fanout(给 query_gateway)同发
+    // RESYNC_BEGIN/END(0 条记录),src_id=0 标识网关自产(裁决 2)。
+    int send_resync(uint64_t boot_id)
+    {
+        wire::ResyncMark mark{};
+        mark.boot_id = boot_id;
+        mark.record_count = 0;  // 骨架阶段无实体快照,记录数为 0
+        mark.ts_ns = 0;
+
+        int result =
+            reports_.push(static_cast<uint16_t>(comm::MsgType::kResyncBegin), comm::kSrcGateway, &mark, sizeof(mark));
+        if (result != 0) {
+            return result;
+        }
+        result =
+            reports_.push(static_cast<uint16_t>(comm::MsgType::kResyncEnd), comm::kSrcGateway, &mark, sizeof(mark));
+        if (result != 0) {
+            return result;
+        }
+        result =
+            fanout_.push(static_cast<uint16_t>(comm::MsgType::kResyncBegin), comm::kSrcGateway, &mark, sizeof(mark));
+        if (result != 0) {
+            return result;
+        }
+        return fanout_.push(static_cast<uint16_t>(comm::MsgType::kResyncEnd), comm::kSrcGateway, &mark, sizeof(mark));
+    }
+
+    TradeGwConfig cfg_{};
+    FramePublisher<SpscPublisher, SpscSubscriber> reports_;
+    FramePublisher<Pulisher, Subscriber> fanout_;
+    FrameSubscriber<SpscSubscriber> engine_;
+    FrameSubscriber<Subscriber> md_;
+    void* engine_shm_ = nullptr;
+    void* md_shm_ = nullptr;
+    uint64_t engine_boot_changes_ = 0;
+    uint64_t engine_msg_count_ = 0;
+    uint64_t md_frame_count_ = 0;
+};
+
+}  // namespace lumin::gw
