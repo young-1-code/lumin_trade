@@ -22,12 +22,14 @@ export interface UiState {
   connState: ConnectionState;
   unreadAlerts: number;
   holes: number;
+  activeCode: string;
   prefs: UiPrefs;
   toggleLeft(): void;
   setConnState(state: ConnectionState): void;
   bumpAlerts(): void;
   clearAlerts(): void;
   setHoles(holes: number): void;
+  setActiveCode(code: string): void;
   setPrefs(prefs: Partial<UiPrefs>): void;
 }
 
@@ -38,6 +40,7 @@ export const useUiStore = create<UiState>()(
       connState: 'idle',
       unreadAlerts: 0,
       holes: 0,
+      activeCode: '600519',
       prefs: { ...DEFAULT_PREFS },
 
       toggleLeft() {
@@ -54,6 +57,9 @@ export const useUiStore = create<UiState>()(
       },
       setHoles(holes) {
         set({ holes });
+      },
+      setActiveCode(activeCode) {
+        set({ activeCode });
       },
       setPrefs(prefs) {
         set((state) => ({ prefs: { ...state.prefs, ...prefs } }));

@@ -46,3 +46,222 @@ body,
 .mono-number {
   font-variant-numeric: tabular-nums;
 }
+
+/* ---------- 应用壳层 ---------- */
+
+.app-shell {
+  display: grid;
+  height: 100%;
+  grid-template-columns: var(--left-sidebar-width) minmax(0, 1fr) var(--right-panel-width);
+  grid-template-rows: var(--top-nav-height) minmax(0, 1fr) var(--status-bar-height);
+  grid-template-areas:
+    'top top top'
+    'left main right'
+    'status status status';
+  background: var(--color-bg);
+}
+
+.app-shell.is-collapsed {
+  grid-template-columns: var(--left-sidebar-collapsed-width) minmax(0, 1fr) var(--right-panel-width);
+}
+
+.top-nav {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--color-panel);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.brand {
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.account-select {
+  min-width: 140px;
+}
+
+.main-menu {
+  flex: 1;
+  min-width: 0;
+  border-bottom: none !important;
+  background: transparent;
+}
+
+.top-nav-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.left-sidebar {
+  grid-area: left;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--color-panel);
+  border-right: 1px solid var(--color-border);
+}
+
+.sidebar-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px;
+}
+
+.sidebar-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 8px 12px;
+}
+
+.sidebar-section + .sidebar-section {
+  margin-top: 16px;
+}
+
+.sidebar-section h3 {
+  margin: 8px 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.watch-list,
+.position-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.watch-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.watch-row:hover {
+  background: #fafafa;
+}
+
+.watch-row.is-active {
+  background: #e6f4ff;
+}
+
+.watch-row .code-name,
+.position-list .code-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.position-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.app-main {
+  grid-area: main;
+  min-width: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.right-quote-panel {
+  grid-area: right;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--color-panel);
+  border-left: 1px solid var(--color-border);
+}
+
+.status-bar {
+  grid-area: status;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 16px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  background: var(--color-panel);
+  border-top: 1px solid var(--color-border);
+}
+
+.status-clock {
+  margin-left: auto;
+}
+
+.conn-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-text-secondary);
+}
+
+.conn-open .conn-dot {
+  background: var(--color-down);
+}
+
+.conn-connecting .conn-dot {
+  background: #faad14;
+}
+
+.conn-closed .conn-dot,
+.conn-idle .conn-dot {
+  background: var(--color-text-secondary);
+}
+
+.order-book {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.book-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 2px 4px;
+}
+
+.book-last {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 4px;
+  margin: 4px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.page h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.route-loading {
+  display: block;
+  margin: 48px auto;
+}

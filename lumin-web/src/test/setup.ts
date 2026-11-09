@@ -13,18 +13,25 @@ class ResizeObserverStub {
 }
 globalThis.ResizeObserver = ResizeObserverStub as unknown as typeof ResizeObserver;
 
-Object.defineProperty(window, 'matchMedia', {
-  writable: true,
-  value: vi.fn().mockImplementation((query: string) => ({
+// 用普通函数而不是 vi.fn()：vitest 的 restoreMocks 会在每个用例前清掉 mock 实现，
+// antd 的响应式断点会在渲染期调用 matchMedia，被清掉后会拿到 undefined。
+function createMatchMedia(query: string): MediaQueryList {
+  return {
     matches: false,
     media: query,
     onchange: null,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })),
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  } as unknown as MediaQueryList;
+}
+
+Object.defineProperty(window, 'matchMedia', {
+  writable: true,
+  configurable: true,
+  value: createMatchMedia,
 });
 
 if (!Element.prototype.scrollIntoView) {

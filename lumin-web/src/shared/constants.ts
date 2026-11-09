@@ -45,3 +45,15 @@ export const NAV_ITEMS = [
   { key: 'algo', path: '/algo', label: '算法拆单' },
   { key: 't0', path: '/t0', label: 'T0 交易' },
 ] as const;
+
+/** A 股交易时段：9:30–11:30、13:00–15:00，周末休市。 */
+export function marketPhase(date: Date = new Date()): '交易中' | '休市' {
+  const day = date.getDay();
+  if (day === 0 || day === 6) {
+    return '休市';
+  }
+  const minutes = date.getHours() * 60 + date.getMinutes();
+  const morning = minutes >= 9 * 60 + 30 && minutes <= 11 * 60 + 30;
+  const afternoon = minutes >= 13 * 60 && minutes <= 15 * 60;
+  return morning || afternoon ? '交易中' : '休市';
+}

@@ -1,0 +1,101 @@
+import { useEffect } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { api, apiMode, backend, eventSource } from '../api';
+import { queryKeys, useBoot } from '../api/hooks';
+import type { Order, Quote } from '../shared/types';
+import { quoteStore } from '../stores/quoteStore';
+import { useSessionStore } from '../stores/session';
+import { useUiStore } from '../stores/ui';
+import { WsClient } from './client';
+import { createMockTransport } from './mockTransport';
+import { createRealTransport } from './realTransport';
+
+/** 订阅行情/委托/风控告警，把 WS 事件写回 Query 缓存与行情 store。 */
+export function useRealtimeBridge(acctId: string | null): void {
+  const queryClient = useQueryClient();
+  const setConnState = useUiStore((state) => state.setConnState);
+  const bumpAlerts = useUiStore((state) => state.bumpAlerts);
+  const { data: boot } = useBoot();
+  const watchlist = boot?.watchlist ?? [];
+  const watchlistKey = watchlist.join(',');
+
+  // 数组身份每次渲染都会变，effect 只依赖 join 出来的 key。
+  useEffect(() => {
+    const codes = watchlistKey ? watchlistKey.split(',') : [];
+    const wsUrl =
+      (import.meta.env.VITE_WS_URL as string | undefined) ??
+      `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
+    const transport =
+      apiMode === 'mock'
+        ? createMockTransport(eventSource)
+        : createRealTransport(wsUrl, () => useSessionStore.getState().wsToken);
+
+    const client = new WsClient({
+      transport,
+      onState: setConnState,
+      onEnvelope: (envelope) => {
+        const topic = envelope.topic;
+        if (topic.startsWith('quote:')) {
+          quoteStore.apply(topic.slice('quote:'.length), envelope.data as Quote);
+          return;
+        }
+        if (topic.startsWith('orders:')) {
+          const order = envelope.data as Order;
+          queryClient.setQueryData<Order[]>(
+            queryKeys.orders('today', acctId),
+            (old) => {
+              if (!old) {
+                return [order];
+              }
+              const index = old.findIndex((item) => item.orderId === order.orderId);
+              if (index < 0) {
+                return [order, ...old];
+              }
+              const next = [...old];
+              next[index] = order;
+              return next;
+            },
+          );
+          return;
+        }
+        if (topic.startsWith('risk:')) {
+          bumpAlerts();
+          void queryClient.invalidateQueries({ queryKey: ['alerts'] });
+          return;
+        }
+        if (topic.startsWith('parent:')) {
+          void queryClient.invalidateQueries({ queryKey: ['parents'] });
+          void queryClient.invalidateQueries({ queryKey: ['parent'] });
+          return;
+        }
+        if (topic.startsWith('t0:')) {
+          void queryClient.invalidateQueries({ queryKey: ['t0'] });
+        }
+      },
+    });
+
+    client.connect();
+    for (const code of codes) {
+      client.subscribe(`quote:${code}`);
+      api
+        .quotes(code)
+        .then((quote) => quoteStore.apply(code, quote))
+        .catch(() => undefined);
+    }
+    if (acctId) {
+      client.subscribe(`orders:${acctId}`);
+      client.subscribe(`risk:${acctId}`);
+      client.subscribe(`account:${acctId}`);
+    }
+
+    const ticker =
+      apiMode === 'mock' ? setInterval(() => backend.tickQuotes(), 500) : null;
+
+    return () => {
+      if (ticker !== null) {
+        clearInterval(ticker);
+      }
+      client.close();
+    };
+  }, [acctId, watchlistKey, queryClient, setConnState, bumpAlerts]);
+}
