@@ -9,6 +9,7 @@ export interface DataGridProps<T extends object> {
   rowData: T[];
   selection?: GridSelection;
   onSelectionChanged?: (rows: T[]) => void;
+  onRowClicked?: (row: T) => void;
   emptyText?: string;
 }
 
@@ -23,6 +24,7 @@ export default function DataGrid<T extends object>({
   rowData,
   selection = 'none',
   onSelectionChanged,
+  onRowClicked,
   emptyText = '暂无数据',
 }: DataGridProps<T>) {
   const rowSelection = useMemo<RowSelectionOptions | undefined>(() => {
@@ -36,7 +38,7 @@ export default function DataGrid<T extends object>({
   }, [selection]);
 
   return (
-    <div className="data-grid">
+    <div className={`data-grid${onRowClicked ? ' is-clickable' : ''}`}>
       <AgGridReact<T>
         rowData={rowData}
         columnDefs={columnDefs}
@@ -46,6 +48,11 @@ export default function DataGrid<T extends object>({
         rowSelection={rowSelection}
         onSelectionChanged={(event) => {
           onSelectionChanged?.(event.api.getSelectedRows());
+        }}
+        onRowClicked={(event) => {
+          if (event.data) {
+            onRowClicked?.(event.data);
+          }
         }}
         localeText={{ noRowsToShow: emptyText }}
       />

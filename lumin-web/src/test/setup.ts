@@ -43,3 +43,16 @@ if (!Element.prototype.scrollIntoView) {
 const nativeGetComputedStyle = window.getComputedStyle.bind(window);
 window.getComputedStyle = ((element: Element) =>
   nativeGetComputedStyle(element)) as typeof window.getComputedStyle;
+
+// ECharts 的 SVG renderer 仍会用 canvas.measureText 量文字；jsdom 没有 canvas 实现。
+const measureContext = {
+  font: '',
+  measureText: (text: string) => ({ width: text.length * 7 }),
+} as unknown as CanvasRenderingContext2D;
+
+function getContext(this: HTMLCanvasElement, contextId: string) {
+  return contextId === '2d' ? measureContext : null;
+}
+
+HTMLCanvasElement.prototype.getContext =
+  getContext as unknown as typeof HTMLCanvasElement.prototype.getContext;

@@ -353,3 +353,63 @@ body,
   margin: 0;
   font-weight: 600;
 }
+
+/* ---------- 算法拆单 ---------- */
+
+.data-grid.is-clickable .ag-row {
+  cursor: pointer;
+}
+
+.parent-detail h3 {
+  margin: 20px 0 8px;
+  font-size: 14px;
+}
+
+.drawer-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.algo-create {
+  max-width: 560px;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.import-step {
+  margin-top: 16px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.import-table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.import-table th,
+.import-table td {
+  padding: 6px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.import-row-error td {
+  background: #fff2f0;
+}
+
+.chart {
+  width: 100%;
+}

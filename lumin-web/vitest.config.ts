@@ -15,5 +15,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     css: false,
     restoreMocks: true,
+    // antd + AG Grid + userEvent 的交互用例在 jsdom 下较慢，默认 5s 不够。
+    testTimeout: 20_000,
   },
 });
