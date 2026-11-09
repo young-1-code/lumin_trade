@@ -35,6 +35,17 @@ target_include_directories(lumin_gw_common INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core/ipc
     ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core)
 
+# 双进程入口(运维口径命名):trade_gateway 建 reports/fanout,
+# query_gateway 只读 fanout。App 逻辑已由 tests 内的 T4/T5 用例覆盖,
+# 这里只做进程接线;--self-check 作为冒烟用例注册。
+add_executable(lumin-trade-gw trade_gateway/main.cpp)
+target_link_libraries(lumin-trade-gw PRIVATE lumin::gw)
+target_compile_options(lumin-trade-gw PRIVATE -Wall -Wextra -Wpedantic)
+
+add_executable(lumin-query-gw query_gateway/main.cpp)
+target_link_libraries(lumin-query-gw PRIVATE lumin::gw)
+target_compile_options(lumin-query-gw PRIVATE -Wall -Wextra -Wpedantic)
+
 # trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Journal/基础风控。
 # 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。
 add_subdirectory(trade_gateway/business)
@@ -42,5 +53,8 @@ add_subdirectory(trade_gateway/business)
 option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
 if(LUMIN_GATEWAY_BUILD_TESTS)
     enable_testing()
+    # 进程级冒烟:main 只做接线,自检自建 pid 后缀的模拟生产者跑几轮 step
+    add_test(NAME trade_gateway_self_check COMMAND lumin-trade-gw --self-check)
+    add_test(NAME query_gateway_self_check COMMAND lumin-query-gw --self-check)
     add_subdirectory(tests)
 endif()

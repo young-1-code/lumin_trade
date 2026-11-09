@@ -1,0 +1,146 @@
+// trade_gateway 进程入口(锚《通信数据结构设计》§2.4 通道拓扑、§2.5 恢复):
+// 默认模式建 reports/fanout 通道并等待引擎/行情出现(subscribe_retry 的
+// 重试循环天然承担跨进程启动顺序);收到 SIGINT/SIGTERM 后在下一次循环
+// 边界优雅退出。--self-check 用带 pid 后缀的 topic 起一对模拟生产者,
+// 跑几轮 step 即退出,作为构建树的冒烟用例。
+//
+// 启动顺序(框架 §5.3):行情网关 → trade_gateway → query_gateway。
+// main 不实现跨进程等待,依赖 subscribe_retry(锚 §2.5「重试直至出现」)。
+
+#include <unistd.h>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <thread>
+
+// byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "channel.hpp"
+#include "spsc_channel.hpp"
+#pragma GCC diagnostic pop
+
+#include "comm/codec/time.h"
+#include "gateway/common/frame_publisher.h"
+#include "gateway/common/topics.h"
+#include "gateway/trade_gateway/trade_gw_app.h"
+
+namespace {
+
+std::atomic<bool> g_stop{false};
+
+void on_signal(int)
+{
+    g_stop.store(true, std::memory_order_relaxed);
+}
+
+void log_line(const char* tag, const std::string& message)
+{
+    std::fprintf(stderr, "[%lld] %s: %s\n", static_cast<long long>(lumin::codec::epoch_ns_now()), tag, message.c_str());
+}
+
+void print_help()
+{
+    std::printf(
+        "lumin-trade-gw: trade_gateway 骨架(双进程拆分)\n"
+        "  subscribe: %s, %s\n"
+        "  publish:   %s, %s\n"
+        "  usage:     lumin-trade-gw [--help|--self-check]\n"
+        "  defaults:  heartbeat=1000ms silence=3000ms push_timeout=200ms retry=100ms\n",
+        lumin::gw::kTopicEngEvt, lumin::gw::kTopicMdSnapshot, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout);
+}
+
+int run_default()
+{
+    lumin::gw::TradeGwConfig cfg;
+    cfg.type = MemoryType::Shared;
+
+    log_line("trade-gateway", "starting (Shared; waiting for engine/md via subscribe retry)");
+    lumin::gw::TradeGwApp app;
+    const int init_result = app.init(cfg);
+    if (init_result != 0) {
+        log_line("trade-gateway", "init failed, refusing to start: " + std::to_string(init_result));
+        return 1;
+    }
+    log_line("trade-gateway", "ready");
+
+    while (!g_stop.load(std::memory_order_relaxed)) {
+        const int step_result = app.step(get_ns_monotonic());
+        if (step_result != 0) {
+            log_line("trade-gateway", "fatal step error, stopping: " + std::to_string(step_result));
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    log_line("trade-gateway", "stopped by signal");
+    return 0;
+}
+
+// 冒烟:自建引擎/行情模拟生产者(Shared),让 subscribe_retry 立即成功。
+// 退出前 unlink 本次 pid 后缀的全部 shm,避免 /dev/shm 残留累积。
+int run_self_check()
+{
+    const std::string suffix = "--pid-" + std::to_string(::getpid());
+    const std::string engine_topic = std::string(lumin::gw::kTopicEngEvt) + suffix;
+    const std::string md_topic = std::string(lumin::gw::kTopicMdSnapshot) + suffix;
+
+    int result = 0;
+    {
+        SpscPublisher engine_producer;
+        Pulisher md_producer;
+        if (engine_producer.create(lumin::gw::kCapEngEvt, engine_topic, MemoryType::Shared) != channel_status::kOk ||
+            md_producer.create(lumin::gw::kCapMdSnapshot, md_topic, MemoryType::Shared) != channel_status::kOk) {
+            log_line("trade-gateway", "self-check: failed to create simulated producers");
+            return 1;
+        }
+
+        lumin::gw::TradeGwConfig cfg;
+        cfg.type = MemoryType::Shared;
+        cfg.topic_suffix = suffix;
+        lumin::gw::TradeGwApp app;
+        result = app.init(cfg);
+        if (result == 0) {
+            for (int i = 0; i < 3 && result == 0; ++i) {
+                result = app.step(get_ns_monotonic());
+            }
+        }
+    }
+
+    for (const char* base : {lumin::gw::kTopicEngEvt, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout,
+                             lumin::gw::kTopicMdSnapshot}) {
+        const std::string topic = std::string(base) + suffix;
+        ::unlink(lumin::gw::detail::shared_path_for_topic(topic).c_str());
+    }
+
+    if (result != 0) {
+        log_line("trade-gateway", "self-check failed: " + std::to_string(result));
+        return 1;
+    }
+    log_line("trade-gateway", "self-check ok");
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc > 1 && std::strcmp(argv[1], "--help") == 0) {
+        print_help();
+        return 0;
+    }
+    if (argc > 1 && std::strcmp(argv[1], "--self-check") == 0) {
+        return run_self_check();
+    }
+    if (argc > 1) {
+        std::fprintf(stderr, "unknown argument: %s\n", argv[1]);
+        print_help();
+        return 2;
+    }
+
+    std::signal(SIGINT, on_signal);
+    std::signal(SIGTERM, on_signal);
+    return run_default();
+}
