@@ -1,3 +1,6 @@
+# 断言是测试的全部价值: 压倒 Release 构建注入的 -DNDEBUG, 防止测试静默空壳
+add_compile_options(-UNDEBUG)
+
 # 测试目标按任务逐个追加注册(Task 2..7 在本文件末尾续写);本 task 仅 test_pod_check
 add_executable(test_pod_check test_pod_check.cc)
 target_link_libraries(test_pod_check PRIVATE lumin::comm)

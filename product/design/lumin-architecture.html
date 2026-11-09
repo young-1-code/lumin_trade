@@ -361,7 +361,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
         <tr><th>通道</th><th>技术</th><th>延迟</th></tr>
         <tr><td>策略引擎 ↔ trade_gateway</td><td>byte_channel SPSC 双向</td><td><span class="lat">≤100μs</span></td></tr>
         <tr><td>trade_gateway → query_gateway</td><td>byte_channel 通用扇出（lumin.gw.fanout 线级投影）</td><td><span class="lat">μs 级</span></td></tr>
-        <tr><td>行情网关 → 引擎 / 网关</td><td>byte_channel 单向扇出</td><td><span class="lat">μs 级</span></td></tr>
+        <tr><td>行情网关 → 引擎 / trade_gateway</td><td>byte_channel 单向扇出</td><td><span class="lat">μs 级</span></td></tr>
         <tr><td>AI 服务 → 行情与信号网关</td><td>gRPC 推送 AiSignal</td><td><span class="lat">毫秒级</span></td></tr>
         <tr><td>BFF ↔ trade_gateway / query_gateway</td><td>gRPC 写路径（下单 / 动作）/ 读路径（查询 + ReportStream）</td><td><span class="lat">≤5ms</span></td></tr>
         <tr><td>配置中心 → 核心进程</td><td>Redis pub/sub + 版本号</td><td><span class="lat">≤5s · 急停 ≤2s</span></td></tr>

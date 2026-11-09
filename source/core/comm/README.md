@@ -1,6 +1,6 @@
 # lumin_comm — 通信契约单一事实源
 
-三核心进程(trade_gateway / 策略引擎 / md_gateway)之间全部热路径线上消息的契约层。
+四个核心进程(trade_gateway / query_gateway / 策略引擎 / md_gateway)之间全部热路径线上消息的契约层。
 header-only、C++17、无异常:消费进程以 `-I source/core` 引 `"comm/xxx.h"` 直接共享,
 不产二进制、无链接边界,契约漂移在编译期暴露(`LUMIN_POD_CHECK` 尺寸冻结)。
 

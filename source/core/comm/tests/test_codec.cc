@@ -152,7 +152,7 @@ void run_tests()
     const int64_t t1 = lumin::codec::epoch_ns_now();
     const int64_t t2 = lumin::codec::epoch_ns_now();
     assert(t1 > 0);
-    assert(t2 > t1);  // ns 精度下两次调用必然推进(get_ns_monotonic 不用于传输)
+    assert(t2 >= t1);  // 非递减(时钟粒度内相邻调用可相等): 传输 ts 契约是不回退(get_ns_monotonic 不用于传输)
 }
 
 }  // namespace
