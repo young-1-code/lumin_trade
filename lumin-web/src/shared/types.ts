@@ -265,6 +265,7 @@ export interface CancelBatchFilter {
 }
 
 export interface CreateParentRequest {
+  name: string;
   acctId: string;
   bizType: BizType;
   code: string;

@@ -1,0 +1,92 @@
+import { describe, expect, test } from 'vitest';
+import { createMockBackend } from './mockBackend';
+
+describe('mock backend', () => {
+  test('places order, appears in today list and emits orders topic', async () => {
+    const be = createMockBackend();
+    const seen: string[] = [];
+    be.events.subscribe((topic) => seen.push(topic));
+
+    const order = await be.api.placeOrder({
+      acctId: 'A1001',
+      bizType: 'spot',
+      code: '600519',
+      side: 'buy',
+      orderType: 'limit',
+      price: '16880000',
+      quantity: 100,
+    });
+
+    expect(order.status).toBe('submitted');
+    const list = await be.api.listOrders({ date: 'today', acctId: 'A1001' });
+    expect(list.some((item) => item.orderId === order.orderId)).toBe(true);
+    expect(seen).toContain('orders:A1001');
+  });
+
+  test('cancel moves order to cancelled and rejects unknown id with 20002', async () => {
+    const be = createMockBackend();
+    const order = await be.api.placeOrder({
+      acctId: 'A1001',
+      bizType: 'spot',
+      code: '600519',
+      side: 'buy',
+      orderType: 'limit',
+      price: '16880000',
+      quantity: 100,
+    });
+
+    await be.api.cancelOrder(order.orderId);
+    const list = await be.api.listOrders({ date: 'today', acctId: 'A1001' });
+    expect(list.find((item) => item.orderId === order.orderId)?.status).toBe('cancelled');
+
+    await expect(be.api.cancelOrder('missing')).rejects.toMatchObject({ code: 20002 });
+  });
+
+  test('rejects illegal parent transition with 40003', async () => {
+    const be = createMockBackend();
+    const [parent] = await be.api.listParents({});
+    expect(parent.status).toBe('PENDING');
+
+    await be.api.parentAction(parent.parentId, 'stop');
+    await expect(be.api.parentAction(parent.parentId, 'resume')).rejects.toMatchObject({
+      code: 40003,
+    });
+  });
+
+  test('boot aggregates account, codes, watchlist and today orders', async () => {
+    const be = createMockBackend();
+    const boot = await be.api.boot();
+
+    expect(boot.accounts.length).toBeGreaterThan(0);
+    expect(boot.codes.some((code) => code.code === '600519')).toBe(true);
+    expect(boot.watchlist.length).toBeGreaterThan(0);
+    expect(Array.isArray(boot.orders)).toBe(true);
+  });
+
+  test('rejects unknown code and suspended counterparty with documented codes', async () => {
+    const be = createMockBackend();
+    await expect(
+      be.api.placeOrder({
+        acctId: 'A1001',
+        bizType: 'spot',
+        code: '999999',
+        side: 'buy',
+        orderType: 'limit',
+        price: '10000',
+        quantity: 100,
+      }),
+    ).rejects.toMatchObject({ code: 10002 });
+
+    await expect(
+      be.api.placeOrder({
+        acctId: 'A1001',
+        bizType: 'spot',
+        code: '600000',
+        side: 'buy',
+        orderType: 'limit',
+        price: '10000',
+        quantity: 100,
+      }),
+    ).rejects.toMatchObject({ code: 20001 });
+  });
+});
