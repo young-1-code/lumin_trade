@@ -192,6 +192,25 @@ void test_silence_alarm()
     assert(sub.silent(get_ns_monotonic()));
 }
 
+void test_silence_ignores_stale_now()
+{
+    SpscPublisher pub;
+    assert(pub.create(kCapacity, "gw-frame-sub-stale-now", MemoryType::Thread) == channel_status::kOk);
+
+    FrameSubscriber<SpscSubscriber> sub;
+    Timing timing;
+    timing.silence_ms = 50;
+    assert(sub.attach(pub.shared_memory(), PopMode::kCopy, timing) == 0);
+
+    // 调用方的 now 在取帧之前取得(step 入口口径):取帧刷新 last_frame 后,
+    // 用旧 now 判定不得因无符号回绕误报静默。
+    const uint64_t stale_now = get_ns_monotonic();
+    push_heartbeat(1, 1, pub);
+    Frame frame{};
+    assert(sub.pop_frame(frame) == 0);
+    assert(!sub.silent(stale_now));
+}
+
 void test_pop_lock_roundtrip()
 {
     SpscPublisher pub;
@@ -266,6 +285,7 @@ int main()
     test_boot_change_reported_once();
     test_corrupted_magic_is_fatal();
     test_silence_alarm();
+    test_silence_ignores_stale_now();
     test_pop_lock_roundtrip();
     test_shared_subscribe_retry();
     return 0;

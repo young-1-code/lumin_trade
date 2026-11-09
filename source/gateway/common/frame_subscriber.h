@@ -121,6 +121,11 @@ class FrameSubscriber {
     bool silent(uint64_t now_mono_ns) const
     {
         const uint64_t threshold = static_cast<uint64_t>(timing_.silence_ms) * kNanosPerMilli;
+        // 调用方 now 在 step 入口取得,可能早于本步内 pop 刷新的 last_frame;
+        // 无符号相减会回绕成极大值,误报静默。时钟更早视为「尚未经过时间」。
+        if (now_mono_ns < last_frame_mono_) {
+            return false;
+        }
         return now_mono_ns - last_frame_mono_ >= threshold;
     }
 

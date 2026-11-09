@@ -241,6 +241,30 @@ void test_shared_stale_channel_recovered()
     ::unlink(shared_path(topic).c_str());
 }
 
+void test_probe_attach_failure_refuses_startup()
+{
+    const std::string topic = unique_topic("gw-frame-pub-noprobe");
+    ::unlink(shared_path(topic).c_str());
+    {
+        Pulisher live;
+        assert(live.create(kCapacity, topic, MemoryType::Shared) == channel_status::kOk);
+
+        // 占满全部订阅槽:探测者无法 attach。此时「探测不到」不等于「陈旧」——
+        // 活通道可能只是没有空槽,必须 fail closed 拒绝启动,不得 unlink 覆盖。
+        Subscriber holders[MAX_SUBCRIBE_NUM];
+        for (auto& holder : holders) {
+            assert(holder.subscribe(topic) == channel_status::kOk);
+        }
+
+        FramePublisher<Pulisher, Subscriber> contender;
+        Timing timing;
+        timing.probe_silence_ms = 50;
+        assert(contender.create_or_recover(kCapacity, topic, MemoryType::Shared, timing) ==
+               lumin::comm::kErrChannelUnavailable);
+    }
+    ::unlink(shared_path(topic).c_str());
+}
+
 }  // namespace
 
 int main()
@@ -251,5 +275,6 @@ int main()
     test_congestion_timeout();
     test_shared_live_channel_rejected();
     test_shared_stale_channel_recovered();
+    test_probe_attach_failure_refuses_startup();
     return 0;
 }

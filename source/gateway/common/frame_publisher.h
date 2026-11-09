@@ -82,7 +82,9 @@ class FramePublisher {
         if (result != channel_status::kAlreadyExists || type != MemoryType::Shared) {
             return comm::kErrChannelUnavailable;
         }
-        if (probe_alive(topic, timing.probe_silence_ms)) {
+        // 只有「确认陈旧」才允许 unlink 覆盖。活通道与无法探测(订阅槽已满等)
+        // 都必须 fail closed:无法监听不等于对端已死,覆盖会截断活进程的数据面。
+        if (probe_channel(topic, timing.probe_silence_ms) != ProbeResult::kStale) {
             return comm::kErrChannelUnavailable;
         }
         const std::string path = detail::shared_path_for_topic(topic);
@@ -165,13 +167,20 @@ class FramePublisher {
         congestion_count_ = 0;
     }
 
+    enum class ProbeResult : uint8_t {
+        kAlive,        // 探测窗口内收到帧:对端存活,拒绝启动
+        kStale,        // 探测窗口内无帧且能 attach:判定陈旧,可 unlink 重建
+        kUnprobeable,  // 无法 attach(如订阅槽已满):无法判断,拒绝启动
+    };
+
     // 只读 1 字节做存活探测:探测者不解析帧,读多少都不影响语义;1 字节
     // 保证任何合法帧(最小 40B 头)一到达就能立即判定,不会因帧体未齐而空等。
-    bool probe_alive(const std::string& topic, int64_t silence_ms)
+    ProbeResult probe_channel(const std::string& topic, int64_t silence_ms)
     {
         ChannelSub probe;
         if (probe.subscribe(topic) != channel_status::kOk) {
-            return false;
+            // 订阅槽耗尽等情况下 attach 失败:通道可能存在且存活,不能当作陈旧。
+            return ProbeResult::kUnprobeable;
         }
         const uint64_t deadline = get_ns_monotonic() + static_cast<uint64_t>(silence_ms) * kNanosPerMilli;
         bool alive = false;
@@ -188,7 +197,7 @@ class FramePublisher {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         probe.unsubscribe();
-        return alive;
+        return alive ? ProbeResult::kAlive : ProbeResult::kStale;
     }
 
     int encode_and_push(const wire::MsgHeader& hdr, const void* body)
