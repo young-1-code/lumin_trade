@@ -115,6 +115,9 @@ class FramePublisher {
     // 成功后同步 seq_,使 last_seq() 仍能反映该通道最后发出的序号。
     int push_raw(const wire::MsgHeader& hdr, const void* body, uint16_t body_len)
     {
+        // 长度以 hdr.body_len 为唯一权威(调用方已 finalize CRC);形参按
+        // 计划契约保留,避免出现第二个真源。
+        (void)body_len;
         const int result = encode_and_push(hdr, body);
         if (result == 0) {
             seq_ = hdr.seq;
@@ -127,7 +130,9 @@ class FramePublisher {
     int send_heartbeat_if_due(uint64_t now_mono_ns)
     {
         const uint64_t interval = static_cast<uint64_t>(timing_.heartbeat_ms) * kNanosPerMilli;
-        if (now_mono_ns - last_frame_mono_ < interval) {
+        // 调用方 now 在 step 入口取得,可能早于本轮业务 push 刷新的
+        // last_frame_mono;无符号相减会回绕成极大值,误判到期并每轮发心跳。
+        if (now_mono_ns < last_frame_mono_ || now_mono_ns - last_frame_mono_ < interval) {
             return 0;
         }
         wire::HeartbeatBody body{boot_id_, 0};

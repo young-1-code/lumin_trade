@@ -156,6 +156,33 @@ void test_congestion_timeout()
     assert(pub.last_seq() == static_cast<uint64_t>(sent));  // 失败帧不推进 seq
 }
 
+void test_heartbeat_ignores_stale_now()
+{
+    FramePublisher<SpscPublisher, SpscSubscriber> pub;
+    Timing timing;
+    timing.heartbeat_ms = 1000;
+    assert(pub.create_or_recover(kCapacity, "gw-frame-pub-stale-now", MemoryType::Thread, timing) == 0);
+
+    SpscSubscriber sub;
+    assert(sub.subscribe(pub.shm()) == channel_status::kOk);
+
+    // App::step 的 now 在进入本轮前取得,而本轮 push 用 get_ns_monotonic()
+    // 刷新 last_frame_mono —— now 可能早于 last。无符号相减会回绕成极大值,
+    // 误判「到期」导致每轮都发心跳;这里锁住该边界。
+    const uint64_t now_captured = get_ns_monotonic();
+    const uint32_t body = 0x11223344;
+    assert(pub.push(static_cast<uint16_t>(MsgType::kChildOrder), kSrcGateway, &body, sizeof(body)) == 0);
+
+    MsgHeader hdr{};
+    char decoded[lumin::gw::kMaxFrameBody];
+    uint16_t body_len = 0;
+    assert(pop_and_decode(sub, hdr, decoded, body_len));
+
+    assert(pub.send_heartbeat_if_due(now_captured) == 0);
+    char scratch[lumin::wire::kFrameHeaderSize];
+    assert(sub.try_pop(scratch, static_cast<int>(sizeof(scratch))) == channel_status::kWouldBlock);
+}
+
 std::string unique_topic(const char* base)
 {
     return std::string(base) + "-" + std::to_string(::getpid());
@@ -220,6 +247,7 @@ int main()
 {
     test_thread_push_and_seq();
     test_heartbeat_due_with_injected_clock();
+    test_heartbeat_ignores_stale_now();
     test_congestion_timeout();
     test_shared_live_channel_rejected();
     test_shared_stale_channel_recovered();
