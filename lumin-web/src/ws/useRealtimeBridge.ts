@@ -15,6 +15,8 @@ export function useRealtimeBridge(acctId: string | null): void {
   const queryClient = useQueryClient();
   const setConnState = useUiStore((state) => state.setConnState);
   const bumpAlerts = useUiStore((state) => state.bumpAlerts);
+  const setLastTick = useUiStore((state) => state.setLastTick);
+  const bumpReconnect = useUiStore((state) => state.bumpReconnect);
   const { data: boot } = useBoot();
   const watchlist = boot?.watchlist ?? [];
   const watchlistKey = watchlist.join(',');
@@ -22,6 +24,7 @@ export function useRealtimeBridge(acctId: string | null): void {
   // 数组身份每次渲染都会变，effect 只依赖 join 出来的 key。
   useEffect(() => {
     const codes = watchlistKey ? watchlistKey.split(',') : [];
+    let hasOpened = false;
     const wsUrl =
       (import.meta.env.VITE_WS_URL as string | undefined) ??
       `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
@@ -32,10 +35,19 @@ export function useRealtimeBridge(acctId: string | null): void {
 
     const client = new WsClient({
       transport,
-      onState: setConnState,
+      onState: (state) => {
+        setConnState(state);
+        // 首次连接之前也会经过 connecting，只有曾经连上过的重连才计数。
+        if (state === 'open') {
+          hasOpened = true;
+        } else if (state === 'connecting' && hasOpened) {
+          bumpReconnect();
+        }
+      },
       onEnvelope: (envelope) => {
         const topic = envelope.topic;
         if (topic.startsWith('quote:')) {
+          setLastTick(envelope.ts);
           quoteStore.apply(topic.slice('quote:'.length), envelope.data as Quote);
           return;
         }
@@ -97,5 +109,5 @@ export function useRealtimeBridge(acctId: string | null): void {
       }
       client.close();
     };
-  }, [acctId, watchlistKey, queryClient, setConnState, bumpAlerts]);
+  }, [acctId, watchlistKey, queryClient, setConnState, bumpAlerts, setLastTick, bumpReconnect]);
 }

@@ -26,6 +26,7 @@ import type {
   Side,
 } from '../../shared/types';
 import { useSessionStore } from '../../stores/session';
+import { useUiStore } from '../../stores/ui';
 import { buildPlaceOrderRequest, validateDraft, type OrderDraft } from './orderDraft';
 
 interface OrderFormValues {
@@ -66,6 +67,7 @@ export default function OrderEntryPanel() {
   const queryClient = useQueryClient();
   const acctId = useSessionStore((state) => state.acctId);
   const bizType = useSessionStore((state) => state.bizType);
+  const confirmOrder = useUiStore((state) => state.prefs.confirmOrder);
   const { data: boot } = useBoot();
 
   const [side, setSide] = useState<Side>('buy');
@@ -191,16 +193,22 @@ export default function OrderEntryPanel() {
       return;
     }
     setSubmitError(null);
-    setRequest(buildPlaceOrderRequest(draft, acctId));
-    setConfirmOpen(true);
+    const nextRequest = buildPlaceOrderRequest(draft, acctId);
+    setRequest(nextRequest);
+    // 设置页可关闭二次确认；关闭后直接提交，连点仍由 submittingRef 拦截。
+    if (confirmOrder) {
+      setConfirmOpen(true);
+    } else {
+      submit(nextRequest);
+    }
   };
 
-  const onConfirm = () => {
-    if (!request || submittingRef.current) {
+  const submit = (input: PlaceOrderRequest) => {
+    if (submittingRef.current) {
       return;
     }
     submittingRef.current = true;
-    mutation.mutate(request, {
+    mutation.mutate(input, {
       onSuccess: () => {
         setConfirmOpen(false);
         form.resetFields(['price', 'quantity']);
@@ -212,6 +220,13 @@ export default function OrderEntryPanel() {
         submittingRef.current = false;
       },
     });
+  };
+
+  const onConfirm = () => {
+    if (!request) {
+      return;
+    }
+    submit(request);
   };
 
   return (

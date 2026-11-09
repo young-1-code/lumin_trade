@@ -24,13 +24,18 @@ export interface UiState {
   holes: number;
   activeCode: string;
   prefs: UiPrefs;
+  lastTickTs: number | null;
+  reconnectCount: number;
   toggleLeft(): void;
   setConnState(state: ConnectionState): void;
   bumpAlerts(): void;
   clearAlerts(): void;
+  setUnreadAlerts(count: number): void;
   setHoles(holes: number): void;
   setActiveCode(code: string): void;
   setPrefs(prefs: Partial<UiPrefs>): void;
+  setLastTick(ts: number): void;
+  bumpReconnect(): void;
 }
 
 export const useUiStore = create<UiState>()(
@@ -42,6 +47,8 @@ export const useUiStore = create<UiState>()(
       holes: 0,
       activeCode: '600519',
       prefs: { ...DEFAULT_PREFS },
+      lastTickTs: null,
+      reconnectCount: 0,
 
       toggleLeft() {
         set((state) => ({ leftCollapsed: !state.leftCollapsed }));
@@ -55,6 +62,9 @@ export const useUiStore = create<UiState>()(
       clearAlerts() {
         set({ unreadAlerts: 0 });
       },
+      setUnreadAlerts(unreadAlerts) {
+        set({ unreadAlerts });
+      },
       setHoles(holes) {
         set({ holes });
       },
@@ -63,6 +73,12 @@ export const useUiStore = create<UiState>()(
       },
       setPrefs(prefs) {
         set((state) => ({ prefs: { ...state.prefs, ...prefs } }));
+      },
+      setLastTick(lastTickTs) {
+        set({ lastTickTs });
+      },
+      bumpReconnect() {
+        set((state) => ({ reconnectCount: state.reconnectCount + 1 }));
       },
     }),
     {

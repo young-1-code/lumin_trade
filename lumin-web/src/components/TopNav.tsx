@@ -15,7 +15,6 @@ export default function TopNav() {
   const user = useSessionStore((state) => state.user);
   const logout = useSessionStore((state) => state.logout);
   const unreadAlerts = useUiStore((state) => state.unreadAlerts);
-  const clearAlerts = useUiStore((state) => state.clearAlerts);
 
   const selectedKey = useMemo(() => {
     const matched = NAV_ITEMS.find((item) => location.pathname.startsWith(item.path));
@@ -54,10 +53,7 @@ export default function TopNav() {
             type="text"
             aria-label="消息中心"
             icon={<BellOutlined />}
-            onClick={() => {
-              clearAlerts();
-              navigate('/messages');
-            }}
+            onClick={() => navigate('/messages')}
           />
         </Badge>
         <Dropdown
