@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Quote } from '../shared/types';
+import { createQuoteStore } from './quoteStore';
+
+const quote = (code: string, last: string, ts: number): Quote => ({
+  code,
+  last,
+  prevClose: last,
+  changePpm: 0,
+  bids: [],
+  asks: [],
+  ts,
+});
+
+describe('quoteStore', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test('coalesces 100 updates into one notification at 10Hz', () => {
+    const store = createQuoteStore({ flushMs: 100 });
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    for (let i = 0; i < 100; i += 1) {
+      store.apply('600519', quote('600519', String(10_000 + i), i));
+    }
+
+    expect(listener).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(store.get('600519')?.last).toBe('10099');
+    store.stop();
+  });
+
+  test('keeps the latest quote per code', () => {
+    const store = createQuoteStore({ flushMs: 100 });
+    store.apply('600519', quote('600519', '10001', 1));
+    store.apply('000001', quote('000001', '20002', 2));
+    store.apply('600519', quote('600519', '10003', 3));
+
+    expect(store.get('600519')?.last).toBe('10003');
+    expect(store.get('000001')?.last).toBe('20002');
+    store.stop();
+  });
+
+  test('unsubscribe stops notifications; stop clears the timer', () => {
+    const store = createQuoteStore({ flushMs: 100 });
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+
+    store.apply('600519', quote('600519', '10001', 1));
+    vi.advanceTimersByTime(100);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    store.apply('600519', quote('600519', '10002', 2));
+    vi.advanceTimersByTime(100);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    store.stop();
+    store.apply('600519', quote('600519', '10003', 3));
+    vi.advanceTimersByTime(100);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
