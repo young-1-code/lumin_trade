@@ -37,3 +37,9 @@ Object.defineProperty(window, 'matchMedia', {
 if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = vi.fn();
 }
+
+// jsdom 不支持伪元素样式查询，rc-util 计算滚动条宽度时传入 '::-webkit-scrollbar'
+// 会打印 "Not implemented"。忽略伪元素参数即可消除噪音。
+const nativeGetComputedStyle = window.getComputedStyle.bind(window);
+window.getComputedStyle = ((element: Element) =>
+  nativeGetComputedStyle(element)) as typeof window.getComputedStyle;

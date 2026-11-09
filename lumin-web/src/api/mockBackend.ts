@@ -605,6 +605,10 @@ export function createMockBackend(): MockBackend {
       if (input.orderType === 'limit' && (!input.price || !/^\d+$/.test(input.price) || input.price === '0')) {
         throw new ApiError(10001, '限价单必须填写价格');
       }
+      // 模拟柜台回报时延：真实链路同样是异步回报，前端「待报」乐观态需要这段窗口。
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 150);
+      });
       const stamp = Date.now();
       orderCounter += 1;
       const order: Order = {
