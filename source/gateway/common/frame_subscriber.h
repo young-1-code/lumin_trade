@@ -58,6 +58,8 @@ class FrameSubscriber {
     {
         timing_ = timing;
         mode_ = mode;
+        // 支持重订阅:先解除旧接线,失败不影响后续 subscribe(默认构造也安全)。
+        sub_.unsubscribe();
         if (sub_.subscribe(shared_memory) != channel_status::kOk) {
             return comm::kErrInvalidSubscription;
         }

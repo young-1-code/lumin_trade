@@ -26,6 +26,12 @@ target_link_libraries(test_trade_gw_app PRIVATE lumin::gw lumin::comm)
 target_compile_options(test_trade_gw_app PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_trade_gw_app COMMAND test_trade_gw_app)
 
+# Task 5: query_gateway 副本 + App(RESYNC/boot 重订阅/成交上限)
+add_executable(test_replica_query_app test_replica_query_app.cc)
+target_link_libraries(test_replica_query_app PRIVATE lumin::gw lumin::comm)
+target_compile_options(test_replica_query_app PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_query_gw_app COMMAND test_replica_query_app)
+
 # 交易业务内核第一阶段回归(自 master 迁移): 订单闭环/部分成交撤单/幂等/
 # Journal 重放/风控闸。测试与通道平面测试同树注册，保证 gateway 一条命令验全。
 add_executable(test_trade_core test_trade_core.cc)

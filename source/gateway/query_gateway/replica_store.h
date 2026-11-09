@@ -1,0 +1,133 @@
+// query_gateway 只读副本(锚《通信数据结构设计》§2.5 恢复协议、裁决 5):
+// 从 lumin.gw.fanout 逐帧重建母单/进度/T0/成交镜像,供 BFF/gRPC 查询。
+// 单消费线程串行喂帧,故容器无锁;RESYNC_BEGIN 先清空、END 收尾 ——
+// 清空在先保证「恢复期间的查询看到的是确定空集/重建集」,不会新旧混杂。
+//
+// 成交镜像只保留最近 kMaxFills 条(丢最旧并计数):查询侧是辅助视图,
+// 权威流水在 trade_gateway 的 Journal;无上限会随交易时长老化。
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <unordered_map>
+
+#include "comm/id_registry.h"
+#include "comm/wire/engine_gateway_msgs.h"
+#include "comm/wire/msg_header.h"
+
+namespace lumin::gw {
+
+class ReplicaStore {
+ public:
+    static constexpr size_t kMaxFills = 1024;
+
+    // 返回 0 成功;kErrFrameCheck 表示帧体短于对应结构(协议违规)。
+    int on_frame(const wire::MsgHeader& hdr, const void* body)
+    {
+        switch (static_cast<comm::MsgType>(hdr.msg_type)) {
+            case comm::MsgType::kParentState:
+                return upsert(hdr, body, parents_);
+            case comm::MsgType::kProgressSnapshot:
+                return upsert(hdr, body, progress_);
+            case comm::MsgType::kT0Event:
+                return upsert(hdr, body, t0_events_);
+            case comm::MsgType::kExecReport:
+                return append_fill(hdr, body);
+            case comm::MsgType::kResyncBegin:
+                // 记录随后的 BEGIN 之后才到;先清掉旧副本,避免混入新快照。
+                clear();
+                resyncing_ = true;
+                return 0;
+            case comm::MsgType::kResyncEnd: {
+                wire::ResyncMark mark{};
+                if (hdr.body_len < sizeof(mark) || body == nullptr) {
+                    return comm::kErrFrameCheck;
+                }
+                std::memcpy(&mark, body, sizeof(mark));
+                resyncing_ = false;
+                last_resync_count_ = mark.record_count;
+                return 0;
+            }
+            default:
+                return 0;  // heartbeat/未知类型:副本不关心
+        }
+    }
+
+    const wire::ParentStateMsg* parent_state(uint64_t id) const { return find(parents_, id); }
+    const wire::ProgressSnapshotMsg* progress(uint64_t id) const { return find(progress_, id); }
+    const wire::T0EventMsg* t0_event(uint64_t id) const { return find(t0_events_, id); }
+
+    size_t fill_count() const { return fills_.size(); }
+    const wire::ExecutionReport* fill_at(size_t i) const { return i < fills_.size() ? &fills_[i] : nullptr; }
+    uint64_t dropped_fills() const { return dropped_fills_; }
+
+    bool resyncing() const { return resyncing_; }
+    uint32_t last_resync_count() const { return last_resync_count_; }
+
+    void clear()
+    {
+        parents_.clear();
+        progress_.clear();
+        t0_events_.clear();
+        fills_.clear();
+        resyncing_ = false;
+        last_resync_count_ = 0;
+        // dropped_fills_ 是累计审计计数,不随 RESYNC 清零。
+    }
+
+ private:
+    template <typename Msg>
+    using Store = std::unordered_map<uint64_t, Msg>;
+
+    template <typename Msg>
+    static const Msg* find(const Store<Msg>& store, uint64_t id)
+    {
+        const auto it = store.find(id);
+        return it == store.end() ? nullptr : &it->second;
+    }
+
+    template <typename Msg>
+    static int upsert(const wire::MsgHeader& hdr, const void* body, Store<Msg>& store)
+    {
+        if (hdr.body_len < sizeof(Msg) || body == nullptr) {
+            return comm::kErrFrameCheck;
+        }
+        Msg msg{};
+        std::memcpy(&msg, body, sizeof(msg));
+        // 键按消息类型不同:母单/进度用 parent_id,T0 用 instance_id。
+        store[key_of(msg)] = msg;
+        return 0;
+    }
+
+    static uint64_t key_of(const wire::ParentStateMsg& msg) { return msg.parent_id; }
+    static uint64_t key_of(const wire::ProgressSnapshotMsg& msg) { return msg.parent_id; }
+    static uint64_t key_of(const wire::T0EventMsg& msg) { return msg.instance_id; }
+
+    int append_fill(const wire::MsgHeader& hdr, const void* body)
+    {
+        if (hdr.body_len < sizeof(wire::ExecutionReport) || body == nullptr) {
+            return comm::kErrFrameCheck;
+        }
+        wire::ExecutionReport report{};
+        std::memcpy(&report, body, sizeof(report));
+        fills_.push_back(report);
+        if (fills_.size() > kMaxFills) {
+            fills_.pop_front();
+            ++dropped_fills_;
+        }
+        return 0;
+    }
+
+    Store<wire::ParentStateMsg> parents_;
+    Store<wire::ProgressSnapshotMsg> progress_;
+    Store<wire::T0EventMsg> t0_events_;
+    std::deque<wire::ExecutionReport> fills_;
+    uint64_t dropped_fills_ = 0;
+    bool resyncing_ = false;
+    uint32_t last_resync_count_ = 0;
+};
+
+}  // namespace lumin::gw

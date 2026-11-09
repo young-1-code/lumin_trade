@@ -1,0 +1,168 @@
+// query_gateway 副本/App 集成测试(计划 Task 5 / 锚 §2.5 恢复、裁决 5):
+// 1) 0x0105 两条母单/0x0106 进度/0x0201 成交进入副本,字段逐字节相等;
+// 2) RESYNC_BEGIN(0x0206) 清空副本并置 resyncing;RESYNC_END(0x0207) 收尾;
+// 3) fanout 的 trade_gateway boot 变化 → 重订阅 + 副本清空,重订阅后可继续收帧;
+// 4) 成交队列上限 1024,超出丢最旧并计数。
+
+#include <cassert>
+#include <cstdint>
+#include <cstring>
+
+// byte_channel 只读依赖的 -Wsign-compare 告警圈定在 include 处。
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "channel.hpp"
+#include "spsc_channel.hpp"
+#pragma GCC diagnostic pop
+
+#include "comm/id_registry.h"
+#include "comm/wire/engine_gateway_msgs.h"
+#include "comm/wire/msg_header.h"
+#include "gateway/common/topics.h"
+#include "gateway/query_gateway/query_gw_app.h"
+#include "gateway/query_gateway/replica_store.h"
+
+namespace {
+
+using lumin::comm::kSrcGateway;
+using lumin::comm::MsgType;
+using lumin::gw::QueryGwApp;
+using lumin::gw::QueryGwConfig;
+using lumin::gw::ReplicaStore;
+using lumin::wire::MsgHeader;
+
+constexpr int kCapacity = 1 << 16;
+
+template <typename Pub>
+void push_frame(Pub& pub, uint16_t msg_type, uint32_t src_id, uint64_t seq, const void* body, uint16_t body_len)
+{
+    MsgHeader hdr = lumin::wire::make_header(static_cast<MsgType>(msg_type), body_len, src_id, seq);
+    lumin::wire::finalize_crc32(hdr, body);
+    char frame[lumin::wire::kFrameHeaderSize + lumin::gw::kMaxFrameBody];
+    size_t frame_len = 0;
+    assert(lumin::wire::encode_frame(frame, sizeof(frame), hdr, body, &frame_len) == 0);
+    assert(pub.try_push(frame, static_cast<int>(frame_len)) == channel_status::kOk);
+}
+
+void test_replica_fill_cap()
+{
+    ReplicaStore store;
+    lumin::wire::ExecutionReport report{};
+    const MsgHeader hdr = lumin::wire::make_header(MsgType::kExecReport, sizeof(report), kSrcGateway, 1);
+
+    for (int i = 0; i < 1026; ++i) {
+        report.report_seq = static_cast<uint64_t>(i);
+        assert(store.on_frame(hdr, &report) == 0);
+    }
+    assert(store.fill_count() == 1024);
+    assert(store.dropped_fills() == 2);
+    assert(store.fill_at(0)->report_seq == 2);
+    assert(store.fill_at(1023)->report_seq == 1025);
+}
+
+void test_replica_and_resync()
+{
+    Pulisher fanout_pub;
+    assert(fanout_pub.create(kCapacity, "gw-query-app-fanout", MemoryType::Thread) == channel_status::kOk);
+
+    QueryGwApp app;
+    app.attach_fanout(fanout_pub.shared_memory());
+    QueryGwConfig cfg;
+    cfg.type = MemoryType::Thread;
+    assert(app.init(cfg) == 0);
+
+    // --- ① 副本:两条母单 + 进度 + 成交 ---
+    lumin::wire::ParentStateMsg parent_a{};
+    parent_a.parent_id = 100;
+    parent_a.state = 2;
+    parent_a.filled_qty = 1000;
+    parent_a.avg_fill_price = 1234000;
+    lumin::wire::ParentStateMsg parent_b{};
+    parent_b.parent_id = 200;
+    parent_b.state = 4;
+    parent_b.filled_qty = 500;
+    lumin::wire::ProgressSnapshotMsg progress{};
+    progress.parent_id = 100;
+    progress.target_qty = 10000;
+    progress.filled_qty = 1000;
+    progress.progress_ppm = 100000;
+    lumin::wire::ExecutionReport fill{};
+    fill.client_order_id = 9001;
+    fill.cl_ord_id = 77;
+    fill.report_seq = 3;
+    fill.filled_qty = 1000;
+
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kParentState), kSrcGateway, 1, &parent_a, sizeof(parent_a));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kParentState), kSrcGateway, 2, &parent_b, sizeof(parent_b));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kProgressSnapshot), kSrcGateway, 3, &progress,
+               sizeof(progress));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kExecReport), kSrcGateway, 4, &fill, sizeof(fill));
+    assert(app.step(get_ns_monotonic()) == 0);
+
+    const ReplicaStore& replica = app.replica();
+    assert(replica.parent_state(100) != nullptr);
+    assert(std::memcmp(replica.parent_state(100), &parent_a, sizeof(parent_a)) == 0);
+    assert(replica.parent_state(200) != nullptr);
+    assert(std::memcmp(replica.parent_state(200), &parent_b, sizeof(parent_b)) == 0);
+    assert(replica.progress(100) != nullptr);
+    assert(std::memcmp(replica.progress(100), &progress, sizeof(progress)) == 0);
+    assert(replica.fill_count() == 1);
+    assert(std::memcmp(replica.fill_at(0), &fill, sizeof(fill)) == 0);
+    assert(!replica.resyncing());
+
+    // --- ② RESYNC_BEGIN 先清空,再等待记录;END 收尾 ---
+    lumin::wire::ResyncMark begin{};
+    begin.boot_id = 0xAAAA;
+    begin.record_count = 0;
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kResyncBegin), kSrcGateway, 5, &begin, sizeof(begin));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(replica.resyncing());
+    assert(replica.parent_state(100) == nullptr);
+    assert(replica.progress(100) == nullptr);
+    assert(replica.fill_count() == 0);
+
+    lumin::wire::ResyncMark end{};
+    end.boot_id = 0xAAAA;
+    end.record_count = 2;
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kResyncEnd), kSrcGateway, 6, &end, sizeof(end));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(!replica.resyncing());
+    assert(replica.last_resync_count() == 2);
+
+    // --- ③ trade_gateway boot 变化:清副本 + 重订阅,之后仍能收帧 ---
+    lumin::wire::ParentStateMsg parent_c{};
+    parent_c.parent_id = 300;
+    parent_c.state = 2;
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kParentState), kSrcGateway, 7, &parent_c, sizeof(parent_c));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(replica.parent_state(300) != nullptr);
+
+    const lumin::wire::HeartbeatBody boot_a{0xAAAA, 0};
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kHeartbeat), kSrcGateway, 8, &boot_a, sizeof(boot_a));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(app.trade_boot_id() == 0xAAAA);
+    assert(replica.parent_state(300) != nullptr);  // 首次建立 boot 不算变化
+
+    const lumin::wire::HeartbeatBody boot_b{0xBBBB, 0};
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kHeartbeat), kSrcGateway, 9, &boot_b, sizeof(boot_b));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(app.trade_boot_id() == 0xBBBB);
+    assert(replica.parent_state(300) == nullptr);  // 重订阅时先清副本
+    assert(!replica.resyncing());
+
+    lumin::wire::ParentStateMsg parent_d{};
+    parent_d.parent_id = 400;
+    parent_d.state = 2;
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kParentState), kSrcGateway, 10, &parent_d, sizeof(parent_d));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(replica.parent_state(400) != nullptr);  // 重订阅后可继续收帧
+}
+
+}  // namespace
+
+int main()
+{
+    test_replica_fill_cap();
+    test_replica_and_resync();
+    return 0;
+}
