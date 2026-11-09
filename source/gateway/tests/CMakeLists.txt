@@ -7,3 +7,10 @@ add_executable(test_gateway_skeleton test_gateway_skeleton.cc)
 target_link_libraries(test_gateway_skeleton PRIVATE lumin::gw lumin::comm)
 target_compile_options(test_gateway_skeleton PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_gateway_skeleton COMMAND test_gateway_skeleton)
+
+# 交易业务内核第一阶段回归(自 master 迁移): 订单闭环/部分成交撤单/幂等/
+# Journal 重放/风控闸。测试与通道平面测试同树注册，保证 gateway 一条命令验全。
+add_executable(test_trade_core test_trade_core.cc)
+target_link_libraries(test_trade_core PRIVATE lumin_trade_core)
+target_compile_options(test_trade_core PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_trade_core COMMAND test_trade_core)

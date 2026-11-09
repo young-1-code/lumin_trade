@@ -35,6 +35,10 @@ target_include_directories(lumin_gw_common INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core/ipc
     ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core)
 
+# trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Journal/基础风控。
+# 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。
+add_subdirectory(trade_gateway/business)
+
 option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
 if(LUMIN_GATEWAY_BUILD_TESTS)
     enable_testing()
