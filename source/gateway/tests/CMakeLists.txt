@@ -14,6 +14,12 @@ target_link_libraries(test_frame_publisher PRIVATE lumin::gw lumin::comm)
 target_compile_options(test_frame_publisher PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_frame_publisher COMMAND test_frame_publisher)
 
+# Task 3: 帧订阅端(订阅重试/两段式取帧/seq·boot·静默跟踪)
+add_executable(test_frame_subscriber test_frame_subscriber.cc)
+target_link_libraries(test_frame_subscriber PRIVATE lumin::gw lumin::comm)
+target_compile_options(test_frame_subscriber PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_frame_subscriber COMMAND test_frame_subscriber)
+
 # 交易业务内核第一阶段回归(自 master 迁移): 订单闭环/部分成交撤单/幂等/
 # Journal 重放/风控闸。测试与通道平面测试同树注册，保证 gateway 一条命令验全。
 add_executable(test_trade_core test_trade_core.cc)
