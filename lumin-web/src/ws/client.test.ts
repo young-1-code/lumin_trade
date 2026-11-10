@@ -158,6 +158,36 @@ describe('WsClient', () => {
     expect(transport.sent).toContainEqual({ op: 'ping' });
   });
 
+  test('keeps growing the backoff when a connection flaps immediately after opening', () => {
+    const transport = new FakeTransport();
+    const client = new WsClient({ transport });
+    client.connect();
+    transport.open();
+    transport.drop();
+
+    vi.advanceTimersByTime(500);
+    expect(transport.connectCount).toBe(2);
+
+    transport.open();
+    transport.drop();
+    vi.advanceTimersByTime(999);
+    expect(transport.connectCount).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(transport.connectCount).toBe(3);
+  });
+
+  test('resets the backoff once a connection has stayed up', () => {
+    const transport = new FakeTransport();
+    const client = new WsClient({ transport });
+    client.connect();
+    transport.open();
+    vi.advanceTimersByTime(10_000);
+    transport.drop();
+
+    vi.advanceTimersByTime(500);
+    expect(transport.connectCount).toBe(2);
+  });
+
   test('explicit close stops timers and does not reconnect', () => {
     const transport = new FakeTransport();
     const client = new WsClient({ transport });

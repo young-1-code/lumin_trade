@@ -33,6 +33,9 @@ function isEnvelope(message: unknown): message is Envelope {
   return typeof value.seq === 'number' && typeof value.topic === 'string' && typeof value.type === 'string';
 }
 
+/** 连接存活超过该阈值才视为“稳定”，复位重连退避，避免握手后立刻断开的抖动。 */
+const STABLE_CONNECTION_MS = 10_000;
+
 export class WsClient {
   private readonly transport: WsTransport;
   private readonly tracker = new SeqTracker();
@@ -47,6 +50,7 @@ export class WsClient {
 
   private state: ConnectionState = 'idle';
   private attempt = 0;
+  private openedAt: number | null = null;
   private destroyed = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -116,7 +120,7 @@ export class WsClient {
     if (this.destroyed) {
       return;
     }
-    this.attempt = 0;
+    this.openedAt = Date.now();
     this.resyncSentAt.clear();
     this.setState('open');
     this.startTimers();
@@ -159,9 +163,18 @@ export class WsClient {
     if (this.destroyed) {
       return;
     }
+    this.noteDisconnect();
     this.clearTimers();
     this.setState('closed');
     this.scheduleReconnect();
+  }
+
+  /** 只有稳定存活过的连接才复位退避；抖动连接继续按指数增长。 */
+  private noteDisconnect(): void {
+    if (this.openedAt !== null && Date.now() - this.openedAt >= STABLE_CONNECTION_MS) {
+      this.attempt = 0;
+    }
+    this.openedAt = null;
   }
 
   private sendSubscribe(topic: string): void {
@@ -208,6 +221,7 @@ export class WsClient {
     if (this.destroyed) {
       return;
     }
+    this.noteDisconnect();
     this.clearTimers();
     this.transport.close();
     this.setState('closed');
