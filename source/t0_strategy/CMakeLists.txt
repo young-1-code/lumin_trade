@@ -23,6 +23,14 @@ target_include_directories(lumin_t0_strategy
 target_link_libraries(lumin_t0_strategy PUBLIC lumin::comm)
 target_compile_options(lumin_t0_strategy PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
+add_executable(lumin_t0_strategy_process
+    src/main.cpp
+    src/process.cpp
+)
+target_compile_features(lumin_t0_strategy_process PRIVATE cxx_std_17)
+target_link_libraries(lumin_t0_strategy_process PRIVATE lumin::t0_strategy)
+target_compile_options(lumin_t0_strategy_process PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
 option(LUMIN_T0_BUILD_TESTS "Build T0 strategy tests" ON)
 if(LUMIN_T0_BUILD_TESTS)
     enable_testing()
