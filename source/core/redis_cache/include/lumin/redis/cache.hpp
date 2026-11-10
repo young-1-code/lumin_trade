@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lumin/redis/client.hpp"
+#include "lumin/redis/key.hpp"
 #include "lumin/redis/mpsc_queue.hpp"
 
 #include <atomic>
@@ -14,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -131,6 +133,12 @@ class RedisCache {
         return true;
     }
 
+    template <typename Key, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
+    bool get(const Key& key, std::string& value)
+    {
+        return get(normalize_key(key), value);
+    }
+
     // 先更新本地缓存，再异步写 Redis；调用方不被 Redis 延迟阻塞。
     void put(std::string_view key, std::string_view value)
     {
@@ -145,6 +153,12 @@ class RedisCache {
         if (!enqueue({CommandType::Set, full_key, {}, std::string(value), 0})) {
             return;
         }
+    }
+
+    template <typename Key, typename Value, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
+    void put(const Key& key, const Value& value)
+    {
+        put(normalize_key(key), normalize_key(value));
     }
 
     // 仅提交 SET 命令，不修改字符串缓存；供 TypedCache 保存 T 后异步持久化。
@@ -174,6 +188,12 @@ class RedisCache {
             shard.hashes.erase(full_key);
         }
         return enqueue({CommandType::Del, full_key, {}, {}, 0});
+    }
+
+    template <typename Key, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
+    bool del(const Key& key)
+    {
+        return del(normalize_key(key));
     }
 
     bool exists(std::string_view key) { return get_shared(key) != nullptr; }
@@ -308,6 +328,7 @@ class RedisCache {
     }
 
     std::size_t dropped_writes() const { return dropped_writes_.load(std::memory_order_relaxed); }
+    std::string_view key_prefix() const { return key_prefix_; }
 
  private:
     std::string make_key(std::string_view key) const { return key_prefix_ + std::string(key); }

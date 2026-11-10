@@ -27,6 +27,20 @@ int main()
     lumin::redis::RedisCache restarted(redis, "orders:");
     std::string value;
     assert(restarted.get("new", value) && value == "local-first");
+    restarted.put(1001, "integer-key");
+    assert(restarted.get(1001, value) && value == "integer-key");
+    const int int_key = 11;
+    const std::uint32_t u32_key = 12;
+    const std::int64_t i64_key = 13;
+    const std::uint64_t u64_key = 14;
+    restarted.put(int_key, "int");
+    restarted.put(u32_key, "u32");
+    restarted.put(i64_key, "i64");
+    restarted.put(u64_key, "u64");
+    assert(restarted.get(int_key, value) && value == "int");
+    assert(restarted.get(u32_key, value) && value == "u32");
+    assert(restarted.get(i64_key, value) && value == "i64");
+    assert(restarted.get(u64_key, value) && value == "u64");
     assert(restarted.hset("hash", "field", "local"));
     assert(restarted.hget("hash", "field", value) && value == "local");
     std::int64_t number = 0;
@@ -69,6 +83,37 @@ int main()
         MyType item;
         assert(typed.get("typed-object", item));
         assert(item.id == 7 && item.name == "order");
+        typed.put(7, MyType{7, "integer-key"});
+        assert(typed.get(7, item) && item.name == "integer-key");
+    }
+    {
+        lumin::redis::LocalMapCache<MyType> local(
+            restarted, [](const MyType& item) { return std::to_string(item.id) + ":" + item.name; },
+            [](std::string_view text, MyType& item) {
+                const auto separator = text.find(':');
+                if (separator == std::string_view::npos) return false;
+                item.id = std::stoll(std::string(text.substr(0, separator)));
+                item.name = text.substr(separator + 1);
+                return true;
+            });
+        local.put("local-order", MyType{8, "closed"});
+        MyType item;
+        assert(local.get("local-order", item));
+        assert(item.id == 8 && item.name == "closed");
+    }
+    {
+        lumin::redis::LocalMapCache<MyType, lumin::redis::RedisCodec<MyType>, true, 8> shared(
+            restarted, [](const MyType& item) { return std::to_string(item.id) + ":" + item.name; },
+            [](std::string_view text, MyType& item) {
+                const auto separator = text.find(':');
+                if (separator == std::string_view::npos) return false;
+                item.id = std::stoll(std::string(text.substr(0, separator)));
+                item.name = text.substr(separator + 1);
+                return true;
+            });
+        shared.put(9, MyType{9, "sharded"});
+        MyType item;
+        assert(shared.get(9, item) && item.name == "sharded");
     }
     {
         lumin::redis::RedisCache::Options options;

@@ -5,8 +5,10 @@
 ## 模块结构
 
 * `include/lumin/redis/client.hpp`：Redis 命令接口，生产环境实现此接口即可接入 hiredis、redis-plus-plus 或连接池。
+* `include/lumin/redis/key.hpp`：统一 key 规范化，支持字符串和整数 key。
 * `include/lumin/redis/cache.hpp`：字符串缓存、Hash 缓存和异步命令分发。
 * `include/lumin/redis/typed_cache.hpp`：类型化 Key-Value 缓存，本地 Map 直接保存 `T`。
+* `include/lumin/redis/local_map_cache.hpp`：统一的业务 Map Redis 同步封装，模板控制是否加锁和分片数。
 * `include/lumin/redis/mpsc_queue.hpp`：有界 MPSC 无锁环形队列。
 * `include/lumin/redis/in_memory_client.hpp`、`src/in_memory_client.cpp`：线程安全的内存客户端，用于测试和本地开发。
 * `include/lumin/redis/redis_cache.hpp`：兼容性聚合头，包含上述公共头文件。
@@ -24,6 +26,16 @@ if (cache.get("42", status)) {
 ```
 
 缓存会自动给 key 添加前缀，上例实际使用的 Redis key 是 `lumin:order:42`。
+
+key 可以使用字符串或整数，不要求业务层先手动转换。整型 key 支持 `int`、`uint32_t`、`int64_t`、`uint64_t` 以及其他 C++ 整型：
+
+```cpp
+cache.put(42, "open");
+std::string value;
+cache.get(42, value);
+```
+
+整数 key 会按 `std::to_string` 转换后参与本地 Map 和 Redis 命令。字符串 key 和整数 key 的规范化规则一致，建议在同一命名空间内保持 key 类型约定。
 
 ## 类型化缓存
 
@@ -59,6 +71,19 @@ objects.get("order", order);
 ```
 
 本地命中时直接返回 `T`，不会进行字符串转换。只有异步写 Redis 时才执行编码；Redis miss 时解码一次并回填本地 `T` 缓存。
+
+## 单线程本地 Map
+
+如果业务线程独占一个 Map，可以使用默认无锁模式：
+
+```cpp
+lumin::redis::LocalMapCache<MyType> orders(cache, encode, decode);
+orders.put("order:42", MyType{42, "open"});
+MyType order;
+orders.get("order:42", order);
+```
+
+`LocalMapCache` 构造时会读取 `RedisCache` 启动阶段预热的快照，将 Redis 字符串解码到本地 `Map<string, T>`。后续 `put` 先更新 Map，再异步投递 `SET`；`get` 先查 Map，miss 时查询 Redis 并回填。模板参数默认是 `LocalMapCache<T, Codec, false, 1>`：单线程无锁、一个分片。多线程共享时显式配置 `LocalMapCache<T, Codec, true, 64>`，使用 64 个带读写锁的分片。
 
 ## 支持的命令
 

@@ -96,6 +96,12 @@ class TypedCache {
         return true;
     }
 
+    template <typename Key, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
+    bool get(const Key& key, T& value)
+    {
+        return get(normalize_key(key), value);
+    }
+
     void put(std::string_view key, const T& value)
     {
         const auto full_key = std::string(key);
@@ -105,6 +111,12 @@ class TypedCache {
             shard.values[full_key] = std::make_shared<const T>(value);
         }
         cache_.enqueue_set(full_key, encoder()(value));
+    }
+
+    template <typename Key, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
+    void put(const Key& key, const T& value)
+    {
+        put(normalize_key(key), value);
     }
 
  private:
