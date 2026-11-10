@@ -43,12 +43,18 @@ async function request<T>(
     headers['Idempotency-Key'] = crypto.randomUUID();
   }
   const response = await fetch(`${PREFIX}${path}`, { ...init, headers });
-  if (response.status === 304) {
+  if (response.status === 204 || response.status === 304) {
     return undefined as T;
   }
-  const body = (await response.json()) as Envelope<T>;
-  if (!response.ok || body.code !== 0) {
-    throw new ApiError(body.code ?? 50_000, body.message ?? '请求失败');
+  // 网关错误页/代理登录页可能返回 HTML，不能让 SyntaxError 绕过 ApiError。
+  let body: Envelope<T> | null = null;
+  try {
+    body = (await response.json()) as Envelope<T>;
+  } catch {
+    body = null;
+  }
+  if (!response.ok || body === null || body.code !== 0) {
+    throw new ApiError(body?.code ?? 50_000, body?.message ?? `HTTP ${response.status}`);
   }
   return body.data;
 }

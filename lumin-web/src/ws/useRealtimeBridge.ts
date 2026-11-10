@@ -70,6 +70,11 @@ export function useRealtimeBridge(acctId: string | null): void {
           );
           return;
         }
+        if (topic.startsWith('account:')) {
+          // 成交/资金变动后持仓与资金快照失效，由下一次查询刷新（文档 §5.3）。
+          void queryClient.invalidateQueries({ queryKey: queryKeys.positions(acctId) });
+          return;
+        }
         if (topic.startsWith('risk:')) {
           bumpAlerts();
           void queryClient.invalidateQueries({ queryKey: ['alerts'] });

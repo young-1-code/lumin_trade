@@ -16,16 +16,31 @@ export function createRealTransport(
       const target = token
         ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
         : url;
-      socket = new WebSocket(target);
-      socket.onopen = () => openCb();
-      socket.onmessage = (event) => {
+      // 重连先关掉旧连接，避免两个 socket 同时存活。
+      socket?.close();
+      const next = new WebSocket(target);
+      socket = next;
+      next.onopen = () => {
+        if (socket === next) {
+          openCb();
+        }
+      };
+      next.onmessage = (event) => {
+        // 旧 socket 的迟到消息不能写进新连接的状态。
+        if (socket !== next) {
+          return;
+        }
         try {
           messageCb(JSON.parse(String(event.data)));
         } catch {
           // 非法帧直接丢弃：协议层只接受 JSON。
         }
       };
-      socket.onclose = () => {
+      next.onclose = () => {
+        // 已被替换的连接关闭时只忽略事件，不能清空新 socket 句柄。
+        if (socket !== next) {
+          return;
+        }
         socket = null;
         closeCb();
       };
@@ -34,8 +49,9 @@ export function createRealTransport(
       socket?.send(JSON.stringify(message));
     },
     close() {
-      socket?.close();
+      const current = socket;
       socket = null;
+      current?.close();
     },
     onOpen(cb) {
       openCb = cb;

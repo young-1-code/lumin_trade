@@ -37,6 +37,11 @@ const FALLBACK_DETAIL: Record<ErrorCategory, string> = {
   system: '系统暂时不可用，请稍后重试',
 };
 
+// 40003 属于 4xxxx 段，但语义是非法状态迁移（例如撤已撤单），不是权限问题。
+const TITLE_OVERRIDES: Record<number, string> = {
+  40003: '操作不允许',
+};
+
 export function categorizeError(code: number): ErrorCategory {
   switch (Math.floor(code / 10_000)) {
     case 1:
@@ -64,7 +69,7 @@ export function describeError(
   const category = categorizeError(code);
   const comm = COMM_DETAIL[code];
   return {
-    title: CATEGORY_TITLE[category],
+    title: TITLE_OVERRIDES[code] ?? CATEGORY_TITLE[category],
     detail: message ?? (comm ? `通信层：${comm}（${code}）` : FALLBACK_DETAIL[category]),
   };
 }

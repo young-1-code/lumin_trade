@@ -1,6 +1,7 @@
 import { Button, Form, Select, Switch } from 'antd';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
+import { quoteStore } from '../stores/quoteStore';
 import type { BizType } from '../shared/types';
 
 interface SettingsValues {
@@ -28,6 +29,7 @@ export default function SettingsPage() {
   const onFinish = (values: SettingsValues) => {
     setPrefs(values);
     setBiz(values.defaultBiz);
+    quoteStore.setFlushMs(values.quoteFlushMs);
   };
 
   return (

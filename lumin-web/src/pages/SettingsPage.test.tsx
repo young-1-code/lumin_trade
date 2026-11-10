@@ -7,6 +7,7 @@ import { backend } from '../api';
 import { renderWithProviders } from '../test/render';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
+import { quoteStore } from '../stores/quoteStore';
 
 function login(): void {
   useSessionStore.getState().login({
@@ -28,6 +29,7 @@ beforeEach(() => {
     quoteFlushMs: 100,
     confirmOrder: true,
   });
+  quoteStore.setFlushMs(100);
 });
 
 describe('SettingsPage', () => {
@@ -45,6 +47,7 @@ describe('SettingsPage', () => {
     await user.click(screen.getByRole('button', { name: /保\s*存/ }));
 
     expect(useSessionStore.getState().bizType).toBe('future');
+    expect(quoteStore.getFlushMs()).toBe(200);
     const stored = JSON.parse(localStorage.getItem('lumin.prefs') ?? '{}');
     expect(stored.state.prefs.quoteFlushMs).toBe(200);
     expect(stored.state.prefs.confirmOrder).toBe(false);

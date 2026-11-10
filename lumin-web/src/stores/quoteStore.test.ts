@@ -48,6 +48,39 @@ describe('quoteStore', () => {
     store.stop();
   });
 
+  test('setFlushMs changes the notification cadence', () => {
+    const store = createQuoteStore({ flushMs: 100 });
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    store.setFlushMs(200);
+    expect(store.getFlushMs()).toBe(200);
+
+    store.apply('600519', quote('600519', '10001', 1));
+    vi.advanceTimersByTime(199);
+    expect(listener).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(listener).toHaveBeenCalledTimes(1);
+    store.stop();
+  });
+
+  test('initializes the singleton with the persisted flush interval', async () => {
+    localStorage.setItem(
+      'lumin.prefs',
+      JSON.stringify({
+        state: {
+          prefs: { defaultBiz: 'spot', quoteFlushMs: 500, confirmOrder: true },
+        },
+        version: 0,
+      }),
+    );
+    vi.resetModules();
+
+    const { quoteStore } = await import('./quoteStore');
+    expect(quoteStore.getFlushMs()).toBe(500);
+    quoteStore.stop();
+  });
+
   test('unsubscribe stops notifications; stop clears the timer', () => {
     const store = createQuoteStore({ flushMs: 100 });
     const listener = vi.fn();

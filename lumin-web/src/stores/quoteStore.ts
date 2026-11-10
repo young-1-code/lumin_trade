@@ -1,10 +1,13 @@
 import type { Quote } from '../shared/types';
+import { useUiStore } from './ui';
 
 export interface QuoteStore {
   apply(code: string, quote: Quote): void;
   get(code: string): Quote | undefined;
   subscribe(listener: () => void): () => void;
   flushNow(): void;
+  getFlushMs(): number;
+  setFlushMs(ms: number): void;
   stop(): void;
 }
 
@@ -17,7 +20,7 @@ export interface QuoteStoreOptions {
  * 组件通过 useSyncExternalStore 订阅，刷新频率与推送频率解耦。
  */
 export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
-  const flushMs = options.flushMs ?? 100;
+  let flushMs = options.flushMs ?? 100;
   const quotes = new Map<string, Quote>();
   const listeners = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | null = null;
@@ -29,6 +32,13 @@ export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
     }
     for (const listener of [...listeners]) {
       listener();
+    }
+  };
+
+  const restartTimer = () => {
+    if (timer !== null) {
+      clearInterval(timer);
+      timer = setInterval(flush, flushMs);
     }
   };
 
@@ -52,6 +62,16 @@ export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
       };
     },
     flushNow: flush,
+    getFlushMs() {
+      return flushMs;
+    },
+    setFlushMs(ms) {
+      if (ms === flushMs || ms <= 0) {
+        return;
+      }
+      flushMs = ms;
+      restartTimer();
+    },
     stop() {
       stopped = true;
       if (timer !== null) {
@@ -62,4 +82,7 @@ export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
   };
 }
 
-export const quoteStore = createQuoteStore();
+// 启动时沿用设置页持久化的刷新频率，而不是永远回到默认 100ms。
+export const quoteStore = createQuoteStore({
+  flushMs: useUiStore.getState().prefs.quoteFlushMs,
+});

@@ -33,6 +33,11 @@ describe('describeError', () => {
     expect(describeError(20001, '柜台：资金不足').detail).toBe('柜台：资金不足');
     expect(describeError(20001).title).toBe('柜台拒绝');
     expect(describeError(31001).title).toBe('风控拦截');
-    expect(describeError(40003).title).toBe('权限不足');
+    expect(describeError(40003).title).toBe('操作不允许');
+  });
+
+  test('distinguishes an illegal transition from a permission denial', () => {
+    expect(describeError(40003, '非法状态迁移').title).toBe('操作不允许');
+    expect(describeError(40004).title).toBe('权限不足');
   });
 });
