@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.22)
+project(lumin_redis_cache LANGUAGES CXX)
+
+add_library(lumin_redis_cache STATIC src/in_memory_client.cpp)
+add_library(lumin::redis_cache ALIAS lumin_redis_cache)
+target_include_directories(lumin_redis_cache PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_features(lumin_redis_cache INTERFACE cxx_std_17)
+
+option(LUMIN_REDIS_CACHE_BUILD_TESTS "Build redis cache tests" OFF)
+if(LUMIN_REDIS_CACHE_BUILD_TESTS)
+    enable_testing()
+    add_executable(test_redis_cache tests/test_redis_cache.cpp)
+    target_link_libraries(test_redis_cache PRIVATE lumin::redis_cache)
+    add_test(NAME redis_cache COMMAND test_redis_cache)
+endif()
