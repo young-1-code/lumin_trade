@@ -16,10 +16,12 @@ import { api } from '../api';
 import { ApiError } from '../api/client';
 import { useBoot, useParents } from '../api/hooks';
 import ImportWizard from '../features/parent-order/ImportWizard';
+import AmendModal from '../features/parent-order/AmendModal';
 import ParentDrawer from '../features/parent-order/ParentDrawer';
 import ParentGrid from '../features/parent-order/ParentGrid';
 import { describeError } from '../shared/errors';
 import type {
+  AmendParentRequest,
   CreateParentRequest,
   ParentAction,
   ParentOrder,
@@ -161,11 +163,19 @@ export default function AlgoPage() {
   const tab = searchParams.get('tab') === 'create' ? 'create' : 'list';
   const { data: parents = [] } = useParents();
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [amendParent, setAmendParent] = useState<ParentOrder | null>(null);
   const [importOpen, setImportOpen] = useState(false);
 
   const actionMutation = useMutation({
-    mutationFn: ({ parentId, action }: { parentId: string; action: ParentAction }) =>
-      api.parentAction(parentId, action),
+    mutationFn: ({
+      parentId,
+      action,
+      params,
+    }: {
+      parentId: string;
+      action: ParentAction;
+      params?: Record<string, unknown>;
+    }) => api.parentAction(parentId, action, params),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['parents'] });
       void queryClient.invalidateQueries({ queryKey: ['parent'] });
@@ -180,6 +190,27 @@ export default function AlgoPage() {
   });
 
   const openDetail = (parent: ParentOrder) => setDetailId(parent.parentId);
+
+  const handleAction = (parentId: string, action: ParentAction) => {
+    if (action === 'amend') {
+      const target = parents.find((item) => item.parentId === parentId);
+      if (target) {
+        setAmendParent(target);
+      }
+      return;
+    }
+    actionMutation.mutate({ parentId, action });
+  };
+
+  const submitAmend = (values: AmendParentRequest) => {
+    if (!amendParent) {
+      return;
+    }
+    actionMutation.mutate(
+      { parentId: amendParent.parentId, action: 'amend', params: { ...values } },
+      { onSuccess: () => setAmendParent(null) },
+    );
+  };
 
   return (
     <div className="page algo-page">
@@ -212,7 +243,14 @@ export default function AlgoPage() {
         parentId={detailId}
         busy={actionMutation.isPending}
         onClose={() => setDetailId(null)}
-        onAction={(parentId, action) => actionMutation.mutate({ parentId, action })}
+        onAction={handleAction}
+      />
+
+      <AmendModal
+        parent={amendParent}
+        busy={actionMutation.isPending}
+        onCancel={() => setAmendParent(null)}
+        onSubmit={submitAmend}
       />
 
       <ImportWizard

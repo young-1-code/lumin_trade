@@ -57,6 +57,34 @@ describe('AlgoPage', () => {
     expect(within(finishedDrawer).queryByTestId('parent-actions')).not.toBeInTheDocument();
   });
 
+  test('amend modal edits remaining qty, price cap and time window', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AlgoPage />, { route: '/algo' });
+
+    await user.click(await screen.findByText('平安银行减仓'));
+    const drawer = await screen.findByRole('dialog');
+    await user.click(within(drawer).getByRole('button', { name: /改\s*单/ }));
+
+    const dialogs = await screen.findAllByRole('dialog');
+    const modal = dialogs[dialogs.length - 1];
+    const remaining = within(modal).getByLabelText('剩余量');
+    expect(remaining).toHaveValue('26600');
+
+    await user.clear(remaining);
+    await user.type(remaining, '10000');
+    const priceLimit = within(modal).getByLabelText('价格约束');
+    await user.clear(priceLimit);
+    await user.type(priceLimit, '基准价 - 0.3%');
+    await user.click(within(modal).getByRole('button', { name: /确\s*定/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('剩余量')).not.toBeInTheDocument();
+    });
+    const reopened = screen.getByRole('dialog');
+    expect(await within(reopened).findByText('33,400')).toBeInTheDocument();
+    expect(within(reopened).getByText('基准价 - 0.3%')).toBeInTheDocument();
+  });
+
   test('create form validates required fields and adds a pending parent', async () => {
     const user = userEvent.setup();
     renderWithProviders(<AlgoPage />, { route: '/algo?tab=create' });

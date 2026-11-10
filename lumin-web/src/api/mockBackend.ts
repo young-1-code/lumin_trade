@@ -762,13 +762,34 @@ export function createMockBackend(): MockBackend {
       return parent;
     },
 
-    async parentAction(parentId: string, action: ParentAction) {
+    async parentAction(
+      parentId: string,
+      action: ParentAction,
+      params?: Record<string, unknown>,
+    ) {
       const parent = parents.find((item) => item.parentId === parentId);
       if (!parent) {
         throw new ApiError(20002, '母单不存在');
       }
       if (!canTransition(parent.status, action)) {
         throw new ApiError(40003, '非法状态迁移');
+      }
+      if (action === 'amend') {
+        const remainingQty = Number(params?.remainingQty);
+        if (!Number.isInteger(remainingQty) || remainingQty <= 0) {
+          throw new ApiError(40001, '剩余量必须为正整数');
+        }
+        parent.targetQty = parent.filledQty + remainingQty;
+        parent.progressPpm = Math.round(
+          (parent.filledQty / parent.targetQty) * 1_000_000,
+        );
+        if (typeof params?.priceLimit === 'string') {
+          parent.signalParams['价格上限'] = params.priceLimit || '未设置';
+        }
+        const timeWindow = params?.timeWindow;
+        if (typeof timeWindow === 'string' && timeWindow.trim()) {
+          parent.signalParams['时间窗'] = timeWindow.trim();
+        }
       }
       parent.status = nextParentStatus(parent.status, action);
       parent.updatedAt = Date.now();

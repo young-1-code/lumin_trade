@@ -289,6 +289,15 @@ export interface CreateParentRequest {
   priceLimit: string;
 }
 
+export interface AmendParentRequest {
+  /** 改单后的剩余未成交量；目标量由后端按已成交量重算。 */
+  remainingQty: number;
+  /** 价格约束描述，空串表示不限。 */
+  priceLimit: string;
+  /** 算法时间窗，如 09:30-14:30；留空表示不变。 */
+  timeWindow?: string;
+}
+
 export interface CreateT0Request {
   acctId: string;
   code: string;

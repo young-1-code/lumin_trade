@@ -74,6 +74,35 @@ describe('mock backend', () => {
     });
   });
 
+  test('amend rewrites remaining qty, price cap and time window', async () => {
+    const be = createMockBackend();
+    const parents = await be.api.listParents({});
+    const running = parents.find((item) => item.parentId === 'P-2002');
+    expect(running?.status).toBe('RUNNING');
+
+    const amended = await be.api.parentAction('P-2002', 'amend', {
+      remainingQty: 10_000,
+      priceLimit: '基准价 - 0.3%',
+      timeWindow: '10:00-14:00',
+    });
+
+    expect(amended.targetQty).toBe((running?.filledQty ?? 0) + 10_000);
+    expect(amended.progressPpm).toBe(
+      Math.round(((running?.filledQty ?? 0) / amended.targetQty) * 1_000_000),
+    );
+    expect(amended.signalParams['价格上限']).toBe('基准价 - 0.3%');
+    expect(amended.signalParams['时间窗']).toBe('10:00-14:00');
+    expect(amended.status).toBe('RUNNING');
+    expect(amended.filledQty).toBe(running?.filledQty);
+  });
+
+  test('amend rejects a non-positive remaining qty with 40001', async () => {
+    const be = createMockBackend();
+    await expect(
+      be.api.parentAction('P-2002', 'amend', { remainingQty: 0, priceLimit: '' }),
+    ).rejects.toMatchObject({ code: 40001 });
+  });
+
   test('boot aggregates account, codes, watchlist and today orders', async () => {
     const be = createMockBackend();
     const boot = await be.api.boot();
