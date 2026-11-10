@@ -19,10 +19,22 @@ function RequireAuth({ children }: { children: ReactElement }) {
   return children;
 }
 
+function GuestOnly({ children }: { children: ReactElement }) {
+  const token = useSessionStore((state) => state.token);
+  return token ? <Navigate to="/order" replace /> : children;
+}
+
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/login"
+        element={
+          <GuestOnly>
+            <LoginPage />
+          </GuestOnly>
+        }
+      />
       <Route
         element={
           <RequireAuth>

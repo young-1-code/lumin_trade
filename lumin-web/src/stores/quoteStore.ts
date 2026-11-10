@@ -45,7 +45,8 @@ export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
   return {
     apply(code, quote) {
       quotes.set(code, quote);
-      if (stopped) {
+      // 没有订阅者时不需要合帧定时器；下一次订阅后的行情再重新启动。
+      if (stopped || listeners.size === 0) {
         return;
       }
       if (timer === null) {
@@ -59,6 +60,10 @@ export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+        if (listeners.size === 0 && timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
       };
     },
     flushNow: flush,

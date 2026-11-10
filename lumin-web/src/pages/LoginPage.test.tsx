@@ -44,6 +44,19 @@ describe('LoginPage', () => {
     });
   });
 
+  test('authenticated users are redirected away from /login', async () => {
+    useSessionStore.getState().login({
+      user: { userId: 'U1', name: 'trader01', roles: ['trader'] },
+      token: 'token-1',
+      wsToken: 'ws-1',
+      accounts: [{ acctId: 'A1001', name: '自营现货账户', type: 'cash' }],
+    });
+    renderWithProviders(<App />, { route: '/login' });
+
+    expect(await screen.findByTestId('app-shell')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /登录/ })).not.toBeInTheDocument();
+  });
+
   test('guard redirects anonymous user to /login', () => {
     renderWithProviders(<App />, { route: '/order' });
     expect(screen.getByRole('heading', { name: /登录/ })).toBeInTheDocument();

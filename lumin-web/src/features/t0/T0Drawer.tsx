@@ -70,9 +70,14 @@ export default function T0Drawer({
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
+    // 抽屉关闭时不跑秒表；打开时立即对齐一次，避免首秒显示旧值。
+    if (!instanceId) {
+      return;
+    }
+    setNow(new Date());
     const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [instanceId]);
 
   const remaining = instance
     ? msUntilForcedClose(now, instance.forcedCloseAt)

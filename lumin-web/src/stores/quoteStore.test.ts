@@ -81,6 +81,23 @@ describe('quoteStore', () => {
     quoteStore.stop();
   });
 
+  test('stops the flush timer once the last subscriber leaves', () => {
+    const store = createQuoteStore({ flushMs: 100 });
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+
+    store.apply('600519', quote('600519', '10001', 1));
+    vi.advanceTimersByTime(100);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    expect(vi.getTimerCount()).toBe(0);
+
+    store.apply('600519', quote('600519', '10002', 2));
+    expect(vi.getTimerCount()).toBe(0);
+    store.stop();
+  });
+
   test('unsubscribe stops notifications; stop clears the timer', () => {
     const store = createQuoteStore({ flushMs: 100 });
     const listener = vi.fn();
