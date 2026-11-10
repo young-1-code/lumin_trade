@@ -502,6 +502,8 @@ function makePositions(acctId: string): PositionsData {
 export interface MockBackend {
   api: RestApi;
   events: EventSource;
+  /** 测试/演示用：直接向订阅者推送一条 WS 主题事件。 */
+  emit(topic: string, payload: unknown): void;
   reset(): void;
   tickQuotes(): void;
 }
@@ -844,6 +846,7 @@ export function createMockBackend(): MockBackend {
   return {
     api,
     events,
+    emit,
     reset() {
       orders = seedOrders(Date.now());
       fills = seedFills(Date.now());

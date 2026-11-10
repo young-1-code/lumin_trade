@@ -29,6 +29,17 @@ export type T0Status = 'LOADED' | 'RUNNING' | 'PAUSED' | 'FINISHED';
 export type T0Action = 'start' | 'pause' | 'resume' | 'stop';
 export type AlertLevel = 'D0' | 'D1' | 'D2' | 'D5';
 
+/** WS `risk:{acct}` 的标准化事件；字段对齐《风控设计规则》§8.2。 */
+export interface RiskEvent {
+  eventId: string;
+  level: AlertLevel;
+  rule: string;
+  code?: number;
+  message: string;
+  ts: number;
+  detail?: Record<string, string>;
+}
+
 export interface Envelope<T = unknown> {
   seq: number;
   topic: string;

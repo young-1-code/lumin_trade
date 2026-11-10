@@ -430,3 +430,33 @@ body,
 .countdown.is-over {
   color: var(--color-up);
 }
+
+/* 风控告警：D2/D5 全站横幅置顶，D1 toast 浮在右上角。 */
+.risk-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1200;
+}
+
+.risk-toasts {
+  position: fixed;
+  top: 64px;
+  right: 16px;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(380px, calc(100vw - 32px));
+}
+
+.risk-modal-message {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.risk-modal-meta {
+  margin: 0;
+  color: #8c8c8c;
+}

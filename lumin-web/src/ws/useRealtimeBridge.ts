@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, apiMode, backend, eventSource } from '../api';
 import { queryKeys, useBoot } from '../api/hooks';
+import { toRiskEvent, type RiskEventPayload } from '../features/risk/riskEvent';
 import type { Order, Quote } from '../shared/types';
 import { quoteStore } from '../stores/quoteStore';
 import { useSessionStore } from '../stores/session';
@@ -17,6 +18,7 @@ export function useRealtimeBridge(acctId: string | null): void {
   const bumpAlerts = useUiStore((state) => state.bumpAlerts);
   const setLastTick = useUiStore((state) => state.setLastTick);
   const bumpReconnect = useUiStore((state) => state.bumpReconnect);
+  const pushRiskEvent = useUiStore((state) => state.pushRiskEvent);
   const { data: boot } = useBoot();
   const watchlist = boot?.watchlist ?? [];
   const watchlistKey = watchlist.join(',');
@@ -77,6 +79,11 @@ export function useRealtimeBridge(acctId: string | null): void {
         }
         if (topic.startsWith('risk:')) {
           bumpAlerts();
+          const event = toRiskEvent(envelope.data as RiskEventPayload, envelope.ts);
+          // D0 只在消息中心静默留痕，不进入打扰交易员的提示队列。
+          if (event.level !== 'D0') {
+            pushRiskEvent(event);
+          }
           void queryClient.invalidateQueries({ queryKey: ['alerts'] });
           return;
         }
@@ -114,5 +121,5 @@ export function useRealtimeBridge(acctId: string | null): void {
       }
       client.close();
     };
-  }, [acctId, watchlistKey, queryClient, setConnState, bumpAlerts, setLastTick, bumpReconnect]);
+  }, [acctId, watchlistKey, queryClient, setConnState, bumpAlerts, setLastTick, bumpReconnect, pushRiskEvent]);
 }

@@ -4,6 +4,7 @@ import { Outlet } from 'react-router-dom';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
 import { useRealtimeBridge } from '../ws/useRealtimeBridge';
+import RiskAlertLayer from '../features/risk/RiskAlertLayer';
 import LeftSidebar from './LeftSidebar';
 import RightQuotePanel from './RightQuotePanel';
 import StatusBar from './StatusBar';
@@ -20,6 +21,7 @@ export default function AppShell() {
       data-testid="app-shell"
     >
       <TopNav />
+      <RiskAlertLayer />
       <LeftSidebar />
       <main className="app-main">
         <Suspense fallback={<Spin className="route-loading" />}>

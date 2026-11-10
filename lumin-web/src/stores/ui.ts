@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import type { BizType } from '../shared/types';
+import type { BizType, RiskEvent } from '../shared/types';
 import type { ConnectionState } from '../ws/types';
 
 export const PREFS_STORAGE_KEY = 'lumin.prefs';
@@ -26,6 +26,8 @@ export interface UiState {
   prefs: UiPrefs;
   lastTickTs: number | null;
   reconnectCount: number;
+  /** 待确认的风控事件（瞬时，不持久化）。 */
+  riskEvents: RiskEvent[];
   toggleLeft(): void;
   setConnState(state: ConnectionState): void;
   bumpAlerts(): void;
@@ -36,6 +38,8 @@ export interface UiState {
   setPrefs(prefs: Partial<UiPrefs>): void;
   setLastTick(ts: number): void;
   bumpReconnect(): void;
+  pushRiskEvent(event: RiskEvent): void;
+  ackRiskEvent(eventId: string): void;
 }
 
 export const useUiStore = create<UiState>()(
@@ -49,6 +53,7 @@ export const useUiStore = create<UiState>()(
       prefs: { ...DEFAULT_PREFS },
       lastTickTs: null,
       reconnectCount: 0,
+      riskEvents: [],
 
       toggleLeft() {
         set((state) => ({ leftCollapsed: !state.leftCollapsed }));
@@ -79,6 +84,18 @@ export const useUiStore = create<UiState>()(
       },
       bumpReconnect() {
         set((state) => ({ reconnectCount: state.reconnectCount + 1 }));
+      },
+      pushRiskEvent(event) {
+        set((state) => {
+          // 同一 eventId 只保留最新负载；队列只服务瞬时提示，上限 20 条。
+          const rest = state.riskEvents.filter((item) => item.eventId !== event.eventId);
+          return { riskEvents: [...rest, event].slice(-20) };
+        });
+      },
+      ackRiskEvent(eventId) {
+        set((state) => ({
+          riskEvents: state.riskEvents.filter((item) => item.eventId !== eventId),
+        }));
       },
     }),
     {

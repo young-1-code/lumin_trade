@@ -32,23 +32,32 @@ beforeEach(() => {
     wsToken: 'ws-1',
     accounts: [{ acctId: 'A1001', name: '自营现货账户', type: 'cash' }],
   });
-  useUiStore.setState({ connState: 'idle', lastTickTs: null, reconnectCount: 0 });
+  useUiStore.setState({
+    connState: 'idle',
+    lastTickTs: null,
+    reconnectCount: 0,
+    riskEvents: [],
+  });
 });
+
+function mountBridge() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity, gcTime: Infinity },
+    },
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  const view = renderHook(() => useRealtimeBridge('A1001'), { wrapper });
+  return { queryClient, ...view };
+}
 
 describe('useRealtimeBridge', () => {
   test('account events invalidate positions for the active account', async () => {
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: { retry: false, staleTime: Infinity, gcTime: Infinity },
-      },
-    });
+    const { queryClient, unmount } = mountBridge();
     const key = queryKeys.positions('A1001');
     queryClient.setQueryData(key, seedPositions);
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-    );
-
-    const { unmount } = renderHook(() => useRealtimeBridge('A1001'), { wrapper });
 
     await waitFor(() => {
       expect(useUiStore.getState().connState).toBe('open');
@@ -69,6 +78,40 @@ describe('useRealtimeBridge', () => {
     await waitFor(() => {
       expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
     });
+    unmount();
+  });
+
+  test('risk events enter the alert queue except silent D0', async () => {
+    const { unmount } = mountBridge();
+
+    await waitFor(() => {
+      expect(useUiStore.getState().connState).toBe('open');
+    });
+
+    act(() => {
+      backend.emit('risk:A1001', {
+        rule: 'G01',
+        action: 'D2',
+        code: 31001,
+        detail: { text: '级联终止' },
+      });
+    });
+
+    const queue = useUiStore.getState().riskEvents;
+    expect(queue[queue.length - 1]).toMatchObject({
+      level: 'D2',
+      rule: 'G01',
+      message: '级联终止',
+    });
+
+    act(() => {
+      backend.emit('risk:A1001', {
+        rule: 'M01',
+        action: 'D0',
+        detail: { text: '纯告警' },
+      });
+    });
+    expect(useUiStore.getState().riskEvents).toHaveLength(1);
     unmount();
   });
 });
