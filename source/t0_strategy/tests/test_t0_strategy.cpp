@@ -1,0 +1,156 @@
+#include "lumin/t0_strategy/t0_instance.hpp"
+
+#include <cassert>
+#include <cstring>
+
+using lumin::t0::Config;
+using lumin::t0::IntentSource;
+using lumin::t0::LevelState;
+using lumin::t0::Market;
+using lumin::t0::Signal;
+using lumin::t0::T0Instance;
+
+namespace {
+Config config() {
+    Config c;
+    c.t0_instance_id = 0x8000000100000001ULL;
+    c.symbol = "000001";
+    c.base_qty = 10'000;
+    c.qty_per_level = 100;
+    c.max_deviation_qty = 300;
+    c.band_levels = 3;
+    c.trading_day = 20'000;
+    return c;
+}
+
+Signal signal(int64_t ts, int direction, uint32_t confidence) {
+    Signal s;
+    s.symbol = "000001";
+    s.ts_ns = ts;
+    s.direction = direction;
+    s.confidence_ppm = confidence;
+    s.signal_id[0] = 7;
+    return s;
+}
+
+Market market(int64_t ts, int64_t price) {
+    Market m;
+    m.symbol = "000001";
+    m.md_seq = 1;
+    m.ts_ns = ts;
+    m.recv_ts_ns = ts;
+    m.last_e4 = price;
+    return m;
+}
+}
+
+int main() {
+    T0Instance instance(config());
+    instance.set_reservation_result(1, true);
+    assert(instance.start(1, 100'000));
+    assert(instance.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+
+    assert(instance.on_signal(signal(1, -1, 800'000)));
+    instance.on_market(market(2, 99'000), 2);
+    auto intents = instance.decide(2);
+    assert(intents.size() == 1);
+    assert(intents[0].source == IntentSource::Grid);
+    assert(intents[0].side == 1);
+
+    auto wire = instance.to_wire(intents[0]);
+    assert(wire.parent_id == config().t0_instance_id);
+    assert(wire.client_order_id == intents[0].client_order_id);
+    assert(wire.intent_id == 0);
+    assert(std::strncmp(wire.symbol, "000001", 6) == 0);
+
+    lumin::wire::ExecutionReport fill{};
+    fill.parent_id = config().t0_instance_id;
+    fill.client_order_id = intents[0].client_order_id;
+    fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    fill.qty = 100;
+    fill.filled_qty = 100;
+    instance.on_execution_report(fill);
+    assert(instance.deviation_qty() == 100);
+    assert(instance.level_states()[0] == LevelState::WaitingRecovery);
+    assert(instance.pending_qty() == 0);
+
+    instance.on_close_window();
+    auto flat = instance.decide(3);
+    assert(flat.size() == 1);
+    assert(flat[0].source == IntentSource::Flat);
+    assert(flat[0].side == 2);
+
+    T0Instance stopping(config());
+    stopping.set_reservation_result(4, true);
+    assert(stopping.start(1, 100'000));
+    assert(stopping.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    stopping.on_signal(signal(1, -1, 800'000));
+    stopping.on_market(market(2, 99'000), 2);
+    auto buy = stopping.decide(2);
+    assert(buy.size() == 1);
+    lumin::wire::ExecutionReport buy_fill{};
+    buy_fill.parent_id = config().t0_instance_id;
+    buy_fill.client_order_id = buy[0].client_order_id;
+    buy_fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    buy_fill.filled_qty = buy[0].quantity;
+    stopping.on_execution_report(buy_fill);
+    assert(stopping.stop());
+    assert(stopping.lifecycle() == lumin::t0::LifecycleState::Running);
+    auto closing = stopping.decide(3);
+    assert(closing.size() == 1 && closing[0].source == IntentSource::Flat);
+    lumin::wire::ExecutionReport sell_fill{};
+    sell_fill.parent_id = config().t0_instance_id;
+    sell_fill.client_order_id = closing[0].client_order_id;
+    sell_fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    sell_fill.filled_qty = closing[0].quantity;
+    stopping.on_execution_report(sell_fill);
+    assert(stopping.deviation_qty() == 0);
+    assert(stopping.lifecycle() == lumin::t0::LifecycleState::Stopped);
+
+    T0Instance panic(config());
+    panic.set_reservation_result(5, true);
+    assert(panic.start(1, 100'000));
+    assert(panic.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    panic.on_signal(signal(1, -1, 800'000));
+    panic.on_market(market(2, 99'000), 2);
+    auto panic_buy = panic.decide(2);
+    lumin::wire::ExecutionReport panic_fill{};
+    panic_fill.parent_id = config().t0_instance_id;
+    panic_fill.client_order_id = panic_buy[0].client_order_id;
+    panic_fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    panic_fill.filled_qty = panic_buy[0].quantity;
+    panic.on_execution_report(panic_fill);
+    panic.on_market(market(3, 97'000), 3);
+    assert(panic.mode() == lumin::t0::RuntimeMode::Safe);
+
+    T0Instance pausable(config());
+    pausable.set_reservation_result(3, true);
+    assert(pausable.start(1, 100'000));
+    assert(pausable.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    pausable.on_signal(signal(1, -1, 800'000));
+    pausable.on_market(market(1, 99'000), 1);
+    auto pending = pausable.decide(1);
+    assert(pending.size() == 1);
+    assert(pausable.pause());
+    assert(pausable.lifecycle() == lumin::t0::LifecycleState::Running);
+    auto cancels = pausable.cancel_orders(2);
+    assert(cancels.size() == 1);
+    lumin::wire::ExecutionReport cancelled{};
+    cancelled.parent_id = config().t0_instance_id;
+    cancelled.client_order_id = pending[0].client_order_id;
+    cancelled.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kCancelled);
+    pausable.on_execution_report(cancelled);
+    assert(pausable.lifecycle() == lumin::t0::LifecycleState::Paused);
+
+    T0Instance stale(config());
+    stale.set_reservation_result(2, true);
+    assert(stale.start(1, 100'000));
+    assert(stale.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    stale.on_signal(signal(1, -1, 800'000));
+    stale.on_market(market(1, 99'000), 1);
+    stale.on_market(market(1, 99'000), 3'000'000'002LL);
+    assert(stale.mode() == lumin::t0::RuntimeMode::Safe);
+    assert(stale.decide(3'000'000'002LL).empty());
+
+    return 0;
+}
