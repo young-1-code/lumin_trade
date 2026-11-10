@@ -10,6 +10,7 @@ endif()
 add_library(lumin_t0_strategy STATIC
     src/grid.cpp
     src/intent_guard.cpp
+    src/process.cpp
     src/runtime.cpp
     src/t0_instance.cpp
     src/wire_adapter.cpp
@@ -25,7 +26,6 @@ target_compile_options(lumin_t0_strategy PRIVATE -Wall -Wextra -Wpedantic -Werro
 
 add_executable(lumin_t0_strategy_process
     src/main.cpp
-    src/process.cpp
 )
 target_compile_features(lumin_t0_strategy_process PRIVATE cxx_std_17)
 target_link_libraries(lumin_t0_strategy_process PRIVATE lumin::t0_strategy)

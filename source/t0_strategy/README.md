@@ -21,7 +21,7 @@ ctest --test-dir /tmp/lumin_t0_build --output-on-failure
 
 当前模块提供 `T0Instance`、`GridBook`、`IntentGuard`、网关消息转换、预占请求生成和子单撤销请求生成，并提供进程内 `EventPump`、`T0Runtime`、`IntentSender` 和轻量 `Journal`。这些运行时组件是 byte_channel、生产级 WAL 和 RESYNC 传输适配的基础；外部母单控制消息适配仍由集成层接入。
 
-T0 作为独立进程运行：`lumin_t0_strategy_process` 是进程入口，策略核心库不嵌入交易网关。进程宿主负责配置订阅、行情/信号消费、网关回报消费和 `ChildOrderMsg`/`ChildCancelMsg` 发送；这些适配器通过 `source/core/comm` 和 byte_channel 接入，不能在策略模块内复制协议。
+T0 作为独立进程运行：`lumin_t0_strategy_process` 是进程入口，策略核心库不嵌入交易网关。进程宿主通过 `IProcessTransport` 接入配置订阅、行情/信号消费、网关回报消费和 `ChildOrderMsg` 发送；生产实现应在该接口后接入 byte_channel，不能在策略模块内复制协议。单次循环最多接收 1024 个事件，避免通道洪峰阻塞策略决策。
 
 运行时最小闭环：
 

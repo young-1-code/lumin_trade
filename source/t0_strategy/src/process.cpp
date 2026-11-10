@@ -6,8 +6,22 @@
 namespace lumin::t0 {
 
 size_t T0Process::run_once(int64_t now_ns) {
+    if (transport_) {
+        Event event;
+        size_t polled = 0;
+        while (polled < 1024 && transport_->poll(event)) {
+            runtime_.submit(std::move(event));
+            event = Event{};
+            ++polled;
+        }
+    }
     const size_t events = runtime_.dispatch_all();
     runtime_.decide_all(now_ns);
+    if (transport_) {
+        for (const auto& order : runtime_.drain_orders()) {
+            if (transport_->publish(order)) ++published_orders_;
+        }
+    }
     return events;
 }
 

@@ -54,6 +54,7 @@ public:
     size_t decide_all(int64_t now_ns);
     std::vector<lumin::wire::ChildOrderMsg> drain_orders();
     EventPump& pump() { return pump_; }
+    const EventPump& pump() const { return pump_; }
 
 private:
     void handle(const Event& event);

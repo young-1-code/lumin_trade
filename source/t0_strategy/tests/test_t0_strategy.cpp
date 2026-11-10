@@ -1,5 +1,6 @@
 #include "lumin/t0_strategy/t0_instance.hpp"
 #include "lumin/t0_strategy/runtime.hpp"
+#include "lumin/t0_strategy/process.hpp"
 
 #include <cassert>
 #include <cstring>
@@ -15,6 +16,25 @@ using lumin::t0::T0Instance;
 using lumin::t0::T0Runtime;
 using lumin::t0::Event;
 using lumin::t0::Journal;
+using lumin::t0::T0Process;
+
+class FakeTransport final : public lumin::t0::IProcessTransport {
+public:
+    std::vector<lumin::t0::Event> events;
+    std::vector<lumin::wire::ChildOrderMsg> orders;
+
+    bool poll(lumin::t0::Event& event) override {
+        if (events.empty()) return false;
+        event = events.front();
+        events.erase(events.begin());
+        return true;
+    }
+
+    bool publish(const lumin::wire::ChildOrderMsg& order) override {
+        orders.push_back(order);
+        return true;
+    }
+};
 
 namespace {
 Config config() {
@@ -189,6 +209,29 @@ int main() {
     }));
     assert(replayed);
     std::remove(journal_path);
+
+    auto transport = std::make_unique<FakeTransport>();
+    Event process_signal;
+    process_signal.t0_instance_id = config().t0_instance_id;
+    process_signal.type = lumin::t0::EventType::Signal;
+    process_signal.signal = signal(1, -1, 800'000);
+    Event process_market;
+    process_market.t0_instance_id = config().t0_instance_id;
+    process_market.type = lumin::t0::EventType::Market;
+    process_market.now_ns = 2;
+    process_market.market = market(2, 99'000);
+    transport->events.push_back(std::move(process_signal));
+    transport->events.push_back(std::move(process_market));
+    auto process_instance = std::make_unique<T0Instance>(config());
+    process_instance->set_reservation_result(7, true);
+    assert(process_instance->start(1, 100'000));
+    assert(process_instance->on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    auto* transport_ptr = transport.get();
+    T0Process process(std::move(transport));
+    assert(process.runtime().add(std::move(process_instance)));
+    assert(process.run_once(2) == 2);
+    assert(transport_ptr->orders.size() == 1);
+    assert(process.published_orders() == 1);
 
     return 0;
 }
