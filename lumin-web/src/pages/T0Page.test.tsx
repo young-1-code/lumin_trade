@@ -33,6 +33,7 @@ describe('T0Page', () => {
     const drawer = await screen.findByRole('dialog');
 
     expect(within(drawer).getByText('14:50 强平倒计时')).toBeInTheDocument();
+    expect(within(drawer).getByText(/21,500（上限 20,000）/)).toBeInTheDocument();
     expect(within(drawer).getByTestId('chart-signals')).toBeInTheDocument();
     expect(within(drawer).getByTestId('chart-exposure')).toBeInTheDocument();
   });

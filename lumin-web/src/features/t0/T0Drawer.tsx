@@ -161,7 +161,7 @@ export default function T0Drawer({
             <Descriptions.Item label="买入">{formatQty(instance.buyQty)}</Descriptions.Item>
             <Descriptions.Item label="卖出">{formatQty(instance.sellQty)}</Descriptions.Item>
             <Descriptions.Item label="净敞口">
-              {formatQty(instance.netExposure)}
+              {formatQty(instance.netExposure)}（上限 {formatQty(instance.exposureLimit)}）
             </Descriptions.Item>
             <Descriptions.Item label="T 收益">
               {formatPpm(instance.tReturnPpm)}

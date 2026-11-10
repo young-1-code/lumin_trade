@@ -431,6 +431,33 @@ body,
   color: var(--color-up);
 }
 
+/* T0 列表行：净敞口实时着色，达上限闪烁；强平倒计时显著提示。 */
+.countdown-cell {
+  font-variant-numeric: tabular-nums;
+}
+
+.countdown-cell.is-over {
+  color: var(--color-up);
+  font-weight: 700;
+}
+
+.exposure-alert {
+  font-weight: 700;
+  animation: exposure-blink 1s steps(1, end) infinite;
+}
+
+@keyframes exposure-blink {
+  50% {
+    opacity: 0.2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exposure-alert {
+    animation: none;
+  }
+}
+
 /* 风控告警：D2/D5 全站横幅置顶，D1 toast 浮在右上角。 */
 .risk-banner {
   position: fixed;

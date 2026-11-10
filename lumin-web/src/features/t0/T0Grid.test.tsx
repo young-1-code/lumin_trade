@@ -1,0 +1,84 @@
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import T0Grid from './T0Grid';
+import type { T0Instance } from '../../shared/types';
+
+function instance(overrides: Partial<T0Instance> = {}): T0Instance {
+  return {
+    instanceId: 'T0-1',
+    code: '600519',
+    codeName: '贵州茅台',
+    acctId: 'A1001',
+    status: 'RUNNING',
+    baseQty: 1_000,
+    buyQty: 0,
+    sellQty: 0,
+    netExposure: 0,
+    exposureLimit: 10_000,
+    tReturnPpm: 0,
+    signalCount: 0,
+    forcedCloseAt: '14:50',
+    updatedAt: Date.now(),
+    ...overrides,
+  };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('T0Grid', () => {
+  test('colors positive exposure red and negative exposure green', () => {
+    render(
+      <T0Grid
+        instances={[
+          instance({ instanceId: 'T0-LONG', netExposure: 1_500 }),
+          instance({ instanceId: 'T0-SHORT', netExposure: -800 }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('t0-exposure-T0-LONG').className).toContain('text-up');
+    expect(screen.getByTestId('t0-exposure-T0-SHORT').className).toContain('text-down');
+  });
+
+  test('marks exposure at or beyond the limit for blinking', () => {
+    render(
+      <T0Grid
+        instances={[
+          instance({ instanceId: 'T0-AT', netExposure: 10_000 }),
+          instance({ instanceId: 'T0-OVER', netExposure: -12_000 }),
+          instance({ instanceId: 'T0-BELOW', netExposure: 9_999 }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('t0-exposure-T0-AT').className).toContain('exposure-alert');
+    expect(screen.getByTestId('t0-exposure-T0-OVER').className).toContain('exposure-alert');
+    expect(screen.getByTestId('t0-exposure-T0-BELOW').className).not.toContain('exposure-alert');
+  });
+
+  test('shows a per-row forced-close countdown that ticks every second', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-09T14:00:00'));
+    render(<T0Grid instances={[instance({ instanceId: 'T0-C' })]} />);
+
+    expect(screen.getByTestId('t0-countdown-T0-C').textContent).toBe('00:50:00');
+
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    expect(screen.getByTestId('t0-countdown-T0-C').textContent).toBe('00:49:59');
+  });
+
+  test('marks the row countdown as over once the close time has passed', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-09T14:51:00'));
+    render(<T0Grid instances={[instance({ instanceId: 'T0-OVERDUE' })]} />);
+
+    const cell = screen.getByTestId('t0-countdown-T0-OVERDUE');
+    expect(cell.textContent).toBe('已到强平');
+    expect(cell.className).toContain('is-over');
+  });
+});

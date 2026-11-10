@@ -191,6 +191,7 @@ export interface T0Instance {
   buyQty: number;
   sellQty: number;
   netExposure: number;
+  exposureLimit: number;
   tReturnPpm: number;
   signalCount: number;
   forcedCloseAt: string;
