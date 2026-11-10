@@ -10,6 +10,8 @@ export interface WsClientOptions {
   onResync?: (topic: string, lastSeq: number) => void;
   pingIntervalMs?: number;
   silenceMs?: number;
+  /** 同一 topic 连续空洞时，resync 请求的最小间隔。 */
+  resyncThrottleMs?: number;
 }
 
 interface ControlMessage {
@@ -40,6 +42,8 @@ export class WsClient {
   private readonly onResync?: (topic: string, lastSeq: number) => void;
   private readonly pingIntervalMs: number;
   private readonly silenceMs: number;
+  private readonly resyncThrottleMs: number;
+  private readonly resyncSentAt = new Map<string, number>();
 
   private state: ConnectionState = 'idle';
   private attempt = 0;
@@ -55,6 +59,7 @@ export class WsClient {
     this.onResync = options.onResync;
     this.pingIntervalMs = options.pingIntervalMs ?? 30_000;
     this.silenceMs = options.silenceMs ?? 45_000;
+    this.resyncThrottleMs = options.resyncThrottleMs ?? 1_000;
 
     this.transport.onOpen(() => this.handleOpen());
     this.transport.onMessage((message) => this.handleMessage(message));
@@ -112,6 +117,7 @@ export class WsClient {
       return;
     }
     this.attempt = 0;
+    this.resyncSentAt.clear();
     this.setState('open');
     this.startTimers();
     for (const topic of this.topics) {
@@ -137,8 +143,14 @@ export class WsClient {
     }
     if (result === 'gap') {
       const lastSeq = this.tracker.lastSeq(message.topic);
-      this.onResync?.(message.topic, lastSeq);
-      this.transport.send({ op: 'resync', topic: message.topic, lastSeq });
+      // 差量补齐前，后续帧仍会持续判为空洞；节流避免每个空洞帧都发一次 resync。
+      const now = Date.now();
+      const lastSent = this.resyncSentAt.get(message.topic) ?? 0;
+      if (now - lastSent >= this.resyncThrottleMs) {
+        this.resyncSentAt.set(message.topic, now);
+        this.onResync?.(message.topic, lastSeq);
+        this.transport.send({ op: 'resync', topic: message.topic, lastSeq });
+      }
     }
     this.onEnvelope?.(message);
   }

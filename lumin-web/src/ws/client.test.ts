@@ -114,6 +114,27 @@ describe('WsClient', () => {
     });
   });
 
+  test('throttles repeated resync requests for the same topic', () => {
+    const transport = new FakeTransport();
+    const resyncs: Array<[string, number]> = [];
+    const client = new WsClient({
+      transport,
+      onResync: (topic, lastSeq) => resyncs.push([topic, lastSeq]),
+    });
+    client.connect();
+    transport.open();
+    client.subscribe('quote:600519');
+
+    transport.receive(envelope('quote:600519', 1));
+    transport.receive(envelope('quote:600519', 3));
+    transport.receive(envelope('quote:600519', 4));
+    expect(resyncs).toHaveLength(1);
+
+    vi.advanceTimersByTime(1_000);
+    transport.receive(envelope('quote:600519', 5));
+    expect(resyncs).toHaveLength(2);
+  });
+
   test('detects a silent connection, closes and reconnects with backoff', () => {
     const transport = new FakeTransport();
     const client = new WsClient({ transport });

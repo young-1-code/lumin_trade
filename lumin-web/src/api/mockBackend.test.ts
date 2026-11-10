@@ -40,6 +40,27 @@ describe('mock backend', () => {
     expect(list.find((item) => item.orderId === order.orderId)?.status).toBe('cancelled');
 
     await expect(be.api.cancelOrder('missing')).rejects.toMatchObject({ code: 20002 });
+    await expect(be.api.cancelOrder(order.orderId)).rejects.toMatchObject({ code: 40003 });
+  });
+
+  test('uses the market price as parent benchmark, not the price cap', async () => {
+    const be = createMockBackend();
+    const quote = await be.api.quotes('600519');
+    const parent = await be.api.createParent({
+      name: '基准价测试',
+      acctId: 'A1001',
+      bizType: 'spot',
+      code: '600519',
+      side: 'buy',
+      targetQty: 1_000,
+      benchmark: 'TWAP',
+      startTime: '09:30',
+      endTime: '11:30',
+      priceLimit: '99999999',
+    });
+
+    expect(parent.benchmarkPrice).toBe(quote.last);
+    expect(parent.signalParams['价格上限']).toBe('99999999');
   });
 
   test('rejects illegal parent transition with 40003', async () => {

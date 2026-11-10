@@ -641,6 +641,9 @@ export function createMockBackend(): MockBackend {
       if (order.status === 'filled') {
         throw new ApiError(20003, '委托已成交，无法撤单');
       }
+      if (order.status === 'cancelled') {
+        throw new ApiError(40003, '非法状态迁移：委托已撤销');
+      }
       order.status = 'cancelled';
       order.updatedAt = Date.now();
       emit(`orders:${order.acctId}`, { ...order });
@@ -739,7 +742,7 @@ export function createMockBackend(): MockBackend {
         filledQty: 0,
         progressPpm: 0,
         status: 'PENDING',
-        benchmarkPrice: input.priceLimit || String(PRICE_BASE[input.code] ?? 1_000_000),
+        benchmarkPrice: String(PRICE_BASE[input.code] ?? 1_000_000),
         avgPrice: '0',
         slippagePpm: 0,
         createdAt: stamp,
