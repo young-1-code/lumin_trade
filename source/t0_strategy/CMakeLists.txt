@@ -10,6 +10,7 @@ endif()
 add_library(lumin_t0_strategy STATIC
     src/grid.cpp
     src/intent_guard.cpp
+    src/runtime.cpp
     src/t0_instance.cpp
     src/wire_adapter.cpp
 )

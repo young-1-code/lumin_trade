@@ -1,7 +1,10 @@
 #include "lumin/t0_strategy/t0_instance.hpp"
+#include "lumin/t0_strategy/runtime.hpp"
 
 #include <cassert>
 #include <cstring>
+#include <cstdio>
+#include <memory>
 
 using lumin::t0::Config;
 using lumin::t0::IntentSource;
@@ -9,6 +12,9 @@ using lumin::t0::LevelState;
 using lumin::t0::Market;
 using lumin::t0::Signal;
 using lumin::t0::T0Instance;
+using lumin::t0::T0Runtime;
+using lumin::t0::Event;
+using lumin::t0::Journal;
 
 namespace {
 Config config() {
@@ -151,6 +157,38 @@ int main() {
     stale.on_market(market(1, 99'000), 3'000'000'002LL);
     assert(stale.mode() == lumin::t0::RuntimeMode::Safe);
     assert(stale.decide(3'000'000'002LL).empty());
+
+    auto runtime_instance = std::make_unique<T0Instance>(config());
+    runtime_instance->set_reservation_result(6, true);
+    assert(runtime_instance->start(1, 100'000));
+    assert(runtime_instance->on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    T0Runtime runtime;
+    assert(runtime.add(std::move(runtime_instance)));
+    Event signal_event;
+    signal_event.t0_instance_id = config().t0_instance_id;
+    signal_event.type = lumin::t0::EventType::Signal;
+    signal_event.signal = signal(1, -1, 800'000);
+    assert(runtime.submit(std::move(signal_event)));
+    Event market_event;
+    market_event.t0_instance_id = config().t0_instance_id;
+    market_event.type = lumin::t0::EventType::Market;
+    market_event.now_ns = 2;
+    market_event.market = market(2, 99'000);
+    assert(runtime.submit(std::move(market_event)));
+    assert(runtime.dispatch_all() == 2);
+    assert(runtime.decide_all(2) == 1);
+    assert(runtime.drain_orders().size() == 1);
+
+    const char* journal_path = "/tmp/lumin_t0_strategy_test.wal";
+    std::remove(journal_path);
+    Journal journal(journal_path);
+    assert(journal.append(config().t0_instance_id, "RUNNING", 1));
+    bool replayed = false;
+    assert(journal.replay([&](uint64_t id, const std::string& event, int64_t ts) {
+        replayed = id == config().t0_instance_id && event == "RUNNING" && ts == 1;
+    }));
+    assert(replayed);
+    std::remove(journal_path);
 
     return 0;
 }
