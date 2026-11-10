@@ -80,9 +80,9 @@ function makeEvents() {
       };
     },
   };
-  const emit = (topic: string, payload: unknown) => {
+  const emit = (topic: string, payload: unknown, type = 'update') => {
     for (const listener of [...listeners]) {
-      listener(topic, payload);
+      listener(topic, payload, type);
     }
   };
   return { events, emit };
@@ -507,7 +507,7 @@ export interface MockBackend {
   api: RestApi;
   events: EventSource;
   /** 测试/演示用：直接向订阅者推送一条 WS 主题事件。 */
-  emit(topic: string, payload: unknown): void;
+  emit(topic: string, payload: unknown, type?: string): void;
   reset(): void;
   tickQuotes(): void;
 }
@@ -907,6 +907,17 @@ export function createMockBackend(): MockBackend {
         };
         lastQuotes.set(code, quote);
         emit(`quote:${code}`, quote);
+        emit(
+          `quote:${code}`,
+          {
+            ts: quote.ts,
+            price: quote.last,
+            qty: 100 * ((tick % 5) + 1),
+            side: delta >= 0 ? 'buy' : 'sell',
+            synthetic: true,
+          },
+          'quote.tick',
+        );
       }
     },
   };

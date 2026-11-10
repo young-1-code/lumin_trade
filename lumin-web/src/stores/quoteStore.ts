@@ -1,9 +1,11 @@
-import type { Quote } from '../shared/types';
+import type { Quote, QuoteTick } from '../shared/types';
 import { useUiStore } from './ui';
 
 export interface QuoteStore {
   apply(code: string, quote: Quote): void;
   get(code: string): Quote | undefined;
+  pushTick(code: string, tick: QuoteTick): void;
+  ticks(code: string): QuoteTick[];
   subscribe(listener: () => void): () => void;
   flushNow(): void;
   getFlushMs(): number;
@@ -15,6 +17,9 @@ export interface QuoteStoreOptions {
   flushMs?: number;
 }
 
+const TICK_LIMIT = 50;
+const EMPTY_TICKS: QuoteTick[] = [];
+
 /**
  * 行情热路径：立即写入最新值，但通知按 flushMs 合帧（默认 100ms = 10Hz）。
  * 组件通过 useSyncExternalStore 订阅，刷新频率与推送频率解耦。
@@ -22,6 +27,7 @@ export interface QuoteStoreOptions {
 export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
   let flushMs = options.flushMs ?? 100;
   const quotes = new Map<string, Quote>();
+  const tickLists = new Map<string, QuoteTick[]>();
   const listeners = new Set<() => void>();
   let timer: ReturnType<typeof setInterval> | null = null;
   let stopped = false;
@@ -55,6 +61,19 @@ export function createQuoteStore(options: QuoteStoreOptions = {}): QuoteStore {
     },
     get(code) {
       return quotes.get(code);
+    },
+    pushTick(code, tick) {
+      const current = tickLists.get(code) ?? EMPTY_TICKS;
+      tickLists.set(code, [tick, ...current].slice(0, TICK_LIMIT));
+      if (stopped || listeners.size === 0) {
+        return;
+      }
+      if (timer === null) {
+        timer = setInterval(flush, flushMs);
+      }
+    },
+    ticks(code) {
+      return tickLists.get(code) ?? EMPTY_TICKS;
     },
     subscribe(listener) {
       listeners.add(listener);

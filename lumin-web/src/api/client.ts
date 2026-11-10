@@ -62,7 +62,7 @@ export interface RestApi {
   listAuditLogs(): Promise<AuditLog[]>;
 }
 
-export type EventListener = (topic: string, payload: unknown) => void;
+export type EventListener = (topic: string, payload: unknown, type?: string) => void;
 
 export interface EventSource {
   subscribe(listener: EventListener): () => void;

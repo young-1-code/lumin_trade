@@ -43,7 +43,8 @@ export interface RiskEvent {
 export interface Envelope<T = unknown> {
   seq: number;
   topic: string;
-  type: 'snapshot' | 'update' | 'event' | 'ack' | 'error';
+  /** 事件类型，如 quote.snapshot / quote.tick / order.fill（《通信数据结构设计》§5.2）。 */
+  type: string;
   ts: number;
   data: T;
 }
@@ -74,6 +75,15 @@ export interface Quote {
   bids: QuoteLevel[];
   asks: QuoteLevel[];
   ts: number;
+}
+
+/** 逐笔成交（V1 由 BFF 快照差分合成，synthetic=true）。 */
+export interface QuoteTick {
+  ts: number;
+  price: string;
+  qty: number;
+  side: Side;
+  synthetic?: boolean;
 }
 
 export interface Order {

@@ -6,6 +6,7 @@ import { backend } from '../api';
 import { queryKeys } from '../api/hooks';
 import type { PositionsData } from '../shared/types';
 import { useSessionStore } from '../stores/session';
+import { quoteStore } from '../stores/quoteStore';
 import { useUiStore } from '../stores/ui';
 import { useRealtimeBridge } from './useRealtimeBridge';
 
@@ -78,6 +79,32 @@ describe('useRealtimeBridge', () => {
     await waitFor(() => {
       expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
     });
+    unmount();
+  });
+
+  test('routes quote.tick to the tick list without overwriting the quote', async () => {
+    const { unmount } = mountBridge();
+
+    await waitFor(() => {
+      expect(useUiStore.getState().connState).toBe('open');
+    });
+    // 行情 topic 在 boot 返回自选列表后才订阅。
+    await waitFor(() => {
+      expect(quoteStore.get('600519')).toBeDefined();
+    });
+
+    const beforeQuote = quoteStore.get('600519');
+    const before = quoteStore.ticks('600519').length;
+    act(() => {
+      backend.emit(
+        'quote:600519',
+        { ts: 1, price: '99999999', qty: 300, side: 'buy', synthetic: true },
+        'quote.tick',
+      );
+    });
+
+    expect(quoteStore.ticks('600519')).toHaveLength(before + 1);
+    expect(quoteStore.get('600519')).toBe(beforeQuote);
     unmount();
   });
 

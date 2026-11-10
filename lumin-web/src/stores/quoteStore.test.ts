@@ -64,6 +64,32 @@ describe('quoteStore', () => {
     store.stop();
   });
 
+  test('keeps the newest 50 ticks per code, newest first', () => {
+    const store = createQuoteStore({ flushMs: 100 });
+    const listener = vi.fn();
+    store.subscribe(listener);
+
+    for (let i = 0; i < 55; i += 1) {
+      store.pushTick('600519', {
+        ts: i,
+        price: String(10_000 + i),
+        qty: 100,
+        side: 'buy',
+        synthetic: true,
+      });
+    }
+
+    vi.advanceTimersByTime(100);
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const ticks = store.ticks('600519');
+    expect(ticks).toHaveLength(50);
+    expect(ticks[0].ts).toBe(54);
+    expect(ticks[49].ts).toBe(5);
+    expect(store.ticks('000001')).toEqual([]);
+    store.stop();
+  });
+
   test('initializes the singleton with the persisted flush interval', async () => {
     localStorage.setItem(
       'lumin.prefs',

@@ -25,13 +25,13 @@ export function createMockTransport(events: EventSource): WsTransport {
       if (unsubscribers.has(topic)) {
         return;
       }
-      const unsubscribe = events.subscribe((eventTopic, payload) => {
+      const unsubscribe = events.subscribe((eventTopic, payload, type) => {
         if (eventTopic !== topic) {
           return;
         }
         const seq = (seqByTopic.get(topic) ?? 0) + 1;
         seqByTopic.set(topic, seq);
-        messageCb({ seq, topic, type: 'update', ts: Date.now(), data: payload });
+        messageCb({ seq, topic, type: type ?? 'update', ts: Date.now(), data: payload });
       });
       unsubscribers.set(topic, unsubscribe);
       return;

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, apiMode, backend, eventSource } from '../api';
 import { queryKeys, useBoot } from '../api/hooks';
 import { toRiskEvent, type RiskEventPayload } from '../features/risk/riskEvent';
-import type { Order, Quote } from '../shared/types';
+import type { Order, Quote, QuoteTick } from '../shared/types';
 import { quoteStore } from '../stores/quoteStore';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -50,7 +50,12 @@ export function useRealtimeBridge(acctId: string | null): void {
         const topic = envelope.topic;
         if (topic.startsWith('quote:')) {
           setLastTick(envelope.ts);
-          quoteStore.apply(topic.slice('quote:'.length), envelope.data as Quote);
+          const code = topic.slice('quote:'.length);
+          if (envelope.type === 'quote.tick') {
+            quoteStore.pushTick(code, envelope.data as QuoteTick);
+            return;
+          }
+          quoteStore.apply(code, envelope.data as Quote);
           return;
         }
         if (topic.startsWith('orders:')) {

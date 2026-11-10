@@ -186,6 +186,45 @@ body,
   padding: 8px;
   background: var(--color-panel);
   border-left: 1px solid var(--color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 逐笔成交明细：时间/价格/量/方向四列。 */
+.tick-list {
+  font-size: 12px;
+}
+
+.tick-list-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  color: var(--color-text-secondary);
+}
+
+.tick-synthetic-hint {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.tick-header,
+.tick-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 56px 20px;
+  gap: 4px;
+  align-items: center;
+}
+
+.tick-header {
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 2px;
+  margin-bottom: 2px;
+}
+
+.tick-row {
+  padding: 2px 0;
 }
 
 .status-bar {
