@@ -8,20 +8,13 @@ import DataGrid from '../../components/DataGrid';
 import {
   BIZ_TEXT,
   ORDER_STATUS_TEXT,
+  PARENT_ACTION_TEXT,
   PARENT_STATUS_TEXT,
   SIDE_TEXT,
 } from '../../shared/constants';
 import { formatDateTime, formatPpm, formatPrice, formatQty } from '../../shared/format';
 import type { ChildOrder, ParentAction, ParentStatus } from '../../shared/types';
 import { allowedActions } from './stateMachine';
-
-const ACTION_TEXT: Record<ParentAction, string> = {
-  start: '启动',
-  pause: '暂停',
-  resume: '继续',
-  stop: '停止',
-  amend: '改单',
-};
 
 const STATUS_COLOR: Record<ParentStatus, string> = {
   PENDING: 'default',
@@ -156,7 +149,7 @@ export default function ParentDrawer({
                   loading={busy}
                   onClick={() => onAction(parent.parentId, action)}
                 >
-                  {ACTION_TEXT[action]}
+                  {PARENT_ACTION_TEXT[action]}
                 </Button>
               ))}
             </div>

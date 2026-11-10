@@ -57,6 +57,32 @@ describe('AlgoPage', () => {
     expect(within(finishedDrawer).queryByTestId('parent-actions')).not.toBeInTheDocument();
   });
 
+  test('selecting a row activates toolbar actions for its state', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AlgoPage />, { route: '/algo' });
+
+    const toolbar = screen.getByTestId('algo-toolbar');
+    expect(within(toolbar).getByRole('button', { name: /暂\s*停/ })).toBeDisabled();
+
+    await user.click(await screen.findByText('平安银行减仓'));
+    const drawer = await screen.findByRole('dialog');
+    await user.click(within(drawer).getByRole('button', { name: 'Close' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    await waitFor(() => {
+      expect(within(toolbar).getByRole('button', { name: /暂\s*停/ })).toBeEnabled();
+    });
+    expect(within(toolbar).getByRole('button', { name: /终\s*止/ })).toBeEnabled();
+    expect(within(toolbar).getByRole('button', { name: /改\s*单/ })).toBeEnabled();
+
+    await user.click(within(toolbar).getByRole('button', { name: /暂\s*停/ }));
+    await waitFor(() => {
+      expect(screen.getAllByText('已暂停').length).toBeGreaterThan(0);
+    });
+  });
+
   test('amend modal edits remaining qty, price cap and time window', async () => {
     const user = userEvent.setup();
     renderWithProviders(<AlgoPage />, { route: '/algo' });

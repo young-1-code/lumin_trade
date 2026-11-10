@@ -86,14 +86,18 @@ export const PARENT_COLUMNS: ColDef<ParentOrder>[] = [
 export default function ParentGrid({
   parents,
   onRowClick,
+  onSelectionChanged,
 }: {
   parents: ParentOrder[];
   onRowClick?: (parent: ParentOrder) => void;
+  onSelectionChanged?: (parents: ParentOrder[]) => void;
 }) {
   return (
     <DataGrid<ParentOrder>
       columnDefs={PARENT_COLUMNS}
       rowData={parents}
+      selection="single"
+      onSelectionChanged={onSelectionChanged}
       onRowClicked={onRowClick}
       emptyText="暂无母单"
     />

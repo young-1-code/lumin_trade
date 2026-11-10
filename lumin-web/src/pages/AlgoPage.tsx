@@ -19,6 +19,8 @@ import ImportWizard from '../features/parent-order/ImportWizard';
 import AmendModal from '../features/parent-order/AmendModal';
 import ParentDrawer from '../features/parent-order/ParentDrawer';
 import ParentGrid from '../features/parent-order/ParentGrid';
+import { allowedActions } from '../features/parent-order/stateMachine';
+import { PARENT_ACTION_TEXT } from '../shared/constants';
 import { describeError } from '../shared/errors';
 import type {
   AmendParentRequest,
@@ -163,8 +165,16 @@ export default function AlgoPage() {
   const tab = searchParams.get('tab') === 'create' ? 'create' : 'list';
   const { data: parents = [] } = useParents();
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [amendParent, setAmendParent] = useState<ParentOrder | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+
+  const selectedParent =
+    parents.find((item) => item.parentId === selectedId) ?? null;
+  // 未选中时保留工具条骨架并禁用，选中后按状态-操作矩阵激活。
+  const toolbarActions: ParentAction[] = selectedParent
+    ? allowedActions(selectedParent.status)
+    : ['pause', 'stop', 'amend'];
 
   const actionMutation = useMutation({
     mutationFn: ({
@@ -223,11 +233,40 @@ export default function AlgoPage() {
             label: '母单列表',
             children: (
               <>
-                <div className="grid-toolbar">
-                  <span className="muted">共 {parents.length} 个母单</span>
-                  <Button onClick={() => setImportOpen(true)}>批量导入</Button>
+                <div className="grid-toolbar" data-testid="algo-toolbar">
+                  <span className="muted">
+                    共 {parents.length} 个母单
+                    {selectedParent ? ` · 已选 ${selectedParent.name}` : ''}
+                  </span>
+                  <div className="toolbar-actions">
+                    {toolbarActions.map((action) => (
+                      <Button
+                        key={action}
+                        disabled={!selectedParent}
+                        danger={action === 'stop'}
+                        type={
+                          action === 'start' || action === 'resume'
+                            ? 'primary'
+                            : 'default'
+                        }
+                        onClick={() =>
+                          selectedParent &&
+                          handleAction(selectedParent.parentId, action)
+                        }
+                      >
+                        {PARENT_ACTION_TEXT[action]}
+                      </Button>
+                    ))}
+                    <Button onClick={() => setImportOpen(true)}>批量导入</Button>
+                  </div>
                 </div>
-                <ParentGrid parents={parents} onRowClick={openDetail} />
+                <ParentGrid
+                  parents={parents}
+                  onRowClick={openDetail}
+                  onSelectionChanged={(rows) =>
+                    setSelectedId(rows[0]?.parentId ?? null)
+                  }
+                />
               </>
             ),
           },

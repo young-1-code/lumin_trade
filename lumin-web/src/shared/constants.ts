@@ -1,6 +1,7 @@
 import type {
   BizType,
   OrderStatus,
+  ParentAction,
   ParentStatus,
   Side,
   T0Status,
@@ -31,6 +32,14 @@ export const PARENT_STATUS_TEXT: Record<ParentStatus, string> = {
   RUNNING: '运行中',
   PAUSED: '已暂停',
   FINISHED: '已完成',
+};
+
+export const PARENT_ACTION_TEXT: Record<ParentAction, string> = {
+  start: '启动',
+  pause: '暂停',
+  resume: '继续',
+  stop: '终止',
+  amend: '改单',
 };
 
 export const T0_STATUS_TEXT: Record<T0Status, string> = {
