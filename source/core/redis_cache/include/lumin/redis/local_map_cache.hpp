@@ -42,7 +42,7 @@ class LocalMapCache {
         }
         guard.unlock();
         std::string encoded;
-        if (!redis_.get(key, encoded) || !decode(encoded, value)) return false;
+        if (!redis_.hget({}, key, encoded) || !decode(encoded, value)) return false;
         WriteGuard write_guard(shard.mutex);
         shard.values[std::string(key)] = value;
         return true;
@@ -60,7 +60,7 @@ class LocalMapCache {
             WriteGuard guard(shard.mutex);
             shard.values[std::string(key)] = value;
         }
-        redis_.enqueue_set(key, encode(value));
+        redis_.hset({}, key, encode(value));
     }
     template <typename Key, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
     void put(const Key& key, const T& value)
@@ -76,7 +76,7 @@ class LocalMapCache {
             WriteGuard guard(shard.mutex);
             removed = shard.values.erase(std::string(key)) != 0;
         }
-        redis_.del(key);
+        redis_.hdel({}, key);
         return removed;
     }
     template <typename Key, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
@@ -148,13 +148,12 @@ class LocalMapCache {
     }
     void recover()
     {
-        const auto prefix = redis_.key_prefix();
-        for (const auto& entry : redis_.local_snapshot()) {
-            if (entry.first.compare(0, prefix.size(), prefix) != 0) continue;
+        std::vector<std::pair<std::string, std::string>> entries;
+        if (!redis_.hgetall({}, entries)) return;
+        for (const auto& entry : entries) {
             T value{};
             if (!decode(entry.second, value)) continue;
-            auto key = entry.first.substr(prefix.size());
-            shard_for(key).values.emplace(std::move(key), std::move(value));
+            shard_for(entry.first).values.emplace(entry.first, std::move(value));
         }
     }
     RedisCache& redis_;

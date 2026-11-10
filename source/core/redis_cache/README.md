@@ -5,12 +5,12 @@
 ## 模块结构
 
 * `include/lumin/redis/client.hpp`：Redis 命令接口，生产环境实现此接口即可接入 hiredis、redis-plus-plus 或连接池。
+  `ConnectionPool` 和 `PooledClient` 可将连接池适配为 `Client`；后台命令执行时自动借还连接。
 * `include/lumin/redis/key.hpp`：统一 key 规范化，支持字符串和整数 key。
 * `include/lumin/redis/cache.hpp`：字符串缓存、Hash 缓存和异步命令分发。
 * `include/lumin/redis/typed_cache.hpp`：类型化 Key-Value 缓存，本地 Map 直接保存 `T`。
 * `include/lumin/redis/local_map_cache.hpp`：统一的业务 Map Redis 同步封装，模板控制是否加锁和分片数。
 * `include/lumin/redis/mpsc_queue.hpp`：有界 MPSC 无锁环形队列。
-* `include/lumin/redis/in_memory_client.hpp`、`src/in_memory_client.cpp`：线程安全的内存客户端，用于测试和本地开发。
 * `include/lumin/redis/redis_cache.hpp`：兼容性聚合头，包含上述公共头文件。
 
 ## 基本用法
@@ -83,7 +83,7 @@ MyType order;
 orders.get("order:42", order);
 ```
 
-`LocalMapCache` 构造时会读取 `RedisCache` 启动阶段预热的快照，将 Redis 字符串解码到本地 `Map<string, T>`。后续 `put` 先更新 Map，再异步投递 `SET`；`get` 先查 Map，miss 时查询 Redis 并回填。模板参数默认是 `LocalMapCache<T, Codec, false, 1>`：单线程无锁、一个分片。多线程共享时显式配置 `LocalMapCache<T, Codec, true, 64>`，使用 64 个带读写锁的分片。
+`LocalMapCache` 使用一个 Redis Hash 保存整个本地 Map：Map 的 key 是 Hash field，Map 的 value 是序列化后的 field value。构造时通过一次 `HGETALL` 恢复本地 Map，不需要 `SCAN`；后续 `put/get/erase` 分别使用 `HSET/HGET/HDEL`。模板参数默认是 `LocalMapCache<T, Codec, false, 1>`：单线程无锁、一个分片。多线程共享时显式配置 `LocalMapCache<T, Codec, true, 64>`，使用 64 个带读写锁的分片。
 
 ## 支持的命令
 
@@ -107,6 +107,20 @@ lumin::redis::RedisCache cache(redis_client, "lumin:order:", options);
 ```
 
 构造时会按前缀扫描 Redis 并预热本地字符串缓存。析构或调用 `stop()` 时会等待已入队任务排空；Redis 连接、重试和连接池策略由 `Client` 实现负责。
+
+连接池接入示例：
+
+```cpp
+class MyPool : public lumin::redis::ConnectionPool {
+    // acquire/release 内部实现连接池借还和故障连接剔除
+};
+
+MyPool pool;
+lumin::redis::PooledClient redis_client(pool);
+lumin::redis::RedisCache cache(redis_client, "lumin:order:");
+```
+
+`PooledClient` 的每个 Redis 命令都会执行 `acquire -> command -> release`。连接归还放在异常处理路径中，避免命令失败或客户端抛异常时泄漏连接。当前缓存写入由单后台线程串行消费；如果需要多个 Redis 连接并行执行，应在上层扩展多个消费者线程并共享同一个 `ConnectionPool`。
 
 ## 构建测试
 
