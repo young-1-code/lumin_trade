@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { useFills, useRiskAlerts } from '../api/hooks';
 import { formatClock } from '../shared/format';
 import { marketPhase } from '../shared/constants';
+import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
 
 const CONN_TEXT: Record<string, string> = {
@@ -15,6 +17,9 @@ export default function StatusBar() {
   const holes = useUiStore((state) => state.holes);
   const lastTickTs = useUiStore((state) => state.lastTickTs);
   const reconnectCount = useUiStore((state) => state.reconnectCount);
+  const acctId = useSessionStore((state) => state.acctId);
+  const { data: fills } = useFills(acctId);
+  const { data: alerts } = useRiskAlerts();
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -33,6 +38,8 @@ export default function StatusBar() {
       </span>
       <span>市场：{marketPhase(now)}</span>
       <span>行情延迟：{quoteDelay}</span>
+      <span>今日成交：{fills?.length ?? '—'}</span>
+      <span>风控告警：{alerts?.length ?? '—'}</span>
       <span>重连次数：{reconnectCount}</span>
       <span>序列空洞：{holes}</span>
       <span className="status-clock mono-number">{formatClock(now)}</span>
