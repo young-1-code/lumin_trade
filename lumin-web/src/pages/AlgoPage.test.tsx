@@ -128,7 +128,7 @@ describe('AlgoPage', () => {
     expect(screen.getAllByText('待启动').length).toBeGreaterThan(0);
   });
 
-  test('import wizard flags an invalid row and disables submit', async () => {
+  test('import wizard flags an invalid row and skips it on submit', async () => {
     const user = userEvent.setup();
     renderWithProviders(<AlgoPage />, { route: '/algo' });
 
@@ -140,6 +140,35 @@ describe('AlgoPage', () => {
     await user.click(within(dialog).getByRole('button', { name: /校\s*验/ }));
 
     expect(await within(dialog).findByText('代码无效')).toBeInTheDocument();
-    expect(within(dialog).getByRole('button', { name: /提\s*交/ })).toBeDisabled();
+    expect(within(dialog).getByText('跳过 1 行错误数据')).toBeInTheDocument();
+    const submit = within(dialog).getByRole('button', { name: /提\s*交/ });
+    expect(submit).toBeEnabled();
+
+    await user.click(submit);
+    await waitFor(() => {
+      expect(screen.queryByText('批量导入母单')).not.toBeInTheDocument();
+    });
+    const parents = await backend.api.listParents({});
+    expect(parents.some((parent) => parent.name.startsWith('导入-600519'))).toBe(true);
+    expect(parents.some((parent) => parent.name.startsWith('导入--'))).toBe(false);
+  });
+
+  test('import wizard reads rows from an uploaded csv file', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AlgoPage />, { route: '/algo' });
+
+    await user.click(await screen.findByRole('button', { name: /批量导入/ }));
+    const dialog = await screen.findByRole('dialog');
+    const file = new File(['code,side,qty\n600519,buy,100'], 'orders.csv', {
+      type: 'text/csv',
+    });
+
+    await user.upload(within(dialog).getByLabelText('上传 CSV 文件'), file);
+
+    await waitFor(() => {
+      expect(within(dialog).getByLabelText('导入 CSV')).toHaveValue(
+        'code,side,qty\n600519,buy,100',
+      );
+    });
   });
 });

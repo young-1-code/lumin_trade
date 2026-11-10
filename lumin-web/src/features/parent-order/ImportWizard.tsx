@@ -5,42 +5,13 @@ import { api } from '../../api';
 import { useBoot } from '../../api/hooks';
 import type { Side } from '../../shared/types';
 import { useSessionStore } from '../../stores/session';
-
-interface ImportRow {
-  code: string;
-  side: string;
-  qty: string;
-  errors: string[];
-}
-
-function parseCsv(text: string): ImportRow[] {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  const body = lines[0]?.toLowerCase().startsWith('code') ? lines.slice(1) : lines;
-  return body.map((line) => {
-    const [code = '', side = '', qty = ''] = line.split(',').map((cell) => cell.trim());
-    return { code, side, qty, errors: [] };
-  });
-}
-
-function validateRows(rows: ImportRow[], codes: string[]): ImportRow[] {
-  return rows.map((row) => {
-    const errors: string[] = [];
-    if (!codes.includes(row.code)) {
-      errors.push('代码无效');
-    }
-    if (row.side !== 'buy' && row.side !== 'sell') {
-      errors.push('方向无效');
-    }
-    const qty = Number(row.qty);
-    if (!Number.isInteger(qty) || qty <= 0) {
-      errors.push('数量无效');
-    }
-    return { ...row, errors };
-  });
-}
+import {
+  buildErrorReport,
+  downloadCsv,
+  parseCsv,
+  validateRows,
+  type ImportRow,
+} from './importCsv';
 
 export default function ImportWizard({
   open,
@@ -108,7 +79,17 @@ export default function ImportWizard({
     onClose();
   };
 
-  const hasErrors = (rows ?? []).some((row) => row.errors.length > 0);
+  const errorCount = (rows ?? []).filter((row) => row.errors.length > 0).length;
+  const validCount = (rows?.length ?? 0) - errorCount;
+
+  const readFile = (file: File | undefined) => {
+    if (!file) {
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setText(String(reader.result ?? ''));
+    reader.readAsText(file);
+  };
 
   return (
     <Modal
@@ -135,6 +116,15 @@ export default function ImportWizard({
             placeholder="code,side,qty"
             onChange={(event) => setText(event.target.value)}
           />
+          <label className="import-file">
+            <span className="muted">或上传 CSV 文件</span>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              aria-label="上传 CSV 文件"
+              onChange={(event) => readFile(event.target.files?.[0])}
+            />
+          </label>
           <div className="modal-actions">
             <Button onClick={onClose}>取消</Button>
             <Button
@@ -184,11 +174,27 @@ export default function ImportWizard({
               ))}
             </tbody>
           </table>
+          <div className="import-summary">
+            <span className="muted">通过 {validCount} 行</span>
+            {errorCount > 0 && (
+              <>
+                <span className="muted">跳过 {errorCount} 行错误数据</span>
+                <Button
+                  size="small"
+                  onClick={() =>
+                    rows && downloadCsv('import-errors.csv', buildErrorReport(rows))
+                  }
+                >
+                  下载错误报告
+                </Button>
+              </>
+            )}
+          </div>
           <div className="modal-actions">
             <Button onClick={() => setStep(0)}>上一步</Button>
             <Button
               type="primary"
-              disabled={hasErrors || rows.length === 0}
+              disabled={validCount === 0}
               loading={submitting}
               onClick={() => void commit()}
             >
