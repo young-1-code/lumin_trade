@@ -9,12 +9,14 @@ export interface UiPrefs {
   defaultBiz: BizType;
   quoteFlushMs: number;
   confirmOrder: boolean;
+  soundEnabled: boolean;
 }
 
 const DEFAULT_PREFS: UiPrefs = {
   defaultBiz: 'spot',
   quoteFlushMs: 100,
   confirmOrder: true,
+  soundEnabled: true,
 };
 
 export interface UiState {

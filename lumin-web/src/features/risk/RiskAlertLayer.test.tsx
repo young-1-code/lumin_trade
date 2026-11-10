@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import RiskAlertLayer from './RiskAlertLayer';
 import type { RiskEvent } from '../../shared/types';
 import { useUiStore } from '../../stores/ui';
+import { installFakeAudio } from '../../test/fakeAudio';
 
 const event = (overrides: Partial<RiskEvent> = {}): RiskEvent => ({
   eventId: 'E1',
@@ -16,9 +17,24 @@ const event = (overrides: Partial<RiskEvent> = {}): RiskEvent => ({
 
 beforeEach(() => {
   useUiStore.setState({ riskEvents: [] });
+  useUiStore.getState().setPrefs({ soundEnabled: true });
 });
 
 describe('RiskAlertLayer', () => {
+  test('beeps once for a fresh graded alert, and stays quiet when muted', async () => {
+    const { oscillators } = installFakeAudio();
+    render(<RiskAlertLayer />);
+
+    act(() => useUiStore.getState().pushRiskEvent(event({ eventId: 'S1' })));
+    expect(oscillators).toHaveLength(1);
+
+    useUiStore.getState().setPrefs({ soundEnabled: false });
+    act(() => useUiStore.getState().pushRiskEvent(event({ eventId: 'S2' })));
+    expect(oscillators).toHaveLength(1);
+
+    vi.unstubAllGlobals();
+  });
+
   test('D1 shows a closable toast without a banner', async () => {
     render(<RiskAlertLayer />);
     act(() => useUiStore.getState().pushRiskEvent(event()));

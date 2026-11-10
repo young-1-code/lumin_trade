@@ -28,6 +28,7 @@ beforeEach(() => {
     defaultBiz: 'spot',
     quoteFlushMs: 100,
     confirmOrder: true,
+    soundEnabled: true,
   });
   quoteStore.setFlushMs(100);
 });
@@ -51,6 +52,20 @@ describe('SettingsPage', () => {
     const stored = JSON.parse(localStorage.getItem('lumin.prefs') ?? '{}');
     expect(stored.state.prefs.quoteFlushMs).toBe(200);
     expect(stored.state.prefs.confirmOrder).toBe(false);
+  });
+
+  test('toggles the risk alert sound and lists keyboard shortcuts', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />);
+
+    expect(screen.getByText('快捷键')).toBeInTheDocument();
+    expect(screen.getByText(/❶/)).toBeInTheDocument();
+    expect(screen.getByText(/❷/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('switch', { name: '风控告警声音' }));
+    await user.click(screen.getByRole('button', { name: /保\s*存/ }));
+
+    expect(useUiStore.getState().prefs.soundEnabled).toBe(false);
   });
 
   test('disabling confirmation submits an order without the modal', async () => {

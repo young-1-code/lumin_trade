@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, Modal } from 'antd';
+import { playRiskSound } from '../../shared/sound';
 import type { AlertLevel, RiskEvent } from '../../shared/types';
 import { useUiStore } from '../../stores/ui';
 
@@ -42,6 +43,11 @@ export default function RiskAlertLayer() {
     const fresh = events.filter((event) => !seen.current.has(event.eventId));
     if (fresh.length === 0) {
       return;
+    }
+
+    // 一批新告警只响一声，避免级联事件叠成噪音；声音是否启用读当前设置。
+    if (useUiStore.getState().prefs.soundEnabled) {
+      playRiskSound();
     }
 
     for (const event of fresh) {
