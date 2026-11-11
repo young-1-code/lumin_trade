@@ -12,6 +12,24 @@ lumin 管理 BFF（admin-BFF），只服务 `source/portal/frontend/admin-web`�
 
 不直连交易核心的下单链路；敏感操作（柜台连接停用、全局急停、批量导入用户）需另一角色二次确认。
 
-## 状态
+## 运行
 
-待建。
+当前提供一个无外部依赖的 Node.js 开发实现，使用内存仓储模拟配置中心、监控聚合和审计服务；生产环境应替换为 MySQL/Redis/Prometheus 适配器。
+
+```bash
+npm test
+npm start
+curl http://127.0.0.1:8787/healthz
+```
+
+开发账号：`wangmin / admin-password-2026`（管理员）、`zhangwei / risk-password-2026`（风控岗），TOTP 示例值为 `000000`。示例凭证仅用于本地开发，生产环境必须接入真实 IAM/TOTP。
+
+## 已实现接口
+
+- 认证：`/admin/auth/login`、`/admin/auth/logout`。
+- 用户、产品、账户、柜台连接操作和系统参数。
+- 风控阈值提审、黑名单、审批配置查询。
+- 工作台、柜台连接、策略引擎监控和审计查询。
+- 全局急停、账户冻结、告警认领。
+
+完整接口与状态机约束见 `product/admin-backend服务设计.md`。

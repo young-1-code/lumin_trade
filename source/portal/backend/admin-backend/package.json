@@ -1,0 +1,12 @@
+{
+  "name": "lumin-admin-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "lumin admin BFF, dependency-free development implementation",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}
