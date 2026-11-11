@@ -1,0 +1,1530 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>lumin 运维管理后台</title>
+  <style>
+    :root {
+      --bg: oklch(97% 0.008 240);
+      --surface: oklch(100% 0 0);
+      --fg: oklch(22% 0.02 240);
+      --muted: oklch(50% 0.018 240);
+      --border: oklch(89% 0.012 240);
+      --accent: oklch(58% 0.16 145);
+      --accent-soft: color-mix(in oklch, var(--accent) 14%, transparent);
+      --fg-soft: color-mix(in oklch, var(--fg) 6%, transparent);
+      --warn: oklch(70% 0.14 76);
+      --warn-soft: color-mix(in oklch, var(--warn) 17%, transparent);
+      --danger: oklch(57% 0.16 25);
+      --danger-soft: color-mix(in oklch, var(--danger) 13%, transparent);
+      --font-display: 'Iowan Old Style', Charter, 'Songti SC', 'Noto Serif SC', Georgia, serif;
+      --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      --font-mono: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, Menlo, monospace;
+      --radius: 8px;
+      --radius-lg: 12px;
+      --sidebar: 248px;
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 var(--font-body); }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+    h1, h2, h3, h4, p { margin: 0; }
+    h1, h2, h3, h4 { font-family: var(--font-display); text-wrap: balance; }
+    svg { display: block; }
+    .num, .meta, code { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .shell { min-height: 100vh; display: grid; grid-template-columns: var(--sidebar) minmax(0, 1fr); }
+    .sidebar { background: oklch(25% 0.025 240); color: oklch(91% 0.008 240); padding: 20px 14px; display: flex; flex-direction: column; gap: 18px; position: sticky; top: 0; height: 100vh; overflow: auto; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 0 10px; }
+    .brand-mark { width: 28px; height: 28px; display: grid; place-items: center; border: 1px solid oklch(68% 0.08 145); color: oklch(78% 0.15 145); border-radius: 7px; font: 600 13px var(--font-mono); }
+    .brand strong { letter-spacing: -.02em; font-size: 15px; }
+    .brand small { display: block; color: oklch(69% 0.016 240); font: 10px var(--font-mono); margin-top: 1px; }
+    .nav-group { display: grid; gap: 2px; }
+    .nav-label { color: oklch(62% 0.02 240); padding: 0 10px 7px; font: 11px var(--font-mono); letter-spacing: .07em; }
+    .nav-item { width: 100%; border: 0; background: transparent; color: oklch(79% 0.012 240); padding: 7px 10px; text-align: left; display: flex; gap: 10px; align-items: center; border-radius: 6px; font-size: 13px; }
+    .nav-item:hover { background: oklch(31% 0.025 240); color: oklch(97% 0.005 240); }
+    .nav-item.active { background: oklch(35% 0.04 240); color: oklch(98% 0 0); box-shadow: inset 2px 0 var(--accent); }
+    .nav-item svg { width: 16px; height: 16px; opacity: .78; flex: none; }
+    .nav-item .count { margin-left: auto; min-width: 20px; text-align: center; border-radius: 10px; padding: 1px 6px; background: var(--danger); color: var(--surface); font: 10px var(--font-mono); }
+    .sidebar-foot { margin-top: auto; border-top: 1px solid oklch(34% 0.025 240); padding: 16px 10px 0; color: oklch(66% 0.018 240); font-size: 12px; }
+    .sidebar-foot code { color: oklch(78% 0.02 240); display: block; margin-top: 4px; font-size: 11px; }
+    .main { min-width: 0; }
+    .stop-banner { background: var(--danger); color: var(--surface); padding: 10px 28px; font-size: 13px; }
+    .topbar { height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 0 28px; background: color-mix(in oklch, var(--surface) 92%, transparent); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; backdrop-filter: blur(12px); }
+    .crumbs { color: var(--muted); font-size: 13px; min-width: 0; }
+    .crumbs strong { color: var(--fg); font-weight: 600; }
+    .top-actions { display: flex; gap: 10px; align-items: center; }
+    .security-badge, .status { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 5px 9px; font-size: 11px; white-space: nowrap; }
+    .security-badge { background: var(--accent-soft); color: color-mix(in oklch, var(--accent) 72%, var(--fg)); font-family: var(--font-mono); }
+    .status.ok { background: var(--accent-soft); color: color-mix(in oklch, var(--accent) 72%, var(--fg)); }
+    .status.warn { background: var(--warn-soft); color: color-mix(in oklch, var(--warn) 62%, var(--fg)); }
+    .status.danger { background: var(--danger-soft); color: var(--danger); }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+    .pulse { box-shadow: 0 0 0 4px color-mix(in oklch, currentColor 16%, transparent); }
+    .user-menu { display: flex; align-items: center; gap: 8px; padding-left: 10px; border-left: 1px solid var(--border); }
+    .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: oklch(32% 0.035 240); color: var(--surface); font: 11px var(--font-mono); }
+    .who { display: grid; }
+    .who strong { font-size: 12px; font-weight: 600; }
+    .role-select, .mobile-nav { border: 0; color: var(--muted); background: transparent; font-size: 12px; padding: 0; }
+    .mobile-nav { display: none; min-height: 36px; color: var(--fg); }
+    .content { padding: 28px; max-width: 1600px; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
+    .page-head h1 { font-size: 26px; letter-spacing: -.035em; line-height: 1.15; }
+    .page-head p { margin-top: 6px; color: var(--muted); font-size: 13px; max-width: 62ch; }
+    .head-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+    .btn { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 13px; background: var(--surface); color: var(--fg); font-size: 12px; min-height: 36px; transition: background .15s, border-color .15s, transform .05s; }
+    .btn:hover { background: var(--fg-soft); border-color: color-mix(in oklch, var(--fg) 32%, var(--border)); color: var(--fg); }
+    .btn:active { transform: translateY(1px); }
+    .btn:focus-visible, .nav-item:focus-visible, .role-select:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .choice:focus-visible, .text-button:focus-visible { outline: 2px solid color-mix(in oklch, var(--accent) 70%, transparent); outline-offset: 2px; }
+    .btn-primary { background: var(--accent); color: var(--surface); border-color: var(--accent); font-weight: 600; }
+    .btn-primary:hover { background: color-mix(in oklch, var(--accent) 84%, black); color: var(--surface); }
+    .btn-danger { background: var(--danger); color: var(--surface); border-color: var(--danger); font-weight: 600; }
+    .btn-danger:hover { background: color-mix(in oklch, var(--danger) 82%, black); color: var(--surface); }
+    .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+    .subnav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 16px; }
+    .sub-btn { border: 1px solid var(--border); background: transparent; color: var(--muted); border-radius: 999px; padding: 6px 12px; min-height: 32px; font-size: 12px; }
+    .sub-btn:hover { color: var(--fg); border-color: color-mix(in oklch, var(--fg) 28%, var(--border)); }
+    .sub-btn.active { background: var(--fg); color: var(--surface); border-color: var(--fg); }
+    .pane { display: none; }
+    .pane.active { display: block; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .metric { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 16px 18px; min-height: 120px; }
+    .metric.is-alert { border-color: color-mix(in oklch, var(--warn) 55%, var(--border)); background: color-mix(in oklch, var(--warn) 8%, var(--surface)); }
+    .metric.is-alert.danger { border-color: color-mix(in oklch, var(--danger) 50%, var(--border)); background: color-mix(in oklch, var(--danger) 8%, var(--surface)); }
+    .metric-ok { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin-bottom: 24px; color: var(--muted); font-size: 12px; }
+    .metric-ok strong { color: var(--fg); font-weight: 600; }
+    .metric-top { display: flex; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; }
+    .metric h2 { margin-top: 15px; font-size: 27px; font-weight: 600; letter-spacing: -.04em; line-height: 1; }
+    .metric h2 small { color: var(--muted); font-size: 12px; font-weight: 400; letter-spacing: 0; font-family: var(--font-body); }
+    .metric-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: 11px; }
+    .trend { color: var(--accent); font-family: var(--font-mono); }
+    .trend.warn { color: var(--warn); }
+    .dashboard-grid, .split { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .85fr); gap: 16px; align-items: start; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+    .panel + .panel { margin-top: 16px; }
+    .split .panel + .panel, .stack .panel + .panel { margin-top: 0; }
+    .stack { display: grid; gap: 16px; }
+    .panel-head { padding: 16px 18px; display: flex; justify-content: space-between; align-items: center; gap: 12px; border-bottom: 1px solid var(--border); }
+    .panel-head h2 { font-size: 16px; letter-spacing: -.02em; }
+    .panel-head p { color: var(--muted); font-size: 11px; margin-top: 2px; font-family: var(--font-body); }
+    .panel-body { padding: 18px; }
+    .link, .text-button { border: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 4px; }
+    .link:hover, .text-button:hover { color: var(--fg); }
+    .text-button:disabled { color: var(--muted); cursor: default; }
+    .toolbar, .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .toolbar input, .toolbar select, .filters input, .filters select, .field input, .field select, .field textarea, .inline input, .inline select {
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; background: var(--surface); min-height: 36px;
+    }
+    .grow { flex: 1; min-width: 160px; }
+    .table-wrap { overflow-x: auto; }
+    .data-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 12px; }
+    .data-table th, .data-table td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .data-table th { color: var(--muted); font: 10px var(--font-mono); letter-spacing: .06em; }
+    .data-table tbody tr:hover { background: var(--fg-soft); }
+    .data-table tbody tr:last-child td { border-bottom: 0; }
+    .data-table.compact { min-width: 0; }
+    .data-table.compact th, .data-table.compact td { padding: 8px 12px; }
+    tr.expand-row:hover, tr.expand-row td { background: var(--bg); }
+    .expand-block { display: grid; gap: 14px; padding: 4px 2px 8px; }
+    .expand-block h3 { font-family: var(--font-body); font-size: 12px; font-weight: 600; letter-spacing: 0; }
+    .expand-block h3 span { color: var(--muted); font-weight: 400; margin-left: 8px; }
+    .expand-block .data-table { min-width: 560px; }
+    .expand-block .data-table th, .expand-block .data-table td { padding: 8px 10px; background: var(--surface); }
+    .account { display: flex; align-items: center; gap: 9px; }
+    .account strong { font-size: 12px; font-weight: 600; }
+    .account small, .muted { color: var(--muted); }
+    .account small { display: block; font: 10px var(--font-mono); margin-top: 2px; }
+    .healthbar { width: 62px; height: 5px; border-radius: 3px; background: var(--border); overflow: hidden; display: inline-block; vertical-align: middle; margin-left: 6px; }
+    .healthbar i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+    .healthbar.warn i { background: var(--warn); }
+    .healthbar.danger i { background: var(--danger); }
+    .alert-list { display: grid; }
+    .alert { display: grid; grid-template-columns: 7px 1fr auto; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); align-items: start; }
+    .alert:last-child { border-bottom: 0; }
+    .alert-bar { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-top: 6px; }
+    .alert-bar.warn { background: var(--warn); }
+    .alert-bar.danger { background: var(--danger); }
+    .alert strong { font-size: 12px; font-weight: 600; }
+    .alert p { color: var(--muted); font-size: 11px; margin-top: 3px; }
+    .alert time { color: var(--muted); font: 10px var(--font-mono); white-space: nowrap; }
+    .alert-actions { display: flex; gap: 8px; margin-top: 7px; flex-wrap: wrap; align-items: center; }
+    .bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+    .summary { display: grid; gap: 16px; }
+    .summary-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+    .summary-row + .summary-row { padding-top: 14px; border-top: 1px solid var(--border); }
+    .summary-label { color: var(--muted); font-size: 12px; }
+    .summary-value { font-size: 13px; font-weight: 600; }
+    .progress { height: 6px; background: var(--border); border-radius: 99px; overflow: hidden; margin-top: 8px; }
+    .progress i { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .progress.warn i { background: var(--warn); }
+    .event { display: grid; grid-template-columns: 72px 1fr; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--border); }
+    .event:last-child { border-bottom: 0; padding-bottom: 0; }
+    .event time { color: var(--muted); font-size: 11px; }
+    .event p { font-size: 12px; }
+    .event p span { color: var(--muted); }
+    .inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .inline[hidden], .pane:not(.active), [hidden] { display: none !important; }
+    .choice-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .choice { border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius); padding: 12px; text-align: left; }
+    .choice.on { border-color: var(--fg); background: var(--fg-soft); }
+    .choice strong { display: block; font-size: 13px; }
+    .choice span { color: var(--muted); font-size: 12px; }
+    .steps { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; color: var(--muted); font: 11px var(--font-mono); }
+    .steps .on { color: var(--fg); }
+    .gate { padding: 14px 0; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 88px 1fr; gap: 12px; }
+    .gate:last-child { border-bottom: 0; }
+    .gate h3 { font-size: 14px; }
+    .gate-fields { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: end; }
+    .check { display: flex; align-items: center; gap: 6px; font-size: 12px; min-height: 36px; }
+    .field { display: grid; gap: 6px; }
+    .field label, .tiny { color: var(--muted); font-size: 12px; }
+    .unit { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+    .unit input { width: 112px; }
+    .diff { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .diff div { border-radius: 8px; padding: 10px; font-size: 12px; }
+    .before { background: var(--danger-soft); }
+    .after { background: var(--accent-soft); }
+    .diff b { display: block; font-size: 10px; letter-spacing: .06em; margin-bottom: 4px; font-family: var(--font-mono); }
+    .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+    .engine-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .engine-cell { border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; }
+    .spark { display: flex; align-items: flex-end; gap: 6px; height: 88px; }
+    .spark i { flex: 1; min-width: 8px; border-radius: 3px 3px 0 0; background: var(--accent); display: block; }
+    .spark i.warn { background: var(--warn); }
+    .spark-axis { display: flex; justify-content: space-between; color: var(--muted); font: 10px var(--font-mono); margin-top: 6px; }
+    .note-line { font-size: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+    .note-line:last-child { border-bottom: 0; }
+    .tag { display: inline-flex; align-items: center; border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; font: 11px var(--font-mono); color: var(--muted); }
+    .kv { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px 10px; font-size: 12px; }
+    .kv span { color: var(--muted); }
+    .tl { display: grid; grid-template-columns: 52px 10px minmax(0, 1fr); gap: 8px; font-size: 12px; min-height: 28px; }
+    .tl time { color: var(--muted); font-size: 11px; }
+    .tl i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-top: 5px; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .pair article { border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .pair strong { display: block; font-size: 13px; }
+    .pair span, .pair p { color: var(--muted); font-size: 12px; }
+    .rule { display: grid; grid-template-columns: minmax(120px, 1.2fr) 72px minmax(88px, .7fr) minmax(0, 1fr); gap: 8px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+    .rule input { width: 100%; min-width: 0; }
+    .rule:last-child { border-bottom: 0; }
+    .hbars { display: grid; gap: 8px; }
+    .hbar { display: grid; grid-template-columns: 72px minmax(0, 1fr) 56px; gap: 8px; align-items: center; font-size: 12px; }
+    .hbar b { font-weight: 500; }
+    .hbar em { font-style: normal; text-align: right; font-family: var(--font-mono); color: var(--muted); }
+    .hbar i { display: block; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
+    .hbar i span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+    .hbar.warn i span { background: var(--warn); }
+    .drawer-backdrop { display: none; position: fixed; inset: 0; background: color-mix(in oklch, var(--fg) 32%, transparent); z-index: 25; }
+    .drawer-backdrop.open { display: block; }
+    .drawer { position: fixed; top: 0; right: 0; height: 100%; width: min(460px, 100%); background: var(--surface); border-left: 1px solid var(--border); box-shadow: -16px 0 40px color-mix(in oklch, var(--fg) 16%, transparent); z-index: 26; transform: translateX(100%); transition: transform .2s ease; display: flex; flex-direction: column; }
+    .drawer.open { transform: translateX(0); }
+    .drawer-head, .drawer-foot { padding: 16px 18px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .drawer-head { border-bottom: 1px solid var(--border); }
+    .drawer-head h2 { font-size: 16px; }
+    .drawer-head p { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .drawer-body { padding: 14px 18px 20px; overflow: auto; flex: 1; }
+    .log-filters { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+    .log-filters button { border: 1px solid var(--border); background: transparent; border-radius: 999px; padding: 4px 10px; font-size: 12px; min-height: 28px; }
+    .log-filters button.on { background: var(--fg); color: var(--surface); border-color: var(--fg); }
+    .log-line { display: grid; grid-template-columns: 72px 46px minmax(0, 1fr); gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--border); font: 12px/1.45 var(--font-mono); }
+    .log-line:last-child { border-bottom: 0; }
+    .log-line .lv { font-weight: 600; }
+    .log-line.warn .lv { color: oklch(46% 0.12 76); }
+    .log-line.err .lv { color: var(--danger); }
+    .log-line.info .lv { color: var(--accent); }
+    .toast { position: fixed; right: 24px; bottom: 24px; background: oklch(25% 0.025 240); color: var(--surface); border-radius: 8px; padding: 12px 16px; font-size: 12px; box-shadow: 0 12px 30px color-mix(in oklch, var(--fg) 20%, transparent); opacity: 0; transform: translateY(8px); pointer-events: none; transition: .2s; z-index: 30; max-width: min(420px, calc(100% - 28px)); }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .modal-backdrop { display: none; position: fixed; inset: 0; background: color-mix(in oklch, var(--fg) 42%, transparent); z-index: 20; align-items: center; justify-content: center; padding: 20px; }
+    .modal-backdrop.open { display: flex; }
+    .modal { background: var(--surface); width: min(520px, 100%); border-radius: var(--radius-lg); border: 1px solid var(--border); box-shadow: 0 24px 60px color-mix(in oklch, var(--fg) 24%, transparent); max-height: calc(100vh - 40px); overflow: auto; }
+    .modal-head, .modal-foot { padding: 16px 20px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .modal-head { border-bottom: 1px solid var(--border); }
+    .modal-foot { border-top: 1px solid var(--border); justify-content: flex-end; }
+    .modal-head h2 { font-size: 18px; }
+    .modal-body { padding: 20px; }
+    .modal-body p { color: var(--muted); font-size: 13px; }
+    .err { color: var(--danger); font-size: 12px; min-height: 1em; margin-top: 8px; }
+    @media (max-width: 1120px) {
+      :root { --sidebar: 216px; }
+      .content { padding: 22px; }
+      .topbar { padding-inline: 22px; }
+      .engine-grid { grid-template-columns: repeat(2, 1fr); }
+      .dashboard-grid, .split, .bottom-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 760px) {
+      .shell { display: block; }
+      .sidebar { display: none; }
+      .topbar { height: auto; min-height: 58px; padding: 10px 16px; flex-wrap: wrap; }
+      .security-badge { display: none; }
+      .user-menu { padding-left: 0; border: 0; }
+      .mobile-nav { display: block; width: 100%; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 10px; background: var(--surface); }
+      .content { padding: 18px 14px 28px; }
+      .page-head { align-items: flex-start; flex-direction: column; }
+      .head-actions { justify-content: flex-start; }
+      .choice-row, .diff, .gate, .engine-grid, .pair, .rule { grid-template-columns: 1fr; }
+      .metric { min-height: 0; }
+      .toast { right: 14px; left: 14px; bottom: 14px; }
+      .stop-banner { padding-inline: 16px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" data-od-id="sidebar">
+      <div class="brand" data-od-id="brand"><span class="brand-mark">l</span><div><strong>lumin</strong><small>运维管理后台</small></div></div>
+      <nav aria-label="主导航">
+        <div class="nav-group">
+          <div class="nav-label">工作空间</div>
+          <button class="nav-item active" type="button" data-view="dashboard" data-od-id="nav-dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>工作台</button>
+        </div>
+        <div class="nav-group" data-group="admin">
+          <div class="nav-label">基础配置 · 管理员</div>
+          <button class="nav-item" type="button" data-view="accounts" data-od-id="nav-accounts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V5M4 19h16M8 16v-5M12 16V7M16 16v-3M20 16V4"/></svg>产品与账户</button>
+          <button class="nav-item" type="button" data-view="users" data-od-id="nav-users"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="8" r="3"/><path d="M5 20c.6-3.3 2.9-5 7-5s6.4 1.7 7 5"/></svg>用户与权限</button>
+          <button class="nav-item" type="button" data-view="settings" data-od-id="nav-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4"/></svg>系统参数</button>
+        </div>
+        <div class="nav-group" data-group="risk">
+          <div class="nav-label">风控与审计 · 风控岗</div>
+          <button class="nav-item" type="button" data-view="risk" data-od-id="nav-risk"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3l8 4v5c0 4.8-3.3 7.5-8 9-4.7-1.5-8-4.2-8-9V7l8-4z"/></svg>风控与审批</button>
+          <button class="nav-item" type="button" data-view="emergency" data-od-id="nav-emergency"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 8v5M12 16h.01"/><path d="M10.3 4.8 2.8 18a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 4.8a2 2 0 0 0-3.4 0z"/></svg>紧急管控</button>
+          <button class="nav-item" type="button" data-view="audit" data-od-id="nav-audit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h9l3 3v15H6z"/><path d="M15 3v4h4M8 12h8M8 16h6"/></svg>审计查询 <span class="count" id="auditCount">2</span></button>
+        </div>
+        <div class="nav-group" data-group="shared">
+          <div class="nav-label">运行监控 · 共用</div>
+          <button class="nav-item" type="button" data-view="broker" data-od-id="nav-broker"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h16M4 17h10"/></svg>柜台连接</button>
+          <button class="nav-item" type="button" data-view="engine" data-od-id="nav-engine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/></svg>策略引擎</button>
+          <button class="nav-item" type="button" data-view="flow" data-od-id="nav-flow"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 6h16M4 12h10M4 18h13"/><path d="M16 9v6"/></svg>交易流水</button>
+          <button class="nav-item" type="button" data-view="push" data-od-id="nav-push"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 12h10M10 8l4 4-4 4M16 6v12"/></svg>推送通道</button>
+          <button class="nav-item" type="button" data-view="alerts" data-od-id="nav-alerts"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 16V10a6 6 0 0 1 12 0v6l1.5 2H4.5z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>告警中心 <span class="count" id="alertCount">3</span></button>
+        </div>
+        <div class="nav-group" data-group="system">
+          <div class="nav-label">系统监控 · 共用</div>
+          <button class="nav-item" type="button" data-view="system" data-od-id="nav-system"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="6" rx="1"/><rect x="3" y="14" width="18" height="6" rx="1"/></svg>服务与主机</button>
+          <button class="nav-item" type="button" data-view="quote" data-od-id="nav-quote"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 16l4-5 3 3 5-7 4 4"/></svg>行情源</button>
+          <button class="nav-item" type="button" data-view="config" data-od-id="nav-config"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M4 12h10M4 17h13"/><path d="M16 10l3 2-3 2"/></svg>配置下发</button>
+        </div>
+      </nav>
+      <div class="sidebar-foot">内网隔离 · 空闲 15 分钟锁定<code>admin.lumin.internal</code></div>
+    </aside>
+    <main class="main">
+      <div id="stopBanner" class="stop-banner" hidden data-od-id="stop-banner">全局紧急停止已生效。交易核心停止收单，交易终端显示全站横幅。</div>
+      <header class="topbar" data-od-id="topbar">
+        <div class="crumbs">运维管理后台 <span style="margin:0 8px;color:var(--border)">/</span> <strong id="crumb">工作台</strong></div>
+        <select class="mobile-nav" id="mobileNav" aria-label="切换页面"></select>
+        <div class="top-actions">
+          <span class="security-badge" id="runBadge"><i class="dot pulse"></i>正常运行</span>
+          <button class="btn btn-danger" type="button" id="emergencyBtn" data-od-id="emergency-cta">紧急停止</button>
+          <div class="user-menu">
+            <div class="avatar" id="avatar">WM</div>
+            <div class="who"><strong id="userName">wangmin</strong>
+              <select class="role-select" id="roleSelect" aria-label="当前角色"><option value="admin">管理员</option><option value="risk">风控岗</option></select>
+            </div>
+          </div>
+        </div>
+      </header>
+      <div class="content" id="content">
+        <section class="view active" id="view-dashboard" data-od-id="view-dashboard">
+          <div class="page-head" data-od-id="page-heading">
+            <div><h1>工作台</h1><p>交易系统管控面。指标卡和账户表都只突出异常，正常项收成一行。</p></div>
+            <div class="head-actions"><span class="meta" id="updatedAt">2026-10-12 10:32:14</span><button class="btn" type="button" id="refreshBtn">刷新快照</button></div>
+          </div>
+          <section class="metrics" id="overviewMetrics" data-od-id="overview-metrics"></section>
+          <div class="metric-ok" id="metricOk" data-od-id="metric-ok"></div>
+          <div class="dashboard-grid">
+            <section class="panel" data-od-id="broker-panel">
+              <div class="panel-head"><div><h2>异常账户</h2><p id="dashAccountMeta">只看通道非正常的资金账户</p></div><button class="link" type="button" data-go="accounts">全部账户</button></div>
+              <div class="table-wrap"><table class="data-table compact"><thead><tr><th>账户</th><th>通道</th><th>心跳</th><th>重连</th></tr></thead><tbody id="dashAccounts"></tbody></table></div>
+            </section>
+            <section class="panel" data-od-id="alerts-panel">
+              <div class="panel-head"><div><h2>今日告警</h2><p id="dashAlertMeta">未关闭告警</p></div><button class="link" type="button" data-go="alerts">告警中心</button></div>
+              <div class="alert-list" id="dashAlerts"></div>
+            </section>
+          </div>
+          <div class="bottom-grid">
+            <section class="panel" data-od-id="engine-panel">
+              <div class="panel-head"><div><h2>策略引擎</h2><p>母单执行器 8/8 · 子单 320 笔/秒</p></div><button class="link" type="button" data-go="engine">引擎详情</button></div>
+              <div class="panel-body summary">
+                <div><div class="summary-row"><span class="summary-label">执行器 / 执行中母单</span><strong class="summary-value num" id="dashEngine">8 / 8 · 46 单</strong></div><div class="progress"><i style="width:100%" id="dashEngineBar"></i></div></div>
+                <div><div class="summary-row"><span class="summary-label">推送 P99 / 告警线</span><strong class="summary-value num">87 / 300 ms</strong></div><div class="progress"><i style="width:29%"></i></div></div>
+                <div><div class="summary-row"><span class="summary-label">待复核阈值</span><strong class="summary-value num">v20261012-02</strong></div><p class="tiny">zhangwei 10:12 提审，lina 尚未复核，交易核心仍订阅 -01。</p></div>
+              </div>
+            </section>
+            <section class="panel" data-od-id="events-panel">
+              <div class="panel-head"><div><h2>最近操作</h2><p>只增不可删</p></div><button class="link" type="button" data-go="audit">进入审计</button></div>
+              <div class="panel-body" id="dashEvents"></div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="view-accounts" data-od-id="view-accounts">
+          <div class="page-head"><div><h1>产品与账户</h1><p>每个资金账户对应一条柜台连接。停用连接会冻结该账户交易，并要求另一角色复核。</p></div>
+            <div class="head-actions"><button class="btn" type="button" id="toggleProduct">新建产品</button><button class="btn btn-primary" type="button" id="openWizard">新建账户</button></div>
+          </div>
+          <form class="panel" id="productForm" hidden data-od-id="product-form" style="margin-bottom:16px"><div class="panel-body">
+            <div class="inline"><input id="productName" placeholder="产品名称" aria-label="产品名称" required /><select id="productType" aria-label="产品类型"><option>股票多头</option><option>股指期货</option><option>市场中性</option></select><button class="btn" type="submit">创建产品</button></div>
+            <div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>产品</th><th>类型</th><th>净值</th><th>资金账户</th></tr></thead><tbody id="productRows"></tbody></table></div>
+          </div></form>
+          <div class="subnav" data-od-id="accounts-subnav"><button class="sub-btn active" type="button" data-pane-target="accounts-list">资金账户</button><button class="sub-btn" type="button" data-pane-target="accounts-templates">柜台模板</button></div>
+          <div class="pane active" id="accounts-list">
+            <div class="toolbar"><input class="grow" id="accountSearch" placeholder="搜索产品或资金账号" aria-label="搜索账户" /></div>
+            <div class="split">
+              <section class="panel" data-od-id="account-table"><div class="table-wrap"><table class="data-table"><thead><tr><th>产品 / 账户</th><th>柜台</th><th>通道</th><th>权限</th><th></th></tr></thead><tbody id="accountRows"></tbody></table></div></section>
+              <section class="panel" data-od-id="account-detail"><div class="panel-head"><div><h2 id="detailTitle">账户详情</h2><p id="detailSub">选择一行查看柜台连接</p></div></div><div class="panel-body" id="detailBody"><p class="empty">启停、重连、主备和交易权限都在账户详情里完成。</p></div></section>
+            </div>
+          </div>
+          <div class="pane" id="accounts-templates">
+            <section class="panel" data-od-id="templates">
+              <div class="panel-head"><div><h2>柜台模板</h2><p>公共连接参数供新建账户引用。前置地址文档未给出，保存后写入审计。</p></div></div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>模板</th><th>引用账户</th><th>协议</th><th>前置地址</th><th></th></tr></thead><tbody id="templateList"></tbody></table></div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="view-users" data-od-id="view-users">
+          <div class="page-head"><div><h1>用户与权限</h1><p>账号、角色、动态口令与强制下线。批量导入需要另一角色复核。密码至少 10 位，90 天更换，近 5 次不可复用。</p></div>
+            <div class="head-actions"><button class="btn" type="button" id="bulkUsers">批量导入</button><button class="btn btn-primary" type="button" id="toggleUser">新建用户</button></div>
+          </div>
+          <form class="panel" id="userForm" hidden data-od-id="user-form" style="margin-bottom:16px"><div class="panel-body inline">
+            <input id="newUserId" placeholder="登录账号" aria-label="登录账号" required />
+            <select id="newUserRole" aria-label="角色"><option value="admin">管理员</option><option value="risk">风控岗</option></select>
+            <button class="btn" type="submit">创建</button>
+          </div></form>
+          <section class="panel" data-od-id="user-table"><div class="table-wrap"><table class="data-table"><thead><tr><th>账号</th><th>角色</th><th>动态口令</th><th>会话</th><th>最近 IP</th><th>密码到期</th><th></th></tr></thead><tbody id="userRows"></tbody></table></div></section>
+        </section>
+
+        <section class="view" id="view-settings" data-od-id="view-settings">
+          <div class="page-head"><div><h1>系统参数</h1><p>行情源、推送告警线和交易日历由管理员直接保存。代码表用于矫正停牌与 ST 状态。</p></div></div>
+          <div class="subnav" data-od-id="settings-subnav"><button class="sub-btn active" type="button" data-pane-target="settings-params">系统参数</button><button class="sub-btn" type="button" data-pane-target="settings-codes">代码表</button></div>
+          <div class="pane active" id="settings-params">
+            <form class="panel" id="settingsForm" data-od-id="settings-form">
+              <div class="panel-body stack">
+                <div class="pair">
+                  <article><strong>行情源</strong><p style="margin:6px 0 10px">当前主源，备用源仅在主源静止时切换。</p><select id="marketSrc" aria-label="行情源"><option>主行情源</option><option>备用行情源</option></select></article>
+                  <article><strong>推送</strong><p style="margin:6px 0 10px">P99 超过告警线写入告警中心。</p><label class="unit">告警线 <input id="lagLine" type="number" min="1" value="300" /> ms</label></article>
+                </div>
+                <div class="field"><label for="tradeDay">当前交易日</label><input id="tradeDay" type="date" value="2026-10-12" /><span class="tiny" id="calendarHint">2026-10-12 为交易日。下一休市日 2026-10-17（周六）。</span></div>
+                <div>
+                  <div class="summary-row"><span class="summary-label">近端日历</span><strong class="summary-value" id="calendarMeta">交易日可收单，休市日只允许查询</strong></div>
+                  <div class="table-wrap" style="margin-top:8px"><table class="data-table compact"><thead><tr><th>日期</th><th>类型</th><th>说明</th><th></th></tr></thead><tbody id="calendarRows"></tbody></table></div>
+                </div>
+                <div class="kv"><span>会话锁定</span><b>空闲 15 分钟</b><span>密码策略</span><b>长度 ≥ 10 · 90 天更换 · 近 5 次不可复用</b><span>登录</span><b>账号 + 密码 + TOTP · 内网 IP 白名单</b></div>
+                <div><button class="btn btn-primary" type="submit">保存参数</button></div>
+              </div>
+            </form>
+          </div>
+          <div class="pane" id="settings-codes">
+            <section class="panel" data-od-id="codes-panel">
+              <div class="panel-head"><div><h2>异常标的</h2><p id="codeVersion">版本 codes-20261012 · 2 条待矫正</p></div><button class="btn" type="button" id="publishCodes">发布版本</button></div>
+              <div class="panel-body">
+                <form class="inline" id="codeForm"><input id="codeSymbol" placeholder="标的代码" aria-label="标的代码" required /><input id="codeName" placeholder="简称，可空" aria-label="简称" /><select id="codeState" aria-label="状态"><option>停牌</option><option>ST</option></select><button class="btn" type="submit">登记矫正</button></form>
+                <div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>标的</th><th>状态</th><th></th></tr></thead><tbody id="codeRows"></tbody></table></div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="view-risk" data-od-id="view-risk">
+          <div class="page-head"><div><h1>风控与审批</h1><p>阈值保存后只生成版本，另一位风控岗复核后才下发交易核心。管理员不能改这些参数。</p></div>
+            <div class="head-actions"><span class="status ok" id="activeVer">生效中 v20261012-01</span></div>
+          </div>
+          <div class="subnav" data-od-id="risk-subnav"><button class="sub-btn active" type="button" data-pane-target="risk-gates">风控阈值</button><button class="sub-btn" type="button" data-pane-target="risk-names">禁买名单与标的池</button><button class="sub-btn" type="button" data-pane-target="risk-flow">审批流</button></div>
+          <div class="pane active" id="risk-gates">
+            <section class="panel" data-od-id="gates">
+              <div class="panel-body">
+                <div class="gate"><h3>资金闸</h3><div class="gate-fields"><label class="unit">单标的最大资金占比 <input id="gFund" type="number" value="5" /> %</label><label class="unit">产品总敞口上限 <input id="gExpo" placeholder="未填写" /></label></div></div>
+                <div class="gate"><h3>价格闸</h3><div class="gate-fields"><label class="unit">价格带偏离上限 ± <input id="gBand" type="number" value="1" /> %</label><label class="check"><input id="gLimit" type="checkbox" checked /> 涨跌停拦截</label></div></div>
+                <div class="gate"><h3>数量闸</h3><div class="gate-fields"><label class="unit">单笔上限 <input id="gQty" placeholder="未填写" /> 股</label><label class="unit">单标的上限 <input id="gQtySym" placeholder="未填写" /> 股</label></div></div>
+                <div class="gate"><h3>频率闸</h3><div class="gate-fields"><label class="unit">报单频率 <input id="gRate" placeholder="未填写" /> 笔/秒</label><label class="unit">瞬时撤单率上限 <input id="gCancel" placeholder="未填写" /> %</label></div></div>
+                <div class="gate"><h3>名单闸</h3><div class="gate-fields"><span class="tiny" id="gateNameHint">禁买 2 只，两融标的池上次同步 10-12 08:30。</span><button class="text-button" type="button" data-pane-jump="risk-names">去维护名单</button></div></div>
+                <div class="gate"><h3>级联闸</h3><div class="gate-fields"><label class="unit">触发动作 <select id="gCascade"><option>拦截+终止母单</option><option>仅拦截</option></select></label></div></div>
+                <div class="inline" style="margin-top:16px"><label class="unit">适用范围 <select id="gScope"><option>全部产品</option><option>星辰1号</option><option>星辰2号</option></select></label><button class="btn btn-primary" type="button" id="submitGates">保存并提审</button></div>
+              </div>
+            </section>
+            <section class="panel" data-od-id="versions"><div class="panel-head"><div><h2>历史版本</h2><p>回滚同样要提审复核</p></div></div><div id="versionRows"></div></section>
+          </div>
+          <div class="pane" id="risk-names">
+            <section class="panel" data-od-id="blacklist">
+              <div class="panel-head"><div><h2>禁买名单</h2><p>名单闸直接引用此表。移出后下一笔报单才不再拦截。</p></div></div>
+              <div class="panel-body"><form class="inline" id="blackForm"><input id="blackCode" placeholder="标的代码" aria-label="禁买标的" required /><input id="blackWhy" placeholder="原因" aria-label="原因" required /><button class="btn" type="submit">加入名单</button></form><div class="table-wrap" style="margin-top:12px"><table class="data-table"><thead><tr><th>标的</th><th>原因</th><th></th></tr></thead><tbody id="blackRows"></tbody></table></div></div>
+            </section>
+            <section class="panel" data-od-id="margin-pool"><div class="panel-head"><div><h2>两融标的池</h2><p id="syncMeta">上次同步 2026-10-12 08:30 · 在池 186 只</p></div><button class="btn" type="button" id="syncPool">手动同步</button></div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>标的</th><th>名称</th><th>折算率</th><th>状态</th></tr></thead><tbody id="poolRows"></tbody></table></div>
+            </section>
+          </div>
+          <div class="pane" id="risk-flow">
+            <section class="panel" data-od-id="approval"><div class="panel-body stack">
+              <label class="check"><input type="checkbox" checked disabled /> 风控阈值变更必须另一风控岗复核（不可关闭）</label>
+              <label class="check"><input id="flowOrder" type="checkbox" /> 母单超限走审批</label>
+              <label class="check"><input id="flowStop" type="checkbox" checked disabled /> 全局急停、柜台停用、批量导入用户走跨角色复核</label>
+              <div class="field"><label for="flowWho">母单审批人</label><select id="flowWho"><option value="zhangwei">zhangwei · 风控岗</option><option value="lina">lina · 风控岗</option></select></div>
+              <div class="kv"><span>待审母单</span><b id="pendingOrders">0</b><span>今日已审</span><b id="reviewedOrders">3 笔通过 · 1 笔驳回</b></div>
+              <div><button class="btn btn-primary" type="button" id="saveFlow">保存审批映射</button></div>
+              <div id="orderQueue"></div>
+            </div></section>
+          </div>
+        </section>
+
+        <section class="view" id="view-emergency" data-od-id="view-emergency">
+          <div class="page-head"><div><h1>紧急管控</h1><p>全局急停需要另一角色复核并输入密码。账户冻结会同时停用柜台、撤销在场委托并暂停母单。</p></div><div class="head-actions"><span class="status ok" id="emergencyState"><i class="dot"></i>正常运行</span></div></div>
+          <div class="stack">
+            <section class="panel" data-od-id="global-stop"><div class="panel-head"><div><h2>全局紧急停止</h2><p>确认后交易核心停止收单，时限目标 ≤ 2 秒</p></div><button class="btn btn-danger" type="button" id="pageStop">停止全部母单与委托</button></div></section>
+            <section class="panel" data-od-id="freeze-panel"><div class="panel-body">
+              <h2 style="font-size:16px">账户级冻结</h2>
+              <form class="inline" id="freezeForm" style="margin-top:12px"><select id="freezeId" aria-label="冻结账户"></select><button class="btn" type="submit">冻结交易</button></form>
+              <div id="frozenList" style="margin-top:14px"></div>
+            </div></section>
+          </div>
+        </section>
+
+        <section class="view" id="view-broker" data-od-id="view-broker">
+          <div class="page-head"><div><h1>柜台连接</h1><p>按资金账户看链路、心跳和今日重连。异常账户置顶，操作入口回到账户详情。</p></div></div>
+          <section class="panel" data-od-id="mon-broker-table"><div class="table-wrap"><table class="data-table"><thead><tr><th>账户</th><th>主备</th><th>状态</th><th>心跳</th><th>今日重连</th><th></th></tr></thead><tbody id="monAccounts"></tbody></table></div></section>
+          <div class="split">
+            <section class="panel" data-od-id="reconnect-log"><div class="panel-head"><div><h2>今日重连</h2><p>只列出重连次数大于 0 的账户</p></div></div><div class="panel-body" id="reconnectLog"></div></section>
+            <section class="panel" data-od-id="heartbeat-panel"><div class="panel-head"><div><h2>心跳分布</h2><p id="hbMeta">对照 200ms 告警观察线</p></div></div><div class="panel-body"><div class="hbars" id="hbBars"></div></div></section>
+          </div>
+        </section>
+
+        <section class="view" id="view-engine" data-od-id="view-engine">
+          <div class="page-head"><div><h1>策略引擎</h1><p>母单执行器可逐台暂停或恢复。暂停后，挂在该实例上的执行中母单一并暂停。</p></div></div>
+            <section class="panel" data-od-id="engine-detail">
+              <div class="panel-head"><div><h2>母单执行器</h2><p id="engineMeta">8 个实例全部运行 · 当前子单 320 笔/秒 · 执行中母单 46</p></div><button class="btn" type="button" id="pauseEngine">暂停一台执行器</button></div>
+              <div class="panel-body stack">
+                <div>
+                  <div class="summary-row"><span class="summary-label">子单下发速率（相对 320 笔/秒，文档快照）</span><strong class="summary-value num" id="rateNow">320 笔/秒</strong></div>
+                  <div class="spark" id="rateSpark" aria-label="子单下发速率"></div>
+                  <div class="spark-axis"><span>09:30</span><span>10:00</span><span>10:32</span></div>
+                </div>
+                <div class="engine-grid" id="engineGrid"></div>
+                <div>
+                  <div class="summary-row"><span class="summary-label">执行中与已提交母单</span><strong class="summary-value num" id="parentCount">46</strong></div>
+                  <div class="table-wrap" style="margin-top:8px"><table class="data-table"><thead><tr><th>母单</th><th>产品</th><th>账户</th><th>进度</th><th>执行器</th></tr></thead><tbody id="parentRows"></tbody></table></div>
+                </div>
+              </div>
+            </section>
+        </section>
+
+        <section class="view" id="view-flow" data-od-id="view-flow">
+          <div class="page-head"><div><h1>交易流水</h1><p>展开母单可同时看到它的子单、这笔委托和对应成交。只读监控，不在此页下单或撤单。</p></div><div class="head-actions"><span class="meta" id="flowMeta">8 条母单 · 子单与成交对齐</span></div></div>
+          <div class="metrics" id="flowMetrics" data-od-id="flow-metrics"></div>
+          <div class="subnav" data-od-id="flow-subnav">
+            <button class="sub-btn active" type="button" data-pane-target="flow-parents">母单</button>
+            <button class="sub-btn" type="button" data-pane-target="flow-children">子单</button>
+            <button class="sub-btn" type="button" data-pane-target="flow-orders">委托</button>
+            <button class="sub-btn" type="button" data-pane-target="flow-fills">成交</button>
+          </div>
+          <div class="pane active" id="flow-parents">
+            <section class="panel" data-od-id="flow-parent-table">
+              <div class="panel-body">
+                <form class="filters" id="parentFilter"><select id="pfState" aria-label="母单状态"><option value="">全部状态</option><option>已提交</option><option>执行中</option><option>已暂停</option><option>已结束</option><option>已终止</option></select><select id="pfAccount" aria-label="资金账户"></select><input id="pfKey" placeholder="母单号 / 代码" aria-label="母单关键字" /><button class="btn" type="submit">筛选</button></form>
+                <div class="table-wrap"><table class="data-table"><thead><tr><th>母单</th><th>标的</th><th>方向</th><th>账户</th><th>提交</th><th>子单</th><th>已成交 / 母单量</th><th>状态</th><th></th></tr></thead><tbody id="flowParentRows"></tbody></table></div>
+              </div>
+            </section>
+          </div>
+          <div class="pane" id="flow-children">
+            <section class="panel" data-od-id="flow-child-table">
+              <div class="panel-head"><div><h2>按母单分组的子单</h2><p id="childHint">每组只列这一条母单拆出的子单，已委托的带柜台合同号。</p></div><button class="link" type="button" id="clearChild">看全部</button></div>
+              <div class="panel-body">
+                <form class="filters" id="childFilter"><select id="cfSent" aria-label="报单范围"><option value="">全部子单</option><option value="sent">已委托</option><option value="pending">待报出</option></select><input id="cfKey" placeholder="子单 / 母单 / 委托号" aria-label="子单关键字" /><button class="btn" type="submit">筛选</button></form>
+                <div class="table-wrap"><table class="data-table"><thead><tr><th>子单</th><th>母单</th><th>标的</th><th>价格</th><th>数量</th><th>已成</th><th>委托号</th><th>合同号</th><th>状态</th><th>报出</th></tr></thead><tbody id="flowChildRows"></tbody></table></div>
+              </div>
+            </section>
+          </div>
+          <div class="pane" id="flow-orders">
+            <section class="panel" data-od-id="flow-order-table">
+              <div class="panel-head"><div><h2>委托</h2><p>柜台合同号与委托状态。废单和未成在场单会标出。</p></div></div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>委托号</th><th>合同号</th><th>来源</th><th>标的</th><th>方向</th><th>价格</th><th>数量</th><th>状态</th></tr></thead><tbody id="flowOrderRows"></tbody></table></div>
+            </section>
+          </div>
+          <div class="pane" id="flow-fills">
+            <section class="panel" data-od-id="flow-fill-table">
+              <div class="panel-head"><div><h2>成交</h2><p>成交回报按委托号回挂到子单和母单。金额为价 × 量，未含费用。</p></div></div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>成交编号</th><th>委托号</th><th>母单</th><th>标的</th><th>价格</th><th>数量</th><th>金额</th></tr></thead><tbody id="flowFillRows"></tbody></table></div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="view-push" data-od-id="view-push">
+          <div class="page-head"><div><h1>推送通道</h1><p>看 WS 网关连接数和按主题的 P99。对照 300ms 告警线，超线写入告警中心。</p></div></div>
+            <section class="panel" data-od-id="push-detail">
+              <div class="panel-head"><div><h2>推送通道</h2><p>WS 连接 24 · 当前 P99 87ms · 告警线 300ms</p></div></div>
+              <div class="panel-body stack">
+                <div>
+                  <div class="summary-row"><span class="summary-label">按主题的推送延迟 P99</span><strong class="summary-value num">行情 / 委托 / 成交</strong></div>
+                  <div class="spark" id="lagSpark" aria-label="推送延迟"></div>
+                  <div class="spark-axis"><span>行情 62ms</span><span>委托 87ms</span><span>成交 71ms</span></div>
+                </div>
+                <div class="summary-row"><span class="summary-label">今日断线重连</span><strong class="summary-value num" id="pushReconnect">柜台侧 1 次 · A1002</strong></div>
+                <div class="kv"><span>网关</span><b>ws-gw-01 / ws-gw-02</b><span>订阅主题</span><b>行情 · 委托 · 成交 · 母单</b><span>在线终端</span><b class="num" id="sessionCount">24</b></div>
+                <div>
+                  <div class="summary-row"><span class="summary-label">在线会话</span><strong class="summary-value num">按终端列出，可断开异常会话</strong></div>
+                  <div class="table-wrap" style="margin-top:8px"><table class="data-table"><thead><tr><th>终端</th><th>账号</th><th>网关</th><th>主题</th><th>延迟</th><th></th></tr></thead><tbody id="sessionRows"></tbody></table></div>
+                </div>
+              </div>
+            </section>
+        </section>
+
+        <section class="view" id="view-alerts" data-od-id="view-alerts">
+          <div class="page-head"><div><h1>告警中心</h1><p>延迟超标、断链、拦截激增和行情静止。可认领并写下处理记录。规则阈值仅管理员可改。</p></div></div>
+          <section class="panel" data-od-id="alert-rules"><div class="panel-head"><div><h2>告警规则</h2><p>阈值由管理员配置，风控岗只读</p></div><button class="btn" type="button" id="saveRules">保存规则</button></div><div class="panel-body" id="ruleRows"></div></section>
+          <section class="panel" data-od-id="alert-center"><div class="alert-list" id="monAlerts"></div></section>
+        </section>
+
+        <section class="view" id="view-system" data-od-id="view-system">
+          <div class="page-head"><div><h1>服务与主机</h1><p>管控面只看进程与主机是否在线，不直连交易核心下单链路。点「日志」查看该实例最近输出。异常实例可隔离，隔离会写入审计。</p></div><div class="head-actions"><button class="btn" type="button" id="refreshSystem">刷新快照</button></div></div>
+          <div class="metrics" id="systemMetrics" data-od-id="system-metrics"></div>
+          <section class="panel" data-od-id="service-table">
+            <div class="panel-head"><div><h2>进程</h2><p id="serviceMeta">admin-BFF、配置中心、监控采集与交易核心上报</p></div></div>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>服务</th><th>实例</th><th>主机</th><th>状态</th><th>CPU</th><th>内存</th><th>启动</th><th></th></tr></thead><tbody id="serviceRows"></tbody></table></div>
+          </section>
+          <section class="panel" data-od-id="host-table">
+            <div class="panel-head"><div><h2>主机</h2><p>内网两台应用机。磁盘与负载只作观察，不在此页重启。</p></div></div>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>主机</th><th>角色</th><th>负载</th><th>内存</th><th>磁盘</th><th>运行</th></tr></thead><tbody id="hostRows"></tbody></table></div>
+          </section>
+        </section>
+
+        <section class="view" id="view-quote" data-od-id="view-quote">
+          <div class="page-head"><div><h1>行情源</h1><p>主源静止超过规则时切到备用源。切换由管理员执行，并记入审计。风控岗只读。</p></div><div class="head-actions"><span class="status ok" id="quoteState"><i class="dot pulse"></i>主源在线</span></div></div>
+          <div class="split">
+            <section class="panel" data-od-id="quote-feeds">
+              <div class="panel-head"><div><h2>行情源</h2><p id="quoteMeta">主源延迟对照 300ms 告警线</p></div></div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>源</th><th>角色</th><th>延迟</th><th>最近更新</th><th>状态</th><th></th></tr></thead><tbody id="quoteRows"></tbody></table></div>
+            </section>
+            <section class="panel" data-od-id="quote-stale">
+              <div class="panel-head"><div><h2>静止观察</h2><p>15 秒无更新即触发行情静止告警</p></div></div>
+              <div class="panel-body stack" id="quoteWatch"></div>
+            </section>
+          </div>
+        </section>
+
+        <section class="view" id="view-config" data-od-id="view-config">
+          <div class="page-head"><div><h1>配置下发</h1><p>风控阈值复核通过后经配置中心订阅到交易核心。目标时效 ≤ 5 秒。本页只观察，不改参数。</p></div></div>
+          <div class="metrics" id="configMetrics" data-od-id="config-metrics"></div>
+          <section class="panel" data-od-id="config-table">
+            <div class="panel-head"><div><h2>最近下发</h2><p>失败可重试。重试写入审计，不绕过复核。</p></div></div>
+            <div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>配置</th><th>版本</th><th>订阅方</th><th>耗时</th><th>结果</th><th></th></tr></thead><tbody id="configRows"></tbody></table></div>
+          </section>
+        </section>
+
+        <section class="view" id="view-audit" data-od-id="view-audit">
+          <div class="page-head"><div><h1>审计查询</h1><p>覆盖交易终端与后台写操作。日志只增不删。导出本身也会留下一条审计。</p></div></div>
+          <div class="subnav" data-od-id="audit-subnav"><button class="sub-btn active" type="button" data-pane-target="audit-ops">操作审计</button><button class="sub-btn" type="button" data-pane-target="audit-risk">风控事件</button></div>
+          <div class="pane active" id="audit-ops">
+            <section class="panel" data-od-id="audit-table">
+              <div class="panel-body">
+                <form class="filters" id="auditForm">
+                  <select id="fUser" aria-label="操作人"></select>
+                  <select id="fRole" aria-label="角色"><option value="">全部角色</option><option>管理员</option><option>风控岗</option></select>
+                  <select id="fType" aria-label="操作类型"></select>
+                  <input id="fFrom" type="time" value="09:00" aria-label="开始时间" />
+                  <input id="fTo" type="time" value="11:00" aria-label="结束时间" />
+                  <input id="fKey" placeholder="对象关键字" aria-label="对象关键字" />
+                  <button class="btn btn-primary" type="submit">查询</button>
+                  <button class="btn" type="button" id="exportCsv">导出 CSV</button>
+                </form>
+                <div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>操作人</th><th>角色</th><th>IP</th><th>操作</th><th>对象</th><th>结果</th></tr></thead><tbody id="auditRows"></tbody></table></div>
+              </div>
+            </section>
+          </div>
+          <div class="pane" id="audit-risk">
+            <section class="panel" data-od-id="risk-events"><div class="panel-head"><div><h2>风控事件</h2><p id="riskEventMeta">今日拦截 12 起。下列为可核对的明细，其余未在文档中展开。</p></div></div>
+              <div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>产品 / 账户</th><th>闸门</th><th>对象</th><th>结果</th></tr></thead><tbody id="riskEventRows"></tbody></table></div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+   <div class="drawer-backdrop" id="logBackdrop"></div>
+   <aside class="drawer" id="logDrawer" role="dialog" aria-modal="true" aria-labelledby="logTitle" data-od-id="process-log-drawer">
+     <div class="drawer-head"><div><h2 id="logTitle">进程日志</h2><p id="logSub">选择实例查看</p></div><button class="link" type="button" id="closeLog">关闭</button></div>
+     <div class="drawer-body"><div class="log-filters" id="logFilters"><button type="button" class="on" data-lv="">全部</button><button type="button" data-lv="INFO">INFO</button><button type="button" data-lv="WARN">WARN</button><button type="button" data-lv="ERROR">ERROR</button></div><div id="logLines"></div></div>
+   </aside>
+   <div class="toast" id="toast" role="status"></div>
+  <div class="modal-backdrop" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal"><div class="modal-head"><h2 id="modalTitle">双人复核</h2><button class="link" type="button" id="closeModal">关闭</button></div>
+      <div class="modal-body"><p id="reviewSummary"></p><div class="field"><label for="reviewer">复核人账号</label><input id="reviewer" autocomplete="off" /></div><div class="field"><label for="password">复核密码</label><input id="password" type="password" autocomplete="off" placeholder="至少 10 位" /></div><div class="err" id="reviewError"></div></div>
+      <div class="modal-foot"><button class="btn" type="button" id="cancelModal">取消</button><button class="btn btn-danger" type="button" id="confirmReview">提交复核</button></div>
+    </div>
+  </div>
+  <div class="modal-backdrop" id="wizard" role="dialog" aria-modal="true" aria-labelledby="wizTitle">
+    <div class="modal"><div class="modal-head"><h2 id="wizTitle">新建资金账户</h2><button class="link" type="button" id="wizClose">关闭</button></div>
+      <div class="modal-body">
+        <div class="steps" id="wizSteps"><span class="on">1 柜台类型</span><span>2 协议参数</span><span>3 连通性</span><span>4 绑定产品</span></div>
+        <div data-wiz="1"><div class="choice-row"><button class="choice on" type="button" data-broker="LDP"><strong>LDP</strong><span>现货 / 两融</span></button><button class="choice" type="button" data-broker="CTP"><strong>CTP</strong><span>期货</span></button></div></div>
+        <div data-wiz="2" hidden><div class="stack"><label class="field">引用模板<select id="wizTemplate"></select></label><label class="field">前置地址<input id="wizFront" placeholder="由管理员填写，文档未给出具体地址" /></label><label class="field">经纪商代码<input id="wizBroker" /></label><label class="field">授权码<input id="wizAuth" type="password" /></label><label class="field">资金账号<input id="wizAcct" placeholder="例如沿用 A 编号规则" /></label></div></div>
+        <div data-wiz="3" hidden><p>连通性测试通过后才能绑定产品。</p><button class="btn" type="button" id="wizTest" style="margin-top:12px">开始测试</button><p class="tiny" id="wizTestOut" style="margin-top:8px"></p></div>
+        <div data-wiz="4" hidden><div class="stack"><label class="field">绑定产品<select id="wizProduct"></select></label><div class="inline"><label class="check"><input type="checkbox" id="permSpot" checked /> 现货</label><label class="check"><input type="checkbox" id="permMargin" /> 两融</label><label class="check"><input type="checkbox" id="permFut" /> 期货</label></div></div></div>
+      </div>
+      <div class="modal-foot"><button class="btn" type="button" id="wizPrev" hidden>上一步</button><button class="btn btn-primary" type="button" id="wizNext">下一步</button></div>
+    </div>
+  </div>
+  <script>
+    const ACL = { dashboard: ['admin', 'risk'], accounts: ['admin'], users: ['admin'], settings: ['admin'], risk: ['risk'], emergency: ['risk'], broker: ['admin', 'risk'], engine: ['admin', 'risk'], flow: ['admin', 'risk'], push: ['admin', 'risk'], alerts: ['admin', 'risk'], system: ['admin', 'risk'], quote: ['admin', 'risk'], config: ['admin', 'risk'], audit: ['risk'] };
+    const names = { dashboard: '工作台', accounts: '产品与账户', users: '用户与权限', settings: '系统参数', risk: '风控与审批', emergency: '紧急管控', broker: '柜台连接', engine: '策略引擎', flow: '交易流水', push: '推送通道', alerts: '告警中心', system: '服务与主机', quote: '行情源', config: '配置下发', audit: '审计查询' };
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    const toast = document.getElementById('toast');
+    let toastTimer = 0;
+    const showToast = (message) => { toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2600); };
+    const roleOf = () => document.getElementById('roleSelect').value;
+    const me = () => roleOf() === 'risk' ? 'zhangwei' : 'wangmin';
+    const nowStamp = () => '10:' + String(32 + (auditLog.length % 27)).padStart(2, '0') + ':14';
+
+    let products = [
+      { name: '星辰1号', type: '股票多头', nav: '1.0862' },
+      { name: '星辰2号', type: '股指期货', nav: '1.0214' },
+      { name: '星河量化', type: '股票多头', nav: '0.9940' },
+      { name: '晨曦对冲', type: '市场中性', nav: '1.1538' }
+    ];
+    const named = [
+      { product: '星辰1号', id: 'A1001', broker: 'LDP', template: 'LDP-生产', front: '', brokerCode: '', status: 'ok', text: '正常', beat: '42ms', hb: 84, reconnect: 0, perm: '现货 + 两融', pair: '主', history: [] },
+      { product: '星辰1号', id: 'A1002', broker: 'LDP', template: 'LDP-生产', front: '', brokerCode: '', status: 'warn', text: '重连中', beat: '318ms', hb: 43, reconnect: 1, perm: '现货', pair: '备', history: ['09:35 断链后重连 1 次'] },
+      { product: '星辰2号', id: 'A2001', broker: 'CTP', template: 'CTP-生产', front: '', brokerCode: '', status: 'ok', text: '正常', beat: '35ms', hb: 91, reconnect: 0, perm: '期货', pair: '主', history: [] }
+    ];
+    const extraAccounts = [
+      ['星辰1号', 'A1003', 'LDP', '现货'],
+      ['星辰2号', 'A2002', 'CTP', '期货'],
+      ['星河量化', 'A3001', 'LDP', '现货 + 两融'],
+      ['星河量化', 'A3002', 'LDP', '现货'],
+      ['星河量化', 'A3003', 'LDP', '现货'],
+      ['晨曦对冲', 'A4001', 'CTP', '期货'],
+      ['晨曦对冲', 'A4002', 'LDP', '现货'],
+      ['晨曦对冲', 'A4003', 'LDP', '现货 + 两融'],
+      ['晨曦对冲', 'A4004', 'CTP', '期货']
+    ].map(([product, id, broker, perm], i) => ({
+      product, id, broker, template: broker + '-生产', front: '', brokerCode: '',
+      status: 'ok', text: '正常', beat: (28 + i * 3) + 'ms', hb: 88 - i, reconnect: 0, perm, pair: '主', history: []
+    }));
+    let accounts = named.concat(extraAccounts);
+    let users = [
+      { id: 'wangmin', role: '管理员', roleKey: 'admin', totp: '已启用', session: '在线', ip: '10.1.2.4', pwd: '还剩 41 天' },
+      { id: 'zhangwei', role: '风控岗', roleKey: 'risk', totp: '已启用', session: '在线', ip: '10.1.2.3', pwd: '还剩 12 天' },
+      { id: 'lina', role: '风控岗', roleKey: 'risk', totp: '已启用', session: '空闲', ip: '10.1.2.8', pwd: '还剩 63 天' },
+      { id: 'chenhao', role: '管理员', roleKey: 'admin', totp: '已启用', session: '离线', ip: '10.1.2.11', pwd: '还剩 7 天' },
+      { id: 'auditor', role: '风控岗', roleKey: 'risk', totp: '待绑定', session: '未登录', ip: '—', pwd: '首次登录须更换' }
+    ];
+    let codes = [
+      { symbol: '600123', state: '停牌', name: '兰花科创' },
+      { symbol: '000002', state: 'ST', name: '万科 A' }
+    ];
+    let blacklist = [
+      { code: '600123', why: '停牌期间禁止买入' },
+      { code: '300999', why: '合规临时禁买' }
+    ];
+    let pool = [
+      { code: '600519', name: '贵州茅台', rate: '70%', state: '在池' },
+      { code: '000858', name: '五粮液', rate: '65%', state: '在池' },
+      { code: '601318', name: '中国平安', rate: '65%', state: '在池' },
+      { code: '600036', name: '招商银行', rate: '70%', state: '在池' }
+    ];
+    let parents = [
+      { id: 'M-10531', product: '星辰1号', account: 'A1001', symbol: '601318', name: '中国平安', side: '买入', qty: 100000, filled: 0, biz: '现货', progress: '0%', engine: '02', state: '已提交', submitted: '10:33:12' },
+      { id: 'M-10533', product: '星河量化', account: 'A3002', symbol: '000858', name: '五粮液', side: '卖出', qty: 20000, filled: 0, biz: '两融', progress: '0%', engine: '05', state: '已提交', submitted: '10:34:01' },
+      { id: 'M-10482', product: '星辰1号', account: 'A1001', symbol: '600519', name: '贵州茅台', side: '买入', qty: 50000, filled: 32000, biz: '现货', progress: '64%', engine: '01', state: '执行中', submitted: '09:31:08' },
+      { id: 'M-10491', product: '星河量化', account: 'A3001', symbol: '600036', name: '招商银行', side: '买入', qty: 80000, filled: 14400, biz: '现货', progress: '18%', engine: '03', state: '执行中', submitted: '09:42:16' },
+      { id: 'M-10502', product: '晨曦对冲', account: 'A4001', symbol: 'IF2512', name: '沪深 300', side: '卖开', qty: 40, filled: 32, biz: '期货', progress: '80%', engine: '06', state: '执行中', submitted: '09:36:40' },
+      { id: 'M-10508', product: '星辰2号', account: 'A2001', symbol: 'IH2512', name: '上证 50', side: '买开', qty: 20, filled: 9, biz: '期货', progress: '45%', engine: '02', state: '执行中', submitted: '09:48:22' },
+      { id: 'M-10470', product: '星辰1号', account: 'A1001', symbol: '000858', name: '五粮液', side: '买入', qty: 30000, filled: 12600, biz: '现货', progress: '42%', engine: '01', state: '已终止', submitted: '09:18:05' },
+      { id: 'M-10455', product: '晨曦对冲', account: 'A4002', symbol: '601318', name: '中国平安', side: '买入', qty: 20000, filled: 20000, biz: '现货', progress: '100%', engine: '04', state: '已结束', submitted: '09:33:11' }
+    ];
+     let childOrders = [
+      { id: 'C-8901', parent: 'M-10531', symbol: '601318', price: '52.20', qty: 2000, filled: 0, state: '待报', time: '—', order: '—', contract: '—' },
+      { id: 'C-8902', parent: 'M-10531', symbol: '601318', price: '52.18', qty: 2000, filled: 0, state: '待报', time: '—', order: '—', contract: '—' },
+      { id: 'C-8910', parent: 'M-10533', symbol: '000858', price: '128.40', qty: 800, filled: 0, state: '待报', time: '—', order: '—', contract: '—' },
+      { id: 'C-8911', parent: 'M-10533', symbol: '000858', price: '128.36', qty: 800, filled: 0, state: '待报', time: '—', order: '—', contract: '—' },
+      { id: 'C-8821', parent: 'M-10482', symbol: '600519', price: '1688.00', qty: 200, filled: 200, state: '全部成交', time: '10:31:02', order: 'O-44071', contract: 'LDP-900191' },
+      { id: 'C-8824', parent: 'M-10482', symbol: '600519', price: '1687.50', qty: 300, filled: 100, state: '部分成交', time: '10:31:48', order: 'O-44088', contract: 'LDP-900204' },
+      { id: 'C-8830', parent: 'M-10482', symbol: '600519', price: '1688.20', qty: 200, filled: 0, state: '已报', time: '10:32:06', order: 'O-44102', contract: 'LDP-900218' },
+      { id: 'C-8836', parent: 'M-10482', symbol: '600519', price: '1686.80', qty: 31700, filled: 31700, state: '全部成交', time: '10:18:22', order: 'O-43910', contract: 'LDP-900088' },
+      { id: 'C-8702', parent: 'M-10491', symbol: '600036', price: '38.42', qty: 2000, filled: 2000, state: '全部成交', time: '10:28:11', order: 'O-43990', contract: 'LDP-900141' },
+      { id: 'C-8711', parent: 'M-10491', symbol: '600036', price: '38.40', qty: 4000, filled: 0, state: '已报', time: '10:30:22', order: 'O-44040', contract: 'LDP-900166' },
+      { id: 'C-8718', parent: 'M-10491', symbol: '600036', price: '38.38', qty: 12400, filled: 12400, state: '全部成交', time: '10:06:33', order: 'O-43720', contract: 'LDP-899940' },
+      { id: 'C-8604', parent: 'M-10502', symbol: 'IF2512', price: '4128.2', qty: 4, filled: 4, state: '全部成交', time: '10:18:40', order: 'O-43802', contract: 'CTP-77018' },
+      { id: 'C-8610', parent: 'M-10502', symbol: 'IF2512', price: '4126.8', qty: 2, filled: 0, state: '已报', time: '10:29:03', order: 'O-44012', contract: 'CTP-77102' },
+      { id: 'C-8616', parent: 'M-10502', symbol: 'IF2512', price: '4129.0', qty: 28, filled: 28, state: '全部成交', time: '09:58:14', order: 'O-43440', contract: 'CTP-76902' },
+      { id: 'C-8501', parent: 'M-10508', symbol: 'IH2512', price: '2684.0', qty: 2, filled: 1, state: '部分成交', time: '10:22:17', order: 'O-43880', contract: 'CTP-77044' },
+      { id: 'C-8508', parent: 'M-10508', symbol: 'IH2512', price: '2682.6', qty: 8, filled: 8, state: '全部成交', time: '10:04:51', order: 'O-43680', contract: 'CTP-76966' },
+      { id: 'C-8402', parent: 'M-10470', symbol: '000858', price: '128.80', qty: 12600, filled: 12600, state: '全部成交', time: '09:44:18', order: 'O-43220', contract: 'LDP-899410' },
+      { id: 'C-8412', parent: 'M-10470', symbol: '000858', price: '128.60', qty: 500, filled: 0, state: '已撤', time: '10:02:55', order: 'O-43602', contract: 'LDP-899790' },
+      { id: 'C-8302', parent: 'M-10455', symbol: '601318', price: '52.10', qty: 19000, filled: 19000, state: '全部成交', time: '09:41:22', order: 'O-42980', contract: 'LDP-899040' },
+      { id: 'C-8308', parent: 'M-10455', symbol: '601318', price: '52.18', qty: 1000, filled: 1000, state: '全部成交', time: '09:51:06', order: 'O-43102', contract: 'LDP-899210' }
+    ];
+    let liveOrders = [
+      { time: '10:18:22', id: 'O-43910', contract: 'LDP-900088', source: 'C-8836', symbol: '600519', name: '贵州茅台', side: '买入', price: '1686.80', qty: 31700, state: '全部成交' },
+      { time: '10:06:33', id: 'O-43720', contract: 'LDP-899940', source: 'C-8718', symbol: '600036', name: '招商银行', side: '买入', price: '38.38', qty: 12400, state: '全部成交' },
+      { time: '09:58:14', id: 'O-43440', contract: 'CTP-76902', source: 'C-8616', symbol: 'IF2512', name: '沪深 300', side: '卖开', price: '4129.0', qty: 28, state: '全部成交' },
+      { time: '10:04:51', id: 'O-43680', contract: 'CTP-76966', source: 'C-8508', symbol: 'IH2512', name: '上证 50', side: '买开', price: '2682.6', qty: 8, state: '全部成交' },
+      { time: '09:44:18', id: 'O-43220', contract: 'LDP-899410', source: 'C-8402', symbol: '000858', name: '五粮液', side: '买入', price: '128.80', qty: 12600, state: '全部成交' },
+      { time: '09:41:22', id: 'O-42980', contract: 'LDP-899040', source: 'C-8302', symbol: '601318', name: '中国平安', side: '买入', price: '52.10', qty: 19000, state: '全部成交' },
+      { time: '10:32:06', id: 'O-44102', contract: 'LDP-900218', source: 'C-8830', symbol: '600519', name: '贵州茅台', side: '买入', price: '1688.20', qty: 200, state: '已报' },
+      { time: '10:18:40', id: 'O-43802', contract: 'CTP-77018', source: 'C-8604', symbol: 'IF2512', name: '沪深 300', side: '卖开', price: '4128.2', qty: 4, state: '全部成交' },
+      { time: '10:02:55', id: 'O-43602', contract: 'LDP-899790', source: 'C-8412', symbol: '000858', name: '五粮液', side: '买入', price: '128.60', qty: 500, state: '已撤' },
+      { time: '10:31:48', id: 'O-44088', contract: 'LDP-900204', source: 'C-8824', symbol: '600519', name: '贵州茅台', side: '买入', price: '1687.50', qty: 300, state: '部分成交' },
+      { time: '10:31:02', id: 'O-44071', contract: 'LDP-900191', source: 'C-8821', symbol: '600519', name: '贵州茅台', side: '买入', price: '1688.00', qty: 200, state: '全部成交' },
+      { time: '10:30:22', id: 'O-44040', contract: 'LDP-900166', source: 'C-8711', symbol: '600036', name: '招商银行', side: '买入', price: '38.40', qty: 4000, state: '已报' },
+      { time: '10:28:11', id: 'O-43990', contract: 'LDP-900141', source: 'C-8702', symbol: '600036', name: '招商银行', side: '买入', price: '38.42', qty: 2000, state: '全部成交' },
+      { time: '10:29:03', id: 'O-44012', contract: 'CTP-77102', source: 'C-8610', symbol: 'IF2512', name: '沪深 300', side: '卖开', price: '4126.8', qty: 2, state: '已报' },
+      { time: '10:22:17', id: 'O-43880', contract: 'CTP-77044', source: 'C-8501', symbol: 'IH2512', name: '上证 50', side: '买开', price: '2684.0', qty: 2, state: '部分成交' },
+      { time: '10:02:58', id: 'O-43610', contract: 'LDP-899802', source: '手工', symbol: '000001', name: '平安银行', side: '买入', price: '11.42', qty: 1000, state: '废单' },
+      { time: '09:51:06', id: 'O-43102', contract: 'LDP-899210', source: 'C-8308', symbol: '601318', name: '中国平安', side: '买入', price: '52.18', qty: 1000, state: '全部成交' }
+    ];
+    let fills = [
+      { time: '10:18:26', id: 'F-18840', order: 'O-43910', parent: 'M-10482', symbol: '600519', price: '1686.80', qty: 31700 },
+      { time: '10:31:04', id: 'F-19021', order: 'O-44071', parent: 'M-10482', symbol: '600519', price: '1688.00', qty: 200 },
+      { time: '10:31:51', id: 'F-19028', order: 'O-44088', parent: 'M-10482', symbol: '600519', price: '1687.50', qty: 100 },
+      { time: '10:06:36', id: 'F-18770', order: 'O-43720', parent: 'M-10491', symbol: '600036', price: '38.38', qty: 12400 },
+      { time: '10:28:14', id: 'F-18990', order: 'O-43990', parent: 'M-10491', symbol: '600036', price: '38.42', qty: 2000 },
+      { time: '09:58:18', id: 'F-18680', order: 'O-43440', parent: 'M-10502', symbol: 'IF2512', price: '4129.0', qty: 28 },
+      { time: '10:18:42', id: 'F-18910', order: 'O-43802', parent: 'M-10502', symbol: 'IF2512', price: '4128.2', qty: 4 },
+      { time: '10:04:54', id: 'F-18720', order: 'O-43680', parent: 'M-10508', symbol: 'IH2512', price: '2682.6', qty: 8 },
+      { time: '10:22:20', id: 'F-18940', order: 'O-43880', parent: 'M-10508', symbol: 'IH2512', price: '2684.0', qty: 1 },
+      { time: '09:44:22', id: 'F-18510', order: 'O-43220', parent: 'M-10470', symbol: '000858', price: '128.80', qty: 12600 },
+      { time: '09:41:26', id: 'F-18440', order: 'O-42980', parent: 'M-10455', symbol: '601318', price: '52.10', qty: 19000 },
+      { time: '09:51:08', id: 'F-18602', order: 'O-43102', parent: 'M-10455', symbol: '601318', price: '52.18', qty: 1000 }
+    ];
+    let childFocus = '';
+    let openParents = {};
+    let orders = [
+      { id: 'M-10521', product: '星辰1号', account: 'A1001', reason: '单标的敞口接近资金闸', state: '待审' },
+      { id: 'M-10524', product: '星河量化', account: 'A3002', reason: '报单频率接近频率闸', state: '待审' }
+    ];
+    let sessions = [
+      { id: 'T-18', user: 'trader.chen', gw: 'ws-gw-01', topic: '行情 · 委托', lag: '41ms', state: '在线' },
+      { id: 'T-07', user: 'trader.liu', gw: 'ws-gw-01', topic: '成交 · 母单', lag: '63ms', state: '在线' },
+      { id: 'T-22', user: 'trader.zhao', gw: 'ws-gw-02', topic: '行情', lag: '210ms', state: '抖动' },
+      { id: 'T-03', user: 'trader.wu', gw: 'ws-gw-02', topic: '委托 · 成交', lag: '88ms', state: '在线' }
+    ];
+    let riskEvents = [
+      { time: '09:12:04', product: '星辰1号', account: 'A1001', gate: '名单闸', target: '600123', result: '已拦截' },
+      { time: '09:18:41', product: '星河量化', account: 'A3001', gate: '价格闸', target: '偏离 +1.4%', result: '已拦截' },
+      { time: '09:41:16', product: '晨曦对冲', account: 'A4002', gate: '频率闸', target: '报单突发', result: '已拦截' },
+      { time: '10:02:55', product: '星辰1号', account: 'A1001', gate: '级联闸', target: '母单 M-10470', result: '拦截并终止母单' }
+    ];
+    let rules = [
+      { name: '推送延迟 P99', line: '300', unit: 'ms', on: true },
+      { name: '柜台心跳', line: '200', unit: 'ms', on: true },
+      { name: '风控拦截激增', line: '8', unit: '起 / 5 分钟', on: true },
+      { name: '行情静止', line: '15', unit: '秒无更新', on: true }
+    ];
+    let calendar = [
+      { date: '2026-10-12', kind: '交易日', note: '当前交易日，全时段可登录可查询' },
+      { date: '2026-10-13', kind: '交易日', note: '下一交易日' },
+      { date: '2026-10-17', kind: '休市', note: '周六' },
+      { date: '2026-10-18', kind: '休市', note: '周日' }
+    ];
+    let codePublished = 'codes-20261012';
+    let versions = [
+      { id: 'v20261012-01', state: '生效中', scope: '全部产品' },
+      { id: 'v20261012-02', state: '待复核', scope: '全部产品' }
+    ];
+    let alerts = [
+      { title: '推送延迟 P99 超过 300ms', detail: '已恢复 · 推送通道 / WS 网关', time: '10:21', level: 'warn', state: '待认领', note: '' },
+      { title: '账户 A1002 柜台重连', detail: '重连中 · LDP 生产通道', time: '09:35', level: 'warn', state: '待认领', note: '' },
+      { title: '风控拦截出现短时激增', detail: '名单闸 / 星辰1号', time: '09:12', level: 'danger', state: '待认领', note: '' }
+    ];
+    let auditLog = [
+      { time: '10:12:08', user: 'zhangwei', role: '风控岗', ip: '10.1.2.3', action: '阈值提审', target: 'v20261012-02', result: '待复核', before: '生效版本 v20261012-01', after: '提审版本 v20261012-02' },
+      { time: '09:48:11', user: 'lina', role: '风控岗', ip: '10.1.2.8', action: '加入禁买名单', target: '300999', result: '已生效', before: '—', after: '合规临时禁买' },
+      { time: '09:40:22', user: 'wangmin', role: '管理员', ip: '10.1.2.4', action: '停用账户', target: 'A1002', result: '已复核', before: '通道状态：启用', after: '通道状态：停用' },
+      { time: '09:16:03', user: 'chenhao', role: '管理员', ip: '10.1.2.11', action: '保存系统参数', target: '推送告警线', result: '已生效', before: '告警线 250ms', after: '告警线 300ms' }
+    ];
+    let templates = [
+      { name: 'LDP-生产', type: 'LDP', front: '', proto: 'LDP 1.0', note: '现货与两融。前置地址文档未给出。' },
+      { name: 'CTP-生产', type: 'CTP', front: '', proto: 'CTP 6.7', note: '期货。前置地址文档未给出。' }
+    ];
+    let engines = Array.from({ length: 8 }, (_, i) => ({ id: '0' + (i + 1), state: '运行' }));
+     let services = [
+       { name: 'admin-BFF', inst: 'bff-01', host: 'app-01', state: '运行', cpu: '12%', mem: '1.4 GB', up: '14 天' },
+       { name: 'admin-BFF', inst: 'bff-02', host: 'app-02', state: '运行', cpu: '9%', mem: '1.3 GB', up: '14 天' },
+       { name: '配置中心', inst: 'cfg-01', host: 'app-01', state: '运行', cpu: '6%', mem: '820 MB', up: '21 天' },
+       { name: '监控采集', inst: 'mon-01', host: 'app-02', state: '运行', cpu: '18%', mem: '1.1 GB', up: '6 天' },
+       { name: '推送网关', inst: 'ws-gw-01', host: 'app-01', state: '运行', cpu: '22%', mem: '960 MB', up: '6 天' },
+       { name: '推送网关', inst: 'ws-gw-02', host: 'app-02', state: '降级', cpu: '41%', mem: '1.6 GB', up: '2 小时' },
+       { name: '交易核心上报', inst: 'core-metrics', host: 'app-01', state: '运行', cpu: '4%', mem: '310 MB', up: '21 天' }
+     ];
+     const processLogs = {
+       'bff-01': [
+         ['10:32:11', 'INFO', 'GET /admin/monitor/overview 200 18ms'],
+         ['10:31:48', 'INFO', '会话校验通过 · wangmin · 10.1.2.4'],
+         ['10:28:02', 'INFO', '配置订阅心跳 ack · cfg-01']
+       ],
+       'bff-02': [
+         ['10:32:08', 'INFO', 'GET /admin/audit-logs 200 41ms'],
+         ['10:19:16', 'INFO', '空闲会话锁定检查 · 无超时']
+       ],
+       'cfg-01': [
+         ['10:12:09', 'INFO', '下发风控阈值 v20261012-01 → 交易核心 1.8s'],
+         ['08:01:18', 'ERROR', '交易日历 2026-10-12 订阅超时，已标记失败'],
+         ['08:01:04', 'INFO', '开始下发交易日历']
+       ],
+       'mon-01': [
+         ['10:32:14', 'INFO', '采集周期完成 · 柜台 12 户 · 告警 3'],
+         ['10:21:02', 'WARN', '推送 P99 312ms 超过 300ms 告警线'],
+         ['09:35:11', 'WARN', '账户 A1002 柜台重连 1 次']
+       ],
+       'ws-gw-01': [
+         ['10:32:12', 'INFO', '在线会话 14 · 主题 行情/委托/成交/母单'],
+         ['10:21:40', 'INFO', 'P99 回落到 87ms']
+       ],
+       'ws-gw-02': [
+         ['10:31:55', 'ERROR', '写缓冲堆积，实例标记降级'],
+         ['10:30:12', 'WARN', 'CPU 41% · 内存 1.6 GB，超过观察线'],
+         ['08:32:00', 'INFO', '实例启动，接管 app-02 会话']
+       ],
+       'core-metrics': [
+         ['10:32:10', 'INFO', '上报子单速率 320 笔/秒 · 执行器 8/8'],
+         ['10:12:14', 'INFO', '确认阈值 v20261012-01 已生效']
+       ]
+     };
+     let logInst = null;
+     let logLevel = '';
+    let hosts = [
+      { name: 'app-01', role: 'BFF / 配置 / 网关', load: '0.42', mem: '46%', disk: '38%', up: '21 天' },
+      { name: 'app-02', role: 'BFF / 采集 / 网关', load: '0.81', mem: '61%', disk: '44%', up: '21 天' }
+    ];
+    let quotes = [
+      { name: '主行情源', role: '主', lag: '38ms', tick: '10:32:12', state: '在线', active: true },
+      { name: '备用行情源', role: '备', lag: '54ms', tick: '10:32:11', state: '待命', active: false }
+    ];
+    let dispatches = [
+      { time: '10:12:09', name: '风控阈值', ver: 'v20261012-01', target: '交易核心', cost: '1.8s', state: '已生效' },
+      { time: '09:16:04', name: '推送告警线', ver: '300ms', target: '推送网关', cost: '0.6s', state: '已生效' },
+      { time: '08:30:02', name: '两融标的池', ver: '186 只', target: '交易核心', cost: '3.1s', state: '已生效' },
+      { time: '08:01:18', name: '交易日历', ver: '2026-10-12', target: '交易核心', cost: '—', state: '失败' }
+    ];
+    const rateSeries = [210, 248, 280, 305, 320, 318, 332, 320];
+    const lagSeries = [{ name: '行情', ms: 62 }, { name: '委托', ms: 87 }, { name: '成交', ms: 71 }, { name: '母单', ms: 54 }];
+    let selected = 'A1001';
+    let auditView = auditLog.slice();
+    let globalStop = false;
+    let reviewJob = null;
+    let wizStep = 1;
+    let wizBroker = 'LDP';
+    let wizPassed = false;
+
+    const statusOf = (a) => { const frozen = a.status === 'frozen'; const cls = a.status === 'ok' ? 'ok' : a.status === 'warn' ? 'warn' : 'danger'; return '<span class="status ' + cls + '"><i class="dot"></i>' + esc(a.text) + '</span>'; };
+    const barOf = (a) => '<span class="healthbar ' + (a.status === 'ok' ? '' : a.status) + '"><i style="width:' + a.hb + '%"></i></span>';
+    const accountCells = (a) => '<td><div class="account"><div><strong>' + esc(a.product) + '</strong><small>' + esc(a.id) + '</small></div></div></td><td class="num">' + esc(a.broker) + '</td><td>' + statusOf(a) + '</td>';
+
+    function renderMetrics() {
+      const badAccounts = accounts.filter((a) => a.status !== 'ok');
+      const downEngines = engines.filter((e) => e.state !== '运行');
+      const openAlerts = alerts.filter((a) => a.state !== '已处理' && a.state !== '已读');
+      const pending = versions.filter((v) => v.state === '待复核');
+      const cards = [];
+      if (badAccounts.length) {
+        const danger = badAccounts.some((a) => a.status === 'danger' || a.status === 'frozen');
+        cards.push({ id: 'metric-broker', cls: danger ? 'is-alert danger' : 'is-alert', label: '柜台连接', badge: badAccounts.length + ' 异常', badgeCls: danger ? 'danger' : 'warn', value: String(badAccounts.length), unit: ' 个账户', foot: badAccounts.map((a) => a.id + ' ' + a.text).join(' · '), trend: '通道异常' });
+      }
+      if (downEngines.length) {
+        cards.push({ id: 'metric-engine', cls: 'is-alert', label: '策略引擎', badge: downEngines.length + ' 暂停', badgeCls: 'warn', value: String(downEngines.length), unit: ' 台', foot: downEngines.map((e) => '执行器 ' + e.id).join(' · '), trend: '非运行' });
+      }
+      if (openAlerts.length) {
+        const danger = openAlerts.some((a) => a.level === 'danger');
+        cards.push({ id: 'metric-alerts', cls: danger ? 'is-alert danger' : 'is-alert', label: '未关闭告警', badge: '需关注', badgeCls: danger ? 'danger' : 'warn', value: String(openAlerts.length), unit: ' 条', foot: openAlerts[0].title, trend: openAlerts[0].time });
+      }
+      if (pending.length) {
+        cards.push({ id: 'metric-risk', cls: 'is-alert', label: '待复核阈值', badge: '未生效', badgeCls: 'warn', value: String(pending.length), unit: ' 个版本', foot: pending.map((v) => v.id).join(' · '), trend: '核心仍用旧版' });
+      }
+      const box = document.getElementById('overviewMetrics');
+      box.innerHTML = cards.map((c) => '<article class="metric ' + c.cls + '" data-od-id="' + c.id + '"><div class="metric-top"><span>' + esc(c.label) + '</span><span class="status ' + c.badgeCls + '"><i class="dot"></i>' + esc(c.badge) + '</span></div><h2 class="num">' + esc(c.value) + '<small>' + esc(c.unit) + '</small></h2><div class="metric-foot"><span>' + esc(c.foot) + '</span><span class="trend warn">' + esc(c.trend) + '</span></div></article>').join('') || '<article class="metric" data-od-id="metric-clear"><div class="metric-top"><span>异常指标</span><span class="status ok"><i class="dot"></i>无异常</span></div><h2 class="num">0<small> 项</small></h2><div class="metric-foot"><span>通道、执行器、告警与待复核阈值均已收起</span><span class="trend">正常</span></div></article>';
+      const ok = [];
+      if (!badAccounts.length) ok.push('柜台 ' + accounts.length + ' 户正常');
+      if (!downEngines.length) ok.push('执行器 8/8 运行 · 320 笔/秒');
+      ok.push('推送 24 连接 · P99 87ms');
+      if (!openAlerts.length) ok.push('告警已关闭');
+      if (!pending.length) ok.push('阈值无待复核');
+      document.getElementById('metricOk').innerHTML = '<span>正常已收起</span>' + ok.map((t) => '<strong>' + esc(t) + '</strong>').join('');
+    }
+    function renderAccounts() {
+      const q = (document.getElementById('accountSearch').value || '').trim();
+      const rows = accounts.filter((a) => !q || (a.product + a.id + a.broker).includes(q));
+      const dashRows = accounts.filter((a) => a.status !== 'ok');
+      const okCount = accounts.length - dashRows.length;
+      document.getElementById('dashAccountMeta').textContent = dashRows.length ? dashRows.length + ' 个异常 · ' + okCount + ' 个正常已收起' : okCount + ' 个账户通道均正常';
+      document.getElementById('dashAccounts').innerHTML = dashRows.map((a) => '<tr><td><div class="account"><div><strong>' + esc(a.id) + '</strong><small>' + esc(a.product) + ' · ' + esc(a.broker) + '</small></div></div></td><td>' + statusOf(a) + '</td><td class="num">' + esc(a.beat) + '</td><td class="num">' + a.reconnect + '</td></tr>').join('') || '<tr><td colspan="4" class="empty">当前没有异常账户</td></tr>';
+      document.getElementById('accountRows').innerHTML = rows.map((a) => '<tr>' + accountCells(a) + '<td>' + esc(a.perm) + ' <span class="tag">' + esc(a.pair) + '</span></td><td><button class="text-button" type="button" data-pick="' + esc(a.id) + '">详情</button></td></tr>').join('') || '<tr><td colspan="5" class="empty">没有匹配的资金账户</td></tr>';
+      const ordered = accounts.slice().sort((a, b) => (a.status === 'ok') - (b.status === 'ok'));
+      document.getElementById('monAccounts').innerHTML = ordered.map((a) => '<tr><td class="num">' + esc(a.id) + ' · ' + esc(a.product) + '</td><td>' + esc(a.pair) + '</td><td>' + statusOf(a) + '</td><td class="num">' + esc(a.beat) + '</td><td class="num">' + a.reconnect + '</td><td><button class="text-button" type="button" data-go="accounts" data-pick="' + esc(a.id) + '">账户详情</button></td></tr>').join('');
+      document.getElementById('reconnectLog').innerHTML = accounts.filter((a) => a.reconnect > 0).map((a) => '<div class="note-line"><strong class="num">' + esc(a.id) + '</strong> ' + esc(a.history.join('；') || ('今日重连 ' + a.reconnect + ' 次')) + '</div>').join('') || '<p class="empty">今日没有重连</p>';
+      const beats = accounts.map((a) => ({ a, ms: parseInt(a.beat, 10) })).filter((x) => !Number.isNaN(x.ms)).sort((x, y) => y.ms - x.ms).slice(0, 6);
+      const hbMax = Math.max(200, ...beats.map((x) => x.ms));
+      document.getElementById('hbMeta').textContent = beats.length ? '最慢 ' + beats[0].a.id + ' · ' + beats[0].ms + 'ms，观察线 200ms' : '当前没有可测心跳';
+      document.getElementById('hbBars').innerHTML = beats.map((x) => '<div class="hbar' + (x.ms >= 200 ? ' warn' : '') + '"><b class="num">' + esc(x.a.id) + '</b><i><span style="width:' + Math.round(x.ms / hbMax * 100) + '%"></span></i><em>' + x.ms + 'ms</em></div>').join('') || '<p class="empty">当前没有可测心跳</p>';
+      document.getElementById('freezeId').innerHTML = accounts.map((a) => '<option value="' + esc(a.id) + '">' + esc(a.id) + ' · ' + esc(a.product) + (a.status === 'frozen' ? ' · 已冻结' : '') + '</option>').join('');
+      const box = document.getElementById('productRows');
+      if (box) box.innerHTML = products.map((p) => '<tr><td>' + esc(p.name) + '</td><td>' + esc(p.type) + '</td><td class="num">' + esc(p.nav) + '</td><td class="num">' + accounts.filter((a) => a.product === p.name).length + '</td></tr>').join('');
+      renderDetail();
+      renderFrozen();
+      renderMetrics();
+    }
+    function renderDetail() {
+      const a = accounts.find((x) => x.id === selected);
+      const body = document.getElementById('detailBody');
+      if (!a) { body.innerHTML = '<p class="empty">选择一行查看柜台连接</p>'; return; }
+      document.getElementById('detailTitle').textContent = a.id;
+      document.getElementById('detailSub').textContent = a.product + ' · 模板 ' + a.template;
+      const stopped = a.status === 'danger' || a.status === 'frozen';
+      const hist = (a.history || []).map((h) => '<div class="tl"><time>' + esc(h.slice(0, 5)) + '</time><i></i><span>' + esc(h.slice(6) || h) + '</span></div>').join('') || '<p class="empty">今日无重连记录</p>';
+      body.innerHTML = '<div class="stack"><div class="inline">' + statusOf(a) + ' <span class="tag">' + esc(a.pair) + '连接</span> <span class="tiny">心跳 ' + esc(a.beat) + ' · 今日重连 ' + a.reconnect + '</span></div><div class="kv"><span>产品</span><b>' + esc(a.product) + '</b><span>模板</span><b>' + esc(a.template) + '</b><span>权限</span><b>' + esc(a.perm) + '</b></div><label class="field">前置地址<input id="dFront" value="' + esc(a.front) + '" placeholder="文档未给出，留空表示沿用模板" /></label><label class="field">经纪商代码<input id="dBrokerCode" value="' + esc(a.brokerCode) + '" placeholder="未登记" /></label><p class="tiny">改地址后需重新做连通性测试。停用连接走双人复核，并冻结该账户交易。</p><div class="inline"><button class="btn" type="button" id="saveConn">保存连接参数</button><button class="btn" type="button" id="actReconnect">重连</button><button class="btn" type="button" id="actToggle">' + (stopped ? '启用连接' : '停用连接') + '</button></div><div class="inline"><label class="check"><input type="checkbox" id="dSpot"' + (a.perm.includes('现货') ? ' checked' : '') + '>现货</label><label class="check"><input type="checkbox" id="dMargin"' + (a.perm.includes('两融') ? ' checked' : '') + '>两融</label><label class="check"><input type="checkbox" id="dFut"' + (a.perm.includes('期货') ? ' checked' : '') + '>期货</label><button class="btn" type="button" id="savePerm">保存权限</button></div><div><p class="tiny">重连历史</p>' + hist + '</div></div>';
+      document.getElementById('saveConn').onclick = () => {
+        const front = document.getElementById('dFront').value.trim();
+        const code = document.getElementById('dBrokerCode').value.trim();
+        const before = (a.front || '沿用模板') + ' / ' + (a.brokerCode || '未登记');
+        a.front = front; a.brokerCode = code;
+        writeAudit('修改柜台参数', a.id, '已生效', before, (front || '沿用模板') + ' / ' + (code || '未登记'));
+        renderDetail(); showToast('连接参数已保存，尚未做连通性测试');
+      };
+      document.getElementById('actReconnect').onclick = () => { if (a.status === 'frozen') return showToast('账户已冻结，请先解冻'); a.status = 'warn'; a.text = '重连中'; a.reconnect += 1; a.beat = '—'; a.history = a.history || []; a.history.unshift('10:32 手动重连'); writeAudit('重连柜台', a.id, '已下发', '通道状态：' + a.text, '已下发重连'); renderAccounts(); showToast(a.id + ' 重连指令已下发'); };
+      document.getElementById('actToggle').onclick = () => {
+        if (a.status === 'frozen') return showToast('账户处于冻结，请在紧急管控中解冻');
+        if (a.status === 'danger') { a.status = 'ok'; a.text = '正常'; a.hb = 80; a.beat = '40ms'; writeAudit('启用账户', a.id, '已生效', '通道状态：停用', '通道状态：启用'); renderAccounts(); showToast(a.id + ' 已启用'); return; }
+        openReview({ title: '停用柜台连接', summary: '停用 ' + a.id + ' 将冻结该账户交易。请另一角色复核，风控岗可填 zhangwei 或 lina。', mode: 'cross', confirm: '确认停用', onOk: () => { a.status = 'danger'; a.text = '已停用'; a.hb = 0; a.beat = '—'; writeAudit('停用账户', a.id, '已复核', '通道状态：启用', '通道状态：停用'); renderAccounts(); showToast(a.id + ' 已停用'); } });
+      };
+      document.getElementById('savePerm').onclick = () => {
+        const bits = [];
+        if (document.getElementById('dSpot').checked) bits.push('现货');
+        if (document.getElementById('dMargin').checked) bits.push('两融');
+        if (document.getElementById('dFut').checked) bits.push('期货');
+        if (!bits.length) return showToast('至少保留一项交易权限');
+        const next = bits.join(' + ');
+        writeAudit('修改交易权限', a.id, '已生效', a.perm, next);
+        a.perm = next; renderAccounts(); showToast('交易权限已更新');
+      };
+    }
+    function renderFrozen() {
+      const list = accounts.filter((a) => a.status === 'frozen');
+      document.getElementById('frozenList').innerHTML = list.length ? list.map((a) => '<div class="inline" style="margin-top:8px"><span>' + esc(a.id) + ' 已冻结</span><button class="text-button" type="button" data-thaw="' + esc(a.id) + '">解冻</button></div>').join('') : '<p class="empty">已冻结：无</p>';
+    }
+    function renderUsers() {
+      document.getElementById('userRows').innerHTML = users.map((u) => '<tr><td class="num">' + esc(u.id) + '</td><td>' + esc(u.role) + '</td><td>' + esc(u.totp) + '</td><td>' + esc(u.session) + '</td><td class="num">' + esc(u.ip) + '</td><td>' + esc(u.pwd || '—') + '</td><td class="inline"><button class="text-button" type="button" data-kick="' + esc(u.id) + '">强制下线</button><button class="text-button" type="button" data-totp="' + esc(u.id) + '">重置口令</button></td></tr>').join('');
+    }
+    function renderCodes() {
+      document.getElementById('codeRows').innerHTML = codes.length ? codes.map((c, i) => '<tr><td class="num">' + esc(c.symbol) + (c.name ? ' · ' + esc(c.name) : '') + '</td><td>' + esc(c.state) + '</td><td><button class="text-button" type="button" data-code="' + i + '">移除</button></td></tr>').join('') : '<tr><td colspan="3" class="empty">当前无待矫正异常标的</td></tr>';
+      document.getElementById('codeVersion').textContent = '已发布 ' + codePublished + (codes.length ? ' · 草稿 ' + codes.length + ' 条' : ' · 草稿已清空');
+    }
+    function renderBlack() {
+      document.getElementById('blackRows').innerHTML = blacklist.length ? blacklist.map((b, i) => '<tr><td class="num">' + esc(b.code) + '</td><td>' + esc(b.why) + '</td><td><button class="text-button" type="button" data-black="' + i + '">移除</button></td></tr>').join('') : '<tr><td colspan="3" class="empty">当前禁买名单为空</td></tr>';
+      const hint = document.getElementById('gateNameHint');
+      if (hint) hint.textContent = '禁买 ' + blacklist.length + ' 只，两融标的池上次同步见标的池页。';
+      document.getElementById('poolRows').innerHTML = pool.map((p) => '<tr><td class="num">' + esc(p.code) + '</td><td>' + esc(p.name) + '</td><td class="num">' + esc(p.rate) + '</td><td>' + esc(p.state) + '</td></tr>').join('') + '<tr><td colspan="4" class="muted">表内为抽样 4 只。同步结果合计 186 只，其余未逐条展开。</td></tr>';
+    }
+    function renderVersions() {
+      document.getElementById('activeVer').textContent = '生效中 ' + (versions.find((v) => v.state === '生效中') || versions[0]).id;
+      document.getElementById('versionRows').innerHTML = versions.map((v) => '<div class="alert"><i class="alert-bar ' + (v.state === '待复核' ? 'warn' : '') + '"></i><div><strong class="num">' + esc(v.id) + '</strong><p>' + esc(v.state) + ' · ' + esc(v.scope) + '</p><div class="alert-actions">' + (v.state === '待复核' ? '<button class="text-button" type="button" data-ver="pass" data-id="' + esc(v.id) + '">复核通过</button><button class="text-button" type="button" data-ver="reject" data-id="' + esc(v.id) + '">驳回</button>' : '') + (v.state === '已归档' ? '<button class="text-button" type="button" data-ver="rollback" data-id="' + esc(v.id) + '">回滚到此版本</button>' : '') + '</div></div></div>').join('');
+      renderMetrics();
+    }
+    function renderAlerts() {
+      const open = alerts.filter((a) => a.state !== '已处理' && a.state !== '已读').length;
+      document.getElementById('alertCount').textContent = String(open);
+      document.getElementById('dashAlertMeta').textContent = '未关闭告警 ' + open + ' 条';
+      const html = (list) => list.map((a, i) => '<article class="alert"><i class="alert-bar ' + a.level + '"></i><div><strong>' + esc(a.title) + '</strong><p>' + esc(a.detail) + ' · ' + esc(a.state) + (a.note ? ' · ' + esc(a.note) : '') + '</p><div class="alert-actions"><button class="text-button" type="button" data-alert="read" data-i="' + i + '">标记已读</button><button class="text-button" type="button" data-alert="claim" data-i="' + i + '">认领</button><button class="text-button" type="button" data-alert="done" data-i="' + i + '">记录处理</button></div></div><time>' + esc(a.time) + '</time></article>').join('');
+      document.getElementById('dashAlerts').innerHTML = html(alerts);
+      document.getElementById('monAlerts').innerHTML = html(alerts);
+      renderMetrics();
+    }
+    function renderAudit() {
+      document.getElementById('auditCount').textContent = String(auditLog.length);
+      const users = [...new Set(auditLog.map((a) => a.user))];
+      const types = [...new Set(auditLog.map((a) => a.action))];
+      const keep = (id, values, all) => { const el = document.getElementById(id); const prev = el.value; el.innerHTML = '<option value="">' + all + '</option>' + values.map((v) => '<option>' + esc(v) + '</option>').join(''); if ([...el.options].some((o) => o.value === prev)) el.value = prev; };
+      keep('fUser', users, '全部操作人');
+      keep('fType', types, '全部类型');
+      document.getElementById('auditRows').innerHTML = auditView.map((a, i) => '<tr data-audit="' + i + '"><td class="num">' + esc(a.time) + '</td><td>' + esc(a.user) + '</td><td>' + esc(a.role) + '</td><td class="num">' + esc(a.ip) + '</td><td>' + esc(a.action) + '</td><td>' + esc(a.target) + '</td><td>' + esc(a.result) + '</td></tr><tr data-diff="' + i + '" hidden><td colspan="7"><div class="diff"><div class="before"><b>BEFORE</b>' + esc(a.before) + '</div><div class="after"><b>AFTER</b>' + esc(a.after) + '</div></div></td></tr>').join('') || '<tr><td colspan="7" class="empty">没有符合条件的审计记录</td></tr>';
+      document.getElementById('dashEvents').innerHTML = auditLog.slice(0, 3).map((a) => '<div class="event"><time>' + esc(a.time.slice(0, 8)) + '</time><p><strong>' + esc(a.user) + '</strong> ' + esc(a.action) + ' <span>' + esc(a.target) + '</span></p></div>').join('');
+    }
+    function renderTemplates() {
+      document.getElementById('templateList').innerHTML = templates.map((t, i) => {
+        const n = accounts.filter((a) => a.template === t.name).length;
+        return '<tr><td><strong>' + esc(t.name) + '</strong><div class="tiny">' + esc(t.note) + '</div></td><td class="num">' + n + '</td><td class="num">' + esc(t.proto) + '</td><td><input id="tplFront' + i + '" value="' + esc(t.front) + '" placeholder="文档未提供" aria-label="' + esc(t.name) + '前置地址" /></td><td class="inline"><button class="text-button" type="button" data-save-tpl="' + i + '">保存</button><button class="text-button" type="button" data-use="' + esc(t.type) + '">新建账户</button></td></tr>';
+      }).join('');
+      document.getElementById('wizTemplate').innerHTML = templates.map((t) => '<option value="' + esc(t.type) + '">' + esc(t.name) + '</option>').join('');
+    }
+    function renderEngine() {
+      const running = engines.filter((e) => e.state === '运行').length;
+      const liveParents = parents.filter((p) => p.state === '执行中' || p.state === '已提交' || p.state === '已暂停').length;
+      document.getElementById('engineMeta').textContent = running + ' / 8 运行 · 当前子单 320 笔/秒 · 在册母单 ' + liveParents;
+      const dash = document.getElementById('dashEngine');
+      if (dash) dash.textContent = running + ' / 8 · ' + liveParents + ' 单';
+      const bar = document.getElementById('dashEngineBar');
+      if (bar) bar.style.width = Math.round(running / 8 * 100) + '%';
+      renderMetrics();
+      document.getElementById('engineGrid').innerHTML = engines.map((e, i) => '<div class="engine-cell"><span class="status ' + (e.state === '运行' ? 'ok' : 'warn') + '"><i class="dot"></i>' + esc(e.state) + '</span><div class="num" style="margin-top:8px">执行器 ' + e.id + '</div><button class="text-button" type="button" data-engine="' + i + '" style="margin-top:6px">' + (e.state === '运行' ? '暂停' : '恢复') + '</button></div>').join('');
+      document.getElementById('parentCount').textContent = String(liveParents);
+      document.getElementById('parentRows').innerHTML = parents.filter((p) => p.state === '执行中' || p.state === '已提交' || p.state === '已暂停').map((p) => '<tr><td class="num">' + esc(p.id) + ' · ' + esc(p.symbol) + '</td><td>' + esc(p.product) + '</td><td class="num">' + esc(p.account) + '</td><td class="num">' + esc(p.progress) + '</td><td class="num">' + esc(p.engine) + ' · ' + esc(p.state) + '</td></tr>').join('') || '<tr><td colspan="5" class="empty">没有在册母单</td></tr>';
+      renderFlow();
+      document.getElementById('riskEventRows').innerHTML = riskEvents.map((r) => '<tr><td class="num">' + esc(r.time) + '</td><td>' + esc(r.product) + ' · ' + esc(r.account) + '</td><td>' + esc(r.gate) + '</td><td>' + esc(r.target) + '</td><td>' + esc(r.result) + '</td></tr>').join('') + '<tr><td colspan="5" class="muted">以上 4 起可核对。今日拦截合计 12 起，其余 8 起未在文档中给出标的。</td></tr>';
+      document.getElementById('riskEventMeta').textContent = '今日拦截 12 起，下表展开 4 起可核对明细。';
+      const riskOnly = roleOf() === 'risk';
+      document.getElementById('ruleRows').innerHTML = rules.map((r, i) => '<div class="rule"><span>' + esc(r.name) + '</span><label class="check"><input type="checkbox" data-rule="' + i + '"' + (r.on ? ' checked' : '') + (riskOnly ? ' disabled' : '') + '>启用</label><input data-rule-line="' + i + '" value="' + esc(r.line) + '" aria-label="' + esc(r.name) + '阈值"' + (riskOnly ? ' disabled' : '') + ' /><span class="tiny">' + esc(r.unit) + ' · ' + (r.on ? '告警中' : '已关闭') + '</span></div>').join('');
+      document.getElementById('saveRules').disabled = riskOnly;
+      const max = Math.max(...rateSeries);
+      document.getElementById('rateSpark').innerHTML = rateSeries.map((n) => '<i style="height:' + Math.round(n / max * 100) + '%" title="' + n + ' 笔/秒"></i>').join('');
+      document.getElementById('rateNow').textContent = rateSeries[rateSeries.length - 1] + ' 笔/秒';
+      const lagMax = 300;
+      document.getElementById('lagSpark').innerHTML = lagSeries.map((n) => '<i class="' + (n.ms > 200 ? 'warn' : '') + '" style="height:' + Math.round(n.ms / lagMax * 100) + '%" title="' + n.name + ' ' + n.ms + 'ms"></i>').join('');
+      const liveSessions = sessions.filter((s) => s.state !== '已断开');
+      const sc = document.getElementById('sessionCount');
+      if (sc) sc.textContent = String(20 + liveSessions.length);
+      document.getElementById('sessionRows').innerHTML = sessions.map((s, i) => '<tr><td class="num">' + esc(s.id) + '</td><td>' + esc(s.user) + '</td><td class="num">' + esc(s.gw) + '</td><td>' + esc(s.topic) + '</td><td class="num">' + esc(s.lag) + '</td><td>' + (s.state === '已断开' ? '<span class="status danger"><i class="dot"></i>已断开</span>' : '<button class="text-button" type="button" data-session="' + i + '">断开</button>') + '</td></tr>').join('');
+      renderOrders();
+    }
+    function flowState(state) {
+      const cls = state === '执行中' || state === '全部成交' || state === '已结束' || state === '已委托' ? 'ok' : state === '已终止' || state === '废单' || state === '已撤' ? 'danger' : 'warn';
+      return '<span class="status ' + cls + '"><i class="dot"></i>' + esc(state) + '</span>';
+    }
+    function childSent(c) { return c.order && c.order !== '—'; }
+    function money(price, qty) {
+      const n = Number(price) * Number(qty);
+      if (!Number.isFinite(n)) return '—';
+      return n.toLocaleString('zh-CN', { maximumFractionDigits: 2 });
+    }
+    function renderFlow() {
+      const submitted = parents.filter((p) => p.state === '已提交');
+      const live = parents.filter((p) => p.state === '执行中');
+      const sentKids = childOrders.filter(childSent);
+      const pendingKids = childOrders.filter((c) => !childSent(c));
+      const working = liveOrders.filter((o) => o.state === '已报' || o.state === '部分成交');
+      const rejected = liveOrders.filter((o) => o.state === '废单');
+      const cards = [
+        { label: '已提交母单', value: String(submitted.length), foot: submitted.map((p) => p.id).join(' · ') || '无', cls: submitted.length ? 'is-alert' : '' },
+        { label: '已委托子单', value: String(sentKids.length), foot: '待报出 ' + pendingKids.length + ' 笔' },
+        { label: '在场委托', value: String(working.length), foot: '已报或部分成交', cls: working.length ? 'is-alert' : '' },
+        { label: '废单', value: String(rejected.length), foot: rejected.length ? rejected.map((o) => o.id).join(' · ') : '执行中母单 ' + live.length, cls: rejected.length ? 'is-alert' : '' }
+      ];
+      document.getElementById('flowMetrics').innerHTML = cards.map((c) => '<article class="metric ' + (c.cls || '') + '"><div class="metric-top"><span>' + esc(c.label) + '</span></div><h2 class="num">' + esc(c.value) + '</h2><div class="metric-foot"><span>' + esc(c.foot) + '</span></div></article>').join('');
+      document.getElementById('flowMeta').textContent = parents.length + ' 条母单 · ' + childOrders.length + ' 笔对应子单';
+      const acc = document.getElementById('pfAccount');
+      const prev = acc.value;
+      acc.innerHTML = '<option value="">全部账户</option>' + [...new Set(parents.map((p) => p.account))].map((id) => '<option>' + esc(id) + '</option>').join('');
+      if ([...acc.options].some((o) => o.value === prev)) acc.value = prev;
+      const st = document.getElementById('pfState').value;
+      const key = document.getElementById('pfKey').value.trim();
+      const shown = parents.filter((p) => (!st || p.state === st) && (!acc.value || p.account === acc.value) && (!key || (p.id + p.symbol + p.name).includes(key)));
+      document.getElementById('flowParentRows').innerHTML = shown.map((p) => {
+        const kids = childOrders.filter((c) => c.parent === p.id);
+        const sent = kids.filter(childSent).length;
+        const open = !!openParents[p.id];
+        const kidRows = kids.map((c) => '<tr><td class="num">' + esc(c.id) + '</td><td class="num">' + esc(c.price) + '</td><td class="num">' + c.qty.toLocaleString('zh-CN') + '</td><td class="num">' + c.filled.toLocaleString('zh-CN') + '</td><td class="num">' + esc(c.order) + '</td><td class="num">' + esc(c.contract) + '</td><td>' + flowState(c.state) + '</td><td class="num">' + esc(c.time) + '</td></tr>').join('') || '<tr><td colspan="8" class="empty">这条母单还没有子单</td></tr>';
+        const orderIds = kids.map((c) => c.order).filter((id) => id && id !== '—');
+        const relatedOrders = liveOrders.filter((o) => orderIds.includes(o.id) || o.source && kids.some((c) => c.id === o.source));
+        const relatedFills = fills.filter((f) => f.parent === p.id || orderIds.includes(f.order));
+        const orderRows = relatedOrders.map((o) => '<tr><td class="num">' + esc(o.time) + '</td><td class="num">' + esc(o.id) + '</td><td class="num">' + esc(o.contract) + '</td><td class="num">' + esc(o.source) + '</td><td>' + esc(o.side) + '</td><td class="num">' + esc(o.price) + '</td><td class="num">' + o.qty.toLocaleString('zh-CN') + '</td><td>' + flowState(o.state) + '</td></tr>').join('') || '<tr><td colspan="8" class="empty">还没有委托。待报出的子单不会出现在这里。</td></tr>';
+        const fillRows = relatedFills.map((f) => '<tr><td class="num">' + esc(f.time) + '</td><td class="num">' + esc(f.id) + '</td><td class="num">' + esc(f.order) + '</td><td class="num">' + esc(f.price) + '</td><td class="num">' + f.qty.toLocaleString('zh-CN') + '</td><td class="num">' + money(f.price, f.qty) + '</td></tr>').join('') || '<tr><td colspan="6" class="empty">还没有成交回报</td></tr>';
+        const detail = '<div class="expand-block"><div><h3>子单 <span>' + kids.length + ' 笔 · 已委托 ' + sent + '</span></h3><div class="table-wrap"><table class="data-table"><thead><tr><th>子单</th><th>价格</th><th>数量</th><th>已成</th><th>委托号</th><th>合同号</th><th>状态</th><th>报出</th></tr></thead><tbody>' + kidRows + '</tbody></table></div></div><div><h3>委托 <span>' + relatedOrders.length + ' 笔</span></h3><div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>委托号</th><th>合同号</th><th>来源子单</th><th>方向</th><th>价格</th><th>数量</th><th>状态</th></tr></thead><tbody>' + orderRows + '</tbody></table></div></div><div><h3>成交 <span>' + relatedFills.length + ' 笔 · 已成 ' + relatedFills.reduce((n, f) => n + f.qty, 0).toLocaleString('zh-CN') + '</span></h3><div class="table-wrap"><table class="data-table"><thead><tr><th>时间</th><th>成交编号</th><th>委托号</th><th>价格</th><th>数量</th><th>金额</th></tr></thead><tbody>' + fillRows + '</tbody></table></div></div></div>';
+        return '<tr><td class="num">' + esc(p.id) + '</td><td>' + esc(p.symbol) + ' · ' + esc(p.name) + '</td><td>' + esc(p.side) + ' <span class="tag">' + esc(p.biz) + '</span></td><td class="num">' + esc(p.account) + '</td><td class="num">' + esc(p.submitted || '—') + '</td><td class="num">' + kids.length + ' 笔 · 已委托 ' + sent + '</td><td class="num">' + p.filled.toLocaleString('zh-CN') + ' / ' + p.qty.toLocaleString('zh-CN') + '</td><td>' + flowState(p.state) + '</td><td><button class="text-button" type="button" data-expand="' + esc(p.id) + '">' + (open ? '收起' : '明细') + '</button></td></tr>' + (open ? '<tr class="expand-row" data-kids="' + esc(p.id) + '"><td colspan="9">' + detail + '</td></tr>' : '');
+      }).join('') || '<tr><td colspan="9" class="empty">没有符合条件的母单</td></tr>';
+      const sent = document.getElementById('cfSent').value;
+      const ckey = document.getElementById('cfKey').value.trim();
+      const kids = childOrders.filter((c) => {
+        if (childFocus && c.parent !== childFocus) return false;
+        if (sent === 'sent' && !childSent(c)) return false;
+        if (sent === 'pending' && childSent(c)) return false;
+        return !ckey || (c.id + c.parent + c.order + c.contract).includes(ckey);
+      });
+      document.getElementById('childHint').textContent = childFocus ? '只看母单 ' + childFocus + ' 的 ' + kids.length + ' 笔子单，已委托 ' + kids.filter(childSent).length + ' 笔' : '已委托 ' + sentKids.length + ' 笔，待报出 ' + pendingKids.length + ' 笔，按母单分组。';
+      const groups = [];
+      kids.forEach((c) => { let g = groups.find((x) => x.id === c.parent); if (!g) { g = { id: c.parent, rows: [] }; groups.push(g); } g.rows.push(c); });
+      document.getElementById('flowChildRows').innerHTML = groups.map((g) => {
+        const p = parents.find((x) => x.id === g.id);
+        const head = '<tr><td colspan="10"><strong class="num">' + esc(g.id) + '</strong> · ' + esc(p ? p.symbol + ' ' + p.name : '') + ' · ' + esc(p ? p.state : '') + ' · 子单 ' + g.rows.length + ' 笔，已成 ' + g.rows.reduce((n, c) => n + c.filled, 0).toLocaleString('zh-CN') + '</td></tr>';
+        return head + g.rows.map((c) => '<tr><td class="num">' + esc(c.id) + '</td><td class="num">' + esc(c.parent) + '</td><td class="num">' + esc(c.symbol) + '</td><td class="num">' + esc(c.price) + '</td><td class="num">' + c.qty.toLocaleString('zh-CN') + '</td><td class="num">' + c.filled.toLocaleString('zh-CN') + '</td><td class="num">' + esc(c.order) + '</td><td class="num">' + esc(c.contract) + '</td><td>' + flowState(c.state) + '</td><td class="num">' + esc(c.time) + '</td></tr>').join('');
+      }).join('') || '<tr><td colspan="10" class="empty">没有符合条件的子单</td></tr>';
+      document.getElementById('flowOrderRows').innerHTML = liveOrders.map((o) => '<tr><td class="num">' + esc(o.time) + '</td><td class="num">' + esc(o.id) + '</td><td class="num">' + esc(o.contract) + '</td><td class="num">' + esc(o.source) + '</td><td>' + esc(o.symbol) + ' · ' + esc(o.name) + '</td><td>' + esc(o.side) + '</td><td class="num">' + esc(o.price) + '</td><td class="num">' + o.qty.toLocaleString('zh-CN') + '</td><td>' + flowState(o.state) + '</td></tr>').join('');
+      document.getElementById('flowFillRows').innerHTML = fills.map((f) => '<tr><td class="num">' + esc(f.time) + '</td><td class="num">' + esc(f.id) + '</td><td class="num">' + esc(f.order) + '</td><td class="num">' + esc(f.parent) + '</td><td class="num">' + esc(f.symbol) + '</td><td class="num">' + esc(f.price) + '</td><td class="num">' + f.qty.toLocaleString('zh-CN') + '</td><td class="num">' + money(f.price, f.qty) + '</td></tr>').join('');
+    }
+    function renderOrders() {
+      const queue = document.getElementById('orderQueue');
+      const flowOn = document.getElementById('flowOrder').checked;
+      const waiting = orders.filter((o) => o.state === '待审');
+      document.getElementById('pendingOrders').textContent = flowOn ? waiting.length + ' 笔待审' : '审批未开启';
+      if (!queue) return;
+      queue.innerHTML = !flowOn ? '<p class="tiny">母单超限审批未开启。开启并保存后，下列母单才进入待审。</p>' : (waiting.length ? '<div class="table-wrap"><table class="data-table"><thead><tr><th>母单</th><th>产品</th><th>原因</th><th></th></tr></thead><tbody>' + waiting.map((o) => '<tr><td class="num">' + esc(o.id) + '</td><td>' + esc(o.product) + ' · ' + esc(o.account) + '</td><td>' + esc(o.reason) + '</td><td class="inline"><button class="text-button" type="button" data-order="pass" data-oid="' + esc(o.id) + '">通过</button><button class="text-button" type="button" data-order="reject" data-oid="' + esc(o.id) + '">驳回</button></td></tr>').join('') + '</tbody></table></div>' : '<p class="empty">当前没有待审母单</p>');
+    }
+    function writeAudit(action, target, result, before, after) {
+      auditLog.unshift({ time: nowStamp(), user: me(), role: roleOf() === 'risk' ? '风控岗' : '管理员', ip: roleOf() === 'risk' ? '10.1.2.3' : '10.1.2.4', action, target, result, before: before || '—', after: after || '—' });
+      applyAuditFilter();
+    }
+    function applyAuditFilter() {
+      const u = document.getElementById('fUser').value;
+      const r = document.getElementById('fRole').value;
+      const t = document.getElementById('fType').value;
+      const k = document.getElementById('fKey').value.trim();
+      const from = document.getElementById('fFrom').value || '00:00';
+      const to = document.getElementById('fTo').value || '23:59';
+      auditView = auditLog.filter((a) => {
+        const hm = a.time.slice(0, 5);
+        return (!u || a.user === u) && (!r || a.role === r) && (!t || a.action === t) && (!k || (a.target + a.action).includes(k)) && hm >= from && hm <= to;
+      });
+      renderAudit();
+    }
+    function renderSystem() {
+      const bad = services.filter((s) => s.state !== '运行');
+      const cards = [
+        { label: '进程', value: services.filter((s) => s.state === '运行').length + '/' + services.length, foot: bad.length ? bad.map((s) => s.inst).join(' · ') : '全部运行', cls: bad.length ? 'is-alert' : '' },
+        { label: '主机', value: String(hosts.length), foot: 'app-01 / app-02', cls: '' },
+        { label: '降级', value: String(bad.length), foot: bad.length ? '可隔离，不重启主机' : '无降级实例', cls: bad.length ? 'is-alert' : '' }
+      ];
+      document.getElementById('systemMetrics').innerHTML = cards.map((c) => '<article class="metric ' + c.cls + '"><div class="metric-top"><span>' + esc(c.label) + '</span></div><h2 class="num">' + esc(c.value) + '</h2><div class="metric-foot"><span>' + esc(c.foot) + '</span></div></article>').join('');
+      document.getElementById('serviceMeta').textContent = bad.length ? bad.length + ' 个实例非运行' : '全部实例运行';
+      document.getElementById('serviceRows').innerHTML = services.map((s, i) => {
+        const cls = s.state === '运行' ? 'ok' : s.state === '已隔离' ? 'danger' : 'warn';
+        const act = (s.state === '运行' ? '' : '<button class="text-button" type="button" data-isolate="' + i + '">' + (s.state === '已隔离' ? '恢复接入' : '隔离') + '</button>') + '<button class="text-button" type="button" data-log="' + i + '">日志</button>';
+        return '<tr><td>' + esc(s.name) + '</td><td class="num">' + esc(s.inst) + '</td><td class="num">' + esc(s.host) + '</td><td><span class="status ' + cls + '"><i class="dot"></i>' + esc(s.state) + '</span></td><td class="num">' + esc(s.cpu) + '</td><td class="num">' + esc(s.mem) + '</td><td>' + esc(s.up) + '</td><td class="inline">' + act + '</td></tr>';
+      }).join('');
+      document.getElementById('hostRows').innerHTML = hosts.map((h) => '<tr><td class="num">' + esc(h.name) + '</td><td>' + esc(h.role) + '</td><td class="num">' + esc(h.load) + '</td><td class="num">' + esc(h.mem) + '</td><td class="num">' + esc(h.disk) + '</td><td>' + esc(h.up) + '</td></tr>').join('');
+      if (logInst) paintLogs();
+    }
+    function paintLogs() {
+      const s = services.find((x) => x.inst === logInst);
+      const box = document.getElementById('logLines');
+      if (!s) { box.innerHTML = '<p class="empty">实例不存在</p>'; return; }
+      document.getElementById('logTitle').textContent = s.inst + ' 日志';
+      document.getElementById('logSub').textContent = s.name + ' · ' + s.host + ' · ' + s.state;
+      const lines = (processLogs[s.inst] || []).filter((l) => !logLevel || l[1] === logLevel);
+      box.innerHTML = lines.map((l) => '<div class="log-line ' + l[1].toLowerCase() + '"><time>' + esc(l[0]) + '</time><span class="lv">' + esc(l[1]) + '</span><span>' + esc(l[2]) + '</span></div>').join('') || '<p class="empty">该级别下没有日志</p>';
+    }
+    function openLogs(inst) {
+      logInst = inst;
+      document.getElementById('logDrawer').classList.add('open');
+      document.getElementById('logBackdrop').classList.add('open');
+      paintLogs();
+    }
+    function closeLogs() {
+      logInst = null;
+      document.getElementById('logDrawer').classList.remove('open');
+      document.getElementById('logBackdrop').classList.remove('open');
+    }
+    function renderQuotes() {
+      const active = quotes.find((q) => q.active) || quotes[0];
+      const chip = document.getElementById('quoteState');
+      const stale = active.state !== '在线';
+      chip.className = 'status ' + (stale ? 'warn' : 'ok');
+      chip.innerHTML = '<i class="dot' + (stale ? '' : ' pulse') + '"></i>' + esc(active.name) + (stale ? ' 静止' : ' 在线');
+      document.getElementById('quoteMeta').textContent = '当前使用 ' + active.name + ' · 延迟 ' + active.lag;
+      const admin = roleOf() === 'admin';
+      document.getElementById('quoteRows').innerHTML = quotes.map((q, i) => {
+        const cls = q.state === '在线' ? 'ok' : q.state === '静止' ? 'warn' : 'ok';
+        const act = admin && !q.active ? '<button class="text-button" type="button" data-quote="' + i + '">切为主源</button>' : (q.active ? '使用中' : '');
+        return '<tr><td>' + esc(q.name) + '</td><td>' + (q.active ? '主' : '备') + '</td><td class="num">' + esc(q.lag) + '</td><td class="num">' + esc(q.tick) + '</td><td><span class="status ' + cls + '"><i class="dot"></i>' + esc(q.state) + '</span></td><td>' + act + '</td></tr>';
+      }).join('');
+      document.getElementById('quoteWatch').innerHTML = '<div class="kv"><span>静止规则</span><b>主源 15 秒无更新</b><span>当前主源</span><b>' + esc(active.name) + '</b><span>最近 tick</span><b class="num">' + esc(active.tick) + '</b><span>对照告警线</span><b>300 ms</b></div><p class="tiny">' + (admin ? '切换主源会立即改写系统参数里的行情源，并留下审计。' : '风控岗只读。切换请由管理员操作。') + '</p>';
+    }
+    function renderConfig() {
+      const failed = dispatches.filter((d) => d.state === '失败');
+      const cards = [
+        { label: '生效版本', value: (versions.find((v) => v.state === '生效中') || versions[0]).id, foot: '交易核心订阅中' },
+        { label: '最近耗时', value: '1.8s', foot: '目标 ≤ 5 秒' },
+        { label: '失败', value: String(failed.length), foot: failed.length ? '可重试，不绕过复核' : '无失败下发', cls: failed.length ? 'is-alert' : '' }
+      ];
+      document.getElementById('configMetrics').innerHTML = cards.map((c) => '<article class="metric ' + (c.cls || '') + '"><div class="metric-top"><span>' + esc(c.label) + '</span></div><h2 class="num">' + esc(c.value) + '</h2><div class="metric-foot"><span>' + esc(c.foot) + '</span></div></article>').join('');
+      document.getElementById('configRows').innerHTML = dispatches.map((d, i) => {
+        const cls = d.state === '已生效' ? 'ok' : 'danger';
+        const act = d.state === '失败' ? '<button class="text-button" type="button" data-retry="' + i + '">重试</button>' : '';
+        return '<tr><td class="num">' + esc(d.time) + '</td><td>' + esc(d.name) + '</td><td class="num">' + esc(d.ver) + '</td><td>' + esc(d.target) + '</td><td class="num">' + esc(d.cost) + '</td><td><span class="status ' + cls + '"><i class="dot"></i>' + esc(d.state) + '</span></td><td>' + act + '</td></tr>';
+      }).join('');
+    }
+    function paint() { renderAccounts(); renderUsers(); renderCodes(); renderBlack(); renderVersions(); renderAlerts(); renderTemplates(); renderEngine(); renderSystem(); renderQuotes(); renderConfig(); renderOrders(); renderCalendar(); applyAuditFilter(); }
+
+    function go(view, sub) {
+      if (view === 'monitor') view = sub === 'mon-engine' ? 'engine' : sub === 'mon-push' ? 'push' : sub === 'mon-alerts' ? 'alerts' : 'broker';
+      if (!ACL[view] || !ACL[view].includes(roleOf())) { showToast((names[view] || view) + '不对当前角色开放'); return; }
+      document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + view));
+      document.querySelectorAll('.nav-item').forEach((n) => n.classList.toggle('active', n.dataset.view === view));
+      document.getElementById('crumb').textContent = names[view];
+      const mobile = document.getElementById('mobileNav');
+      if (mobile && mobile.value !== view) mobile.value = view;
+      if (sub && document.getElementById(sub)) { const btn = document.querySelector('#view-' + view + ' [data-pane-target="' + sub + '"]'); if (btn) btn.click(); }
+      localStorage.setItem('lumin-last-view', view);
+    }
+    function applyRole() {
+      const role = roleOf();
+      document.querySelectorAll('.nav-item').forEach((n) => { n.hidden = !ACL[n.dataset.view].includes(role); });
+      const mobile = document.getElementById('mobileNav');
+      const current = document.querySelector('.nav-item.active')?.dataset.view || 'dashboard';
+      mobile.innerHTML = [...document.querySelectorAll('.nav-item')].filter((n) => !n.hidden).map((n) => '<option value="' + n.dataset.view + '">' + names[n.dataset.view] + '</option>').join('');
+      mobile.value = current;
+      document.querySelectorAll('.nav-group').forEach((g) => { const items = [...g.querySelectorAll('.nav-item')]; if (items.length) g.hidden = items.every((i) => i.hidden); });
+      const risk = role === 'risk';
+      document.getElementById('avatar').textContent = risk ? 'ZW' : 'WM';
+      document.getElementById('userName').textContent = risk ? 'zhangwei' : 'wangmin';
+      const currentView = document.querySelector('.view.active')?.id.replace('view-', '') || 'dashboard';
+      if (!ACL[currentView].includes(role)) go('dashboard');
+    }
+    function openReview(job) {
+      reviewJob = job;
+      document.getElementById('modalTitle').textContent = job.title;
+      document.getElementById('reviewSummary').textContent = job.summary;
+      document.getElementById('confirmReview').textContent = job.confirm || '提交复核';
+      document.getElementById('reviewer').value = '';
+      document.getElementById('password').value = '';
+      document.getElementById('reviewError').textContent = '';
+      document.getElementById('modal').classList.add('open');
+    }
+    function closeReview() { document.getElementById('modal').classList.remove('open'); reviewJob = null; }
+    function setStop(on) {
+      globalStop = on;
+      document.getElementById('stopBanner').hidden = !on;
+      document.getElementById('runBadge').className = 'security-badge' + (on ? '' : '');
+      document.getElementById('runBadge').innerHTML = on ? '<i class="dot"></i>紧急停止' : '<i class="dot pulse"></i>正常运行';
+      if (on) document.getElementById('runBadge').style.background = 'var(--danger-soft)'; else document.getElementById('runBadge').style.background = '';
+      const chip = document.getElementById('emergencyState');
+      chip.className = 'status ' + (on ? 'danger' : 'ok');
+      chip.innerHTML = '<i class="dot"></i>' + (on ? '已全局停止' : '正常运行');
+      document.getElementById('pageStop').textContent = on ? '申请恢复运行' : '停止全部母单与委托';
+      document.getElementById('emergencyBtn').textContent = on ? '申请恢复' : '紧急停止';
+    }
+
+    document.getElementById('roleSelect').addEventListener('change', () => { applyRole(); showToast('已切换为' + (roleOf() === 'risk' ? '风控岗 zhangwei' : '管理员 wangmin')); });
+    document.getElementById('mobileNav').addEventListener('change', (e) => go(e.target.value));
+    document.querySelectorAll('.nav-item').forEach((n) => n.addEventListener('click', () => go(n.dataset.view)));
+    document.body.addEventListener('click', (e) => {
+      const goBtn = e.target.closest('[data-go]');
+      if (goBtn) go(goBtn.dataset.go, goBtn.dataset.sub);
+      const pick = e.target.closest('[data-pick]');
+      if (pick) { selected = pick.dataset.pick; if (goBtn) return; renderDetail(); }
+      const jump = e.target.closest('[data-pane-jump]');
+      if (jump) { const btn = document.querySelector('[data-pane-target="' + jump.dataset.paneJump + '"]'); if (btn) btn.click(); }
+      const sub = e.target.closest('.sub-btn');
+      if (sub) { const wrap = sub.parentElement.parentElement; sub.parentElement.querySelectorAll('.sub-btn').forEach((b) => b.classList.toggle('active', b === sub)); wrap.querySelectorAll(':scope > .pane').forEach((p) => p.classList.toggle('active', p.id === sub.dataset.paneTarget)); }
+      const use = e.target.closest('[data-use]');
+      if (use) { wizBroker = use.dataset.use; openWizard(); }
+      const saveTpl = e.target.closest('[data-save-tpl]');
+      if (saveTpl) { const t = templates[Number(saveTpl.dataset.saveTpl)]; const input = document.getElementById('tplFront' + saveTpl.dataset.saveTpl); const before = t.front || '未填写'; t.front = input.value.trim(); writeAudit('保存柜台模板', t.name, '已生效', before, t.front || '未填写'); showToast(t.name + ' 已保存'); }
+      const eng = e.target.closest('[data-engine]');
+      if (eng) { const item = engines[Number(eng.dataset.engine)]; const before = item.state; item.state = item.state === '运行' ? '暂停' : '运行'; if (item.state === '暂停') parents.filter((p) => p.engine === item.id && (p.state === '执行中' || p.state === '已提交')).forEach((p) => { p.state = '已暂停'; }); writeAudit(item.state === '暂停' ? '暂停执行器' : '恢复执行器', '执行器 ' + item.id, '已生效', before, item.state); renderEngine(); showToast('执行器 ' + item.id + ' 已' + item.state); }
+      const parentJump = e.target.closest('[data-parent]');
+      if (parentJump) { childFocus = parentJump.dataset.parent; renderFlow(); const btn = document.querySelector('#view-flow [data-pane-target="flow-children"]'); if (btn) btn.click(); }
+      const expand = e.target.closest('[data-expand]');
+      if (expand) { const id = expand.dataset.expand; openParents[id] = !openParents[id]; renderFlow(); }
+      const alertBtn = e.target.closest('[data-alert]');
+      if (alertBtn) { const a = alerts[Number(alertBtn.dataset.i)]; if (!a) return; if (alertBtn.dataset.alert === 'read') { const prev = a.state; a.state = '已读'; writeAudit('告警已读', a.title, '已读', prev, '已读'); } if (alertBtn.dataset.alert === 'claim') { a.state = '已认领'; writeAudit('认领告警', a.title, '已认领', '待认领', '已认领 ' + me()); } if (alertBtn.dataset.alert === 'done') { const note = window.prompt('处理记录'); if (!note) return; a.state = '已处理'; a.note = note; writeAudit('处理告警', a.title, '已处理', '处理前', note); } renderAlerts(); showToast('告警状态已更新'); }
+      const ver = e.target.closest('[data-ver]');
+      if (ver) reviewVersion(ver.dataset.ver, ver.dataset.id);
+      const thaw = e.target.closest('[data-thaw]');
+      if (thaw) thawAccount(thaw.dataset.thaw);
+      const kick = e.target.closest('[data-kick]');
+      if (kick) { const u = users.find((x) => x.id === kick.dataset.kick); if (u.id === me()) return showToast('不能强制下线当前登录账号'); u.session = '已下线'; writeAudit('强制下线', u.id, '已生效', '在线', '已下线'); renderUsers(); showToast(u.id + ' 已强制下线'); }
+      const totp = e.target.closest('[data-totp]');
+      if (totp) { const u = users.find((x) => x.id === totp.dataset.totp); u.totp = '待重新绑定'; writeAudit('重置动态口令', u.id, '已生效', '已启用', '待重新绑定'); renderUsers(); showToast(u.id + ' 的动态口令已重置'); }
+      const code = e.target.closest('[data-code]');
+      if (code) { const c = codes.splice(Number(code.dataset.code), 1)[0]; writeAudit('移除代码矫正', c.symbol, '已生效', c.state, '已移除'); renderCodes(); }
+      const black = e.target.closest('[data-black]');
+      if (black) { const b = blacklist.splice(Number(black.dataset.black), 1)[0]; writeAudit('移出禁买名单', b.code, '已生效', b.why, '已移除'); renderBlack(); }
+      const logBtn = e.target.closest('[data-log]');
+      if (logBtn) { const s = services[Number(logBtn.dataset.log)]; if (s) openLogs(s.inst); }
+      const iso = e.target.closest('[data-isolate]');
+      if (iso) {
+        const s = services[Number(iso.dataset.isolate)];
+        const before = s.state;
+        s.state = s.state === '已隔离' ? '运行' : '已隔离';
+        writeAudit(s.state === '已隔离' ? '隔离实例' : '恢复实例', s.inst, '已生效', before, s.state);
+        renderSystem();
+        showToast(s.inst + ' 已' + (s.state === '已隔离' ? '隔离' : '恢复'));
+      }
+      const qbtn = e.target.closest('[data-quote]');
+      if (qbtn) {
+        if (roleOf() !== 'admin') return showToast('行情源仅管理员可切换');
+        const next = quotes[Number(qbtn.dataset.quote)];
+        const prev = quotes.find((q) => q.active);
+        quotes.forEach((q) => { q.active = q === next; q.role = q === next ? '主' : '备'; if (q !== next && q.state === '在线') q.state = '待命'; });
+        next.state = '在线';
+        const src = document.getElementById('marketSrc');
+        if ([...src.options].some((o) => o.value === next.name || o.text === next.name)) src.value = next.name;
+        writeAudit('切换行情源', next.name, '已生效', prev ? prev.name : '—', next.name);
+        renderQuotes();
+        showToast('已切换到 ' + next.name);
+      }
+      const sess = e.target.closest('[data-session]');
+      if (sess) {
+        const s = sessions[Number(sess.dataset.session)];
+        if (!s || s.state === '已断开') return;
+        s.state = '已断开';
+        writeAudit('断开会话', s.id, '已生效', s.user + ' · ' + s.gw, '已断开');
+        renderEngine();
+        showToast(s.id + ' 已断开');
+      }
+      const ord = e.target.closest('[data-order]');
+      if (ord) {
+        if (!document.getElementById('flowOrder').checked) return showToast('请先开启母单超限审批');
+        const o = orders.find((x) => x.id === ord.dataset.oid);
+        if (!o || o.state !== '待审') return;
+        const pass = ord.dataset.order === 'pass';
+        o.state = pass ? '已通过' : '已驳回';
+        writeAudit(pass ? '通过母单' : '驳回母单', o.id, o.state, o.reason, o.state + ' · ' + me());
+        const done = orders.filter((x) => x.state === '已通过').length;
+        const rejected = orders.filter((x) => x.state === '已驳回').length;
+        document.getElementById('reviewedOrders').textContent = (3 + done) + ' 笔通过 · ' + (1 + rejected) + ' 笔驳回';
+        renderOrders();
+        showToast(o.id + ' ' + o.state);
+      }
+      const retry = e.target.closest('[data-retry]');
+      if (retry) {
+        const d = dispatches[Number(retry.dataset.retry)];
+        d.state = '已生效';
+        d.cost = '1.2s';
+        d.time = nowStamp();
+        writeAudit('重试配置下发', d.name, '已生效', '失败', d.ver + ' → ' + d.target);
+        renderConfig();
+        showToast(d.name + ' 已重新下发');
+      }
+    });
+
+    function reviewVersion(kind, id) {
+      const v = versions.find((x) => x.id === id);
+      const title = kind === 'pass' ? '复核通过阈值' : kind === 'reject' ? '驳回阈值版本' : '回滚阈值';
+      openReview({ title, summary: title + ' ' + id + '。请另一位风控岗复核，例如 lina；管理员不能复核。', mode: 'other-risk', confirm: '确认', onOk: (reviewer) => {
+        if (kind === 'reject') { v.state = '已驳回'; writeAudit('驳回阈值', id, '已驳回', '待复核', '驳回人 ' + reviewer); }
+        else { versions.forEach((x) => { if (x.state === '生效中') x.state = '已归档'; }); v.state = '生效中'; writeAudit(kind === 'pass' ? '复核通过阈值' : '回滚阈值', id, '已生效', '待复核/归档', '生效中'); }
+        renderVersions(); showToast(id + ' 已更新');
+      } });
+    }
+    function thawAccount(id) {
+      openReview({ title: '解冻资金账户', summary: '解冻 ' + id + ' 会恢复柜台连接。请管理员 wangmin 复核。', mode: 'cross', confirm: '确认解冻', onOk: () => { const a = accounts.find((x) => x.id === id); a.status = 'ok'; a.text = '正常'; a.hb = 80; a.beat = '40ms'; writeAudit('解冻账户', id, '已复核', '已冻结', '通道启用'); renderAccounts(); showToast(id + ' 已解冻'); } });
+    }
+    document.getElementById('accountSearch').addEventListener('input', renderAccounts);
+    document.getElementById('refreshBtn').addEventListener('click', () => showToast('快照仍为文档时间 2026-10-12 10:32:14'));
+    document.getElementById('refreshSystem').addEventListener('click', () => { renderSystem(); showToast('服务与主机快照已刷新，仍为 10:32'); });
+    document.getElementById('closeLog').addEventListener('click', closeLogs);
+    document.getElementById('logBackdrop').addEventListener('click', closeLogs);
+    document.getElementById('logFilters').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-lv]');
+      if (!b) return;
+      logLevel = b.dataset.lv;
+      [...document.querySelectorAll('#logFilters button')].forEach((n) => n.classList.toggle('on', n === b));
+      if (logInst) paintLogs();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && logInst) closeLogs(); });
+    document.getElementById('toggleProduct').addEventListener('click', () => { const f = document.getElementById('productForm'); f.hidden = !f.hidden; });
+    document.getElementById('productForm').addEventListener('submit', (e) => { e.preventDefault(); const name = document.getElementById('productName').value.trim(); if (!name) return; if (products.some((p) => p.name === name)) return showToast('产品已存在'); const type = document.getElementById('productType').value; products.push({ name, type, nav: '—' }); fillProducts(); document.getElementById('productName').value = ''; writeAudit('新建产品', name, '已生效', '—', type + ' · 未绑定资金账户'); renderAccounts(); showToast('已创建产品 ' + name); });
+    document.getElementById('toggleUser').addEventListener('click', () => { const f = document.getElementById('userForm'); f.hidden = !f.hidden; });
+    document.getElementById('userForm').addEventListener('submit', (e) => { e.preventDefault(); const id = document.getElementById('newUserId').value.trim(); if (!id) return; if (users.some((u) => u.id === id)) return showToast('账号已存在'); const roleKey = document.getElementById('newUserRole').value; users.push({ id, role: roleKey === 'admin' ? '管理员' : '风控岗', roleKey, totp: '待绑定', session: '未登录', ip: '—', pwd: '首次登录须更换' }); document.getElementById('newUserId').value = ''; e.target.hidden = true; writeAudit('新建用户', id, '已生效', '—', roleKey); renderUsers(); showToast('已创建 ' + id); });
+    document.getElementById('bulkUsers').addEventListener('click', () => openReview({ title: '批量导入用户', summary: '批量导入需另一角色在线确认。管理员发起时请填 zhangwei 或 lina。', mode: 'cross', confirm: '确认导入', onOk: () => { writeAudit('批量导入用户', '用户批次', '已复核', '—', '导入任务已受理'); showToast('批量导入已通过复核'); } }));
+    function renderCalendar() {
+      const day = document.getElementById('tradeDay').value;
+      const hit = calendar.find((c) => c.date === day);
+      document.getElementById('calendarHint').textContent = hit ? hit.date + ' 为' + hit.kind + '。' + hit.note + '。' : day + ' 不在近端日历中，保存前请先登记。';
+      document.getElementById('calendarMeta').textContent = calendar.filter((c) => c.kind === '交易日').length + ' 个交易日 · ' + calendar.filter((c) => c.kind === '休市').length + ' 个休市';
+      document.getElementById('calendarRows').innerHTML = calendar.map((c, i) => '<tr><td class="num">' + esc(c.date) + '</td><td>' + esc(c.kind) + '</td><td>' + esc(c.note) + '</td><td><button class="text-button" type="button" data-cal="' + i + '">' + (c.kind === '交易日' ? '标为休市' : '标为交易日') + '</button></td></tr>').join('');
+    }
+    document.getElementById('settingsForm').addEventListener('submit', (e) => { e.preventDefault(); const day = document.getElementById('tradeDay').value; if (!calendar.some((c) => c.date === day)) return showToast('当前交易日不在日历中'); writeAudit('保存系统参数', '行情源/推送/日历', '已生效', '告警线 300ms', '行情源 ' + document.getElementById('marketSrc').value + '，告警线 ' + document.getElementById('lagLine').value + 'ms，交易日 ' + day); renderCalendar(); showToast('系统参数已保存并留痕'); });
+    document.getElementById('tradeDay').addEventListener('change', renderCalendar);
+    document.getElementById('calendarRows').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cal]');
+      if (!btn) return;
+      const c = calendar[Number(btn.dataset.cal)];
+      const before = c.kind;
+      c.kind = c.kind === '交易日' ? '休市' : '交易日';
+      writeAudit('调整交易日历', c.date, '已生效', before, c.kind);
+      renderCalendar();
+      showToast(c.date + ' 已标为' + c.kind);
+    });
+    document.getElementById('codeForm').addEventListener('submit', (e) => { e.preventDefault(); const symbol = document.getElementById('codeSymbol').value.trim(); const state = document.getElementById('codeState').value; const name = document.getElementById('codeName').value.trim(); if (!symbol) return; if (codes.some((c) => c.symbol === symbol)) return showToast('该标的已在矫正表中'); codes.push({ symbol, state, name }); document.getElementById('codeSymbol').value = ''; document.getElementById('codeName').value = ''; writeAudit('代码表矫正', symbol, '草稿', '—', (name ? name + ' · ' : '') + state); renderCodes(); });
+    document.getElementById('publishCodes').addEventListener('click', () => {
+      if (!codes.length) return showToast('没有待发布的矫正');
+      const before = codePublished;
+      codePublished = 'codes-20261012-' + String(codes.length).padStart(2, '0');
+      dispatches.unshift({ time: nowStamp(), name: '代码表', ver: codePublished, target: '交易核心', cost: '0.9s', state: '已生效' });
+      writeAudit('发布代码表', codePublished, '已生效', before, codes.map((c) => c.symbol + ' ' + c.state).join('、'));
+      renderCodes(); renderConfig(); showToast(codePublished + ' 已下发');
+    });
+    document.getElementById('blackForm').addEventListener('submit', (e) => { e.preventDefault(); const code = document.getElementById('blackCode').value.trim(); const why = document.getElementById('blackWhy').value.trim(); if (!code || !why) return; blacklist.push({ code, why }); document.getElementById('blackCode').value = ''; document.getElementById('blackWhy').value = ''; writeAudit('加入禁买名单', code, '已生效', '—', why); renderBlack(); });
+    document.getElementById('syncPool').addEventListener('click', () => { document.getElementById('syncMeta').textContent = '上次同步 2026-10-12 10:32:14 · 在池 186 只'; writeAudit('同步两融标的池', '标的池', '已下发', '10-12 08:30', '10-12 10:32 · 186 只'); showToast('两融标的池已手动同步'); });
+    document.getElementById('pauseEngine').addEventListener('click', () => { const target = engines.find((e) => e.state === '运行'); if (!target) return showToast('没有运行中的执行器'); target.state = '暂停'; parents.filter((p) => p.engine === target.id && p.state === '执行中').forEach((p) => { p.state = '已暂停'; }); writeAudit('暂停执行器', '执行器 ' + target.id, '已生效', '运行', '暂停'); renderEngine(); showToast('已暂停执行器 ' + target.id); });
+    document.getElementById('parentFilter').addEventListener('submit', (e) => { e.preventDefault(); renderFlow(); });
+    document.getElementById('childFilter').addEventListener('submit', (e) => { e.preventDefault(); renderFlow(); });
+    document.getElementById('clearChild').addEventListener('click', () => { childFocus = ''; document.getElementById('cfSent').value = ''; document.getElementById('cfKey').value = ''; renderFlow(); });
+    document.getElementById('saveFlow').addEventListener('click', () => { const on = document.getElementById('flowOrder').checked; writeAudit('保存审批流', '审批人映射', '已生效', '阈值复核强制开启', '母单审批 ' + (on ? '开启' : '关闭') + '，审批人 ' + document.getElementById('flowWho').value); renderOrders(); showToast(on ? '审批已开启，待审母单可处理' : '审批映射已保存'); });
+    document.getElementById('saveRules').addEventListener('click', () => {
+      if (roleOf() !== 'admin') return showToast('告警规则仅管理员可改');
+      document.querySelectorAll('[data-rule]').forEach((box) => { rules[Number(box.dataset.rule)].on = box.checked; });
+      document.querySelectorAll('[data-rule-line]').forEach((input) => { const v = input.value.trim(); if (v) rules[Number(input.dataset.ruleLine)].line = v; });
+      const lag = rules.find((r) => r.name === '推送延迟 P99');
+      if (lag) document.getElementById('lagLine').value = lag.line;
+      writeAudit('保存告警规则', '告警中心', '已生效', '四条规则', rules.map((r) => r.name + ' ' + r.line + r.unit + (r.on ? '开' : '关')).join(' / '));
+      renderEngine(); showToast('告警规则已保存');
+    });
+    document.getElementById('submitGates').addEventListener('click', () => {
+      const n = versions.length + 1;
+      const id = 'v20261012-' + String(n).padStart(2, '0');
+      const scope = document.getElementById('gScope').value;
+      openReview({ title: '提交风控阈值', summary: '将生成 ' + id + '，适用范围「' + scope + '」。请另一位风控岗复核，例如 lina。', mode: 'other-risk', confirm: '提交复核', onOk: (reviewer) => { versions.unshift({ id, state: '待复核', scope }); writeAudit('阈值提审', id, '待复核', '生效版本保持不变', '提审人 ' + me() + '，待 ' + reviewer + ' 复核'); renderVersions(); showToast(id + ' 已提审，尚未生效'); } });
+    });
+    function askStop() {
+      if (roleOf() !== 'risk') { showToast('仅风控岗可发起全局紧急停止'); return; }
+      if (!globalStop) openReview({ title: '全局紧急停止', summary: '停止全部母单与委托，并在交易终端显示全站横幅。请管理员 wangmin 复核。', mode: 'cross', confirm: '确认停止', onOk: () => { setStop(true); writeAudit('全局紧急停止', '全部母单与委托', '已复核', '正常运行', '已停止'); showToast('全局紧急停止已生效'); } });
+      else openReview({ title: '恢复运行', summary: '恢复收单同样需要管理员 wangmin 复核。', mode: 'cross', confirm: '确认恢复', onOk: () => { setStop(false); writeAudit('恢复运行', '全部母单与委托', '已复核', '已停止', '正常运行'); showToast('已申请恢复运行'); } });
+    }
+    document.getElementById('emergencyBtn').addEventListener('click', askStop);
+    document.getElementById('pageStop').addEventListener('click', askStop);
+    document.getElementById('freezeForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const id = document.getElementById('freezeId').value;
+      const a = accounts.find((x) => x.id === id);
+      if (!a || a.status === 'frozen') return showToast('该账户已经冻结');
+      openReview({ title: '冻结资金账户', summary: '冻结 ' + id + '：停用柜台、撤销在场委托、暂停母单。请管理员 wangmin 复核。', mode: 'cross', confirm: '确认冻结', onOk: () => { a.status = 'frozen'; a.text = '已冻结'; a.hb = 0; a.beat = '—'; parents.filter((p) => p.account === id && (p.state === '执行中' || p.state === '已提交')).forEach((p) => { p.state = '已暂停'; }); writeAudit('冻结账户', id, '已复核', '三动作前', '停用柜台 + 撤单 + 暂停母单'); renderAccounts(); renderEngine(); showToast(id + ' 已冻结'); } });
+    });
+    document.getElementById('auditForm').addEventListener('submit', (e) => { e.preventDefault(); applyAuditFilter(); showToast('已按条件筛选'); });
+    document.getElementById('exportCsv').addEventListener('click', () => { writeAudit('导出 CSV', '审计查询', '已留痕', '筛选 ' + auditView.length + ' 条', '导出行为已记录'); showToast('导出已写入审计，未生成真实文件'); });
+    document.getElementById('auditRows').addEventListener('click', (e) => { const row = e.target.closest('[data-audit]'); if (!row) return; const diff = document.querySelector('[data-diff="' + row.dataset.audit + '"]'); if (diff) diff.hidden = !diff.hidden; });
+
+    document.getElementById('closeModal').onclick = closeReview;
+    document.getElementById('cancelModal').onclick = closeReview;
+    document.getElementById('modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeReview(); });
+    document.getElementById('confirmReview').onclick = () => {
+      if (!reviewJob) return;
+      const id = document.getElementById('reviewer').value.trim();
+      const pass = document.getElementById('password').value;
+      const reviewer = users.find((u) => u.id === id);
+      let err = '';
+      if (!id || !pass) err = '请填写复核人与密码';
+      else if (pass.length < 10) err = '复核密码至少 10 位';
+      else if (!reviewer) err = '复核账号不存在';
+      else if (reviewer.id === me()) err = '不能复核自己发起的操作';
+      else if (reviewJob.mode === 'cross' && reviewer.roleKey === roleOf()) err = '复核人必须是另一角色';
+      else if (reviewJob.mode === 'other-risk' && reviewer.roleKey !== 'risk') err = '阈值只能由另一位风控岗复核';
+      document.getElementById('reviewError').textContent = err;
+      if (err) return;
+      const job = reviewJob; closeReview(); job.onOk(id);
+    };
+
+    function fillProducts() { document.getElementById('wizProduct').innerHTML = products.map((p) => '<option value="' + esc(p.name) + '">' + esc(p.name) + ' · ' + esc(p.type) + '</option>').join(''); document.getElementById('gScope').innerHTML = '<option>全部产品</option>' + products.map((p) => '<option>' + esc(p.name) + '</option>').join(''); }
+    function openWizard() {
+      wizStep = 1; wizPassed = false;
+      document.getElementById('wizard').classList.add('open');
+      showWiz();
+      document.querySelectorAll('[data-broker]').forEach((b) => b.classList.toggle('on', b.dataset.broker === wizBroker));
+      document.getElementById('wizTemplate').value = wizBroker;
+      const tpl = templates.find((t) => t.type === wizBroker);
+      if (tpl && !document.getElementById('wizFront').value) document.getElementById('wizFront').value = tpl.front;
+    }
+    function showWiz() { document.querySelectorAll('[data-wiz]').forEach((n) => { n.hidden = n.dataset.wiz !== String(wizStep); }); document.getElementById('wizSteps').querySelectorAll('span').forEach((s, i) => s.classList.toggle('on', i + 1 === wizStep)); document.getElementById('wizPrev').hidden = wizStep === 1; document.getElementById('wizNext').textContent = wizStep === 4 ? '创建账户' : '下一步'; }
+    document.getElementById('openWizard').onclick = () => { wizBroker = 'LDP'; openWizard(); };
+    document.getElementById('wizClose').onclick = () => document.getElementById('wizard').classList.remove('open');
+    document.getElementById('wizard').addEventListener('click', (e) => { if (e.target.id === 'wizard') document.getElementById('wizard').classList.remove('open'); const b = e.target.closest('[data-broker]'); if (b) { wizBroker = b.dataset.broker; document.querySelectorAll('[data-broker]').forEach((x) => x.classList.toggle('on', x === b)); document.getElementById('wizTemplate').value = wizBroker; } });
+    document.getElementById('wizPrev').onclick = () => { wizStep = Math.max(1, wizStep - 1); showWiz(); };
+    document.getElementById('wizTest').onclick = () => { if (!document.getElementById('wizFront').value.trim()) { document.getElementById('wizTestOut').textContent = '请先填写前置地址'; wizPassed = false; return; } wizPassed = true; document.getElementById('wizTestOut').textContent = wizBroker + ' 连通性测试通过'; };
+    document.getElementById('wizNext').onclick = () => {
+      if (wizStep === 2 && !document.getElementById('wizAcct').value.trim()) return showToast('请填写资金账号');
+      if (wizStep === 3 && !wizPassed) return showToast('请先通过连通性测试');
+      if (wizStep < 4) { wizStep += 1; showWiz(); return; }
+      const id = document.getElementById('wizAcct').value.trim();
+      if (accounts.some((a) => a.id === id)) return showToast('资金账号已存在');
+      const perm = [document.getElementById('permSpot').checked && '现货', document.getElementById('permMargin').checked && '两融', document.getElementById('permFut').checked && '期货'].filter(Boolean).join(' + ');
+      if (!perm) return showToast('请选择交易权限');
+      const tpl = templates.find((t) => t.type === wizBroker);
+      accounts.push({ product: document.getElementById('wizProduct').value, id, broker: wizBroker, template: tpl ? tpl.name : wizBroker, front: document.getElementById('wizFront').value.trim(), brokerCode: document.getElementById('wizBroker').value.trim(), status: 'ok', text: '正常', beat: '—', hb: 70, reconnect: 0, perm, pair: '主', history: ['10:32 新建并通过连通性测试'] });
+      selected = id; writeAudit('新建资金账户', id, '已生效', '连通性测试通过', document.getElementById('wizProduct').value + ' / ' + perm); document.getElementById('wizard').classList.remove('open'); renderAccounts(); showToast('已创建资金账户 ' + id);
+    };
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeReview(); document.getElementById('wizard').classList.remove('open'); } });
+
+    fillProducts(); paint(); applyRole();
+    const last = localStorage.getItem('lumin-last-view');
+    if (last && ACL[last] && ACL[last].includes(roleOf())) go(last);
+  </script>
+</body>
+</html>
