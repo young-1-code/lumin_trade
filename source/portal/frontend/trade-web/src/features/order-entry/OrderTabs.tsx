@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Button, Empty, Tabs, message } from 'antd';
+import { Button, Empty, Radio, Tabs, message } from 'antd';
 import type { ColDef } from 'ag-grid-community';
 import { api } from '../../api';
 import { queryKeys, useFills, useOrders, usePositions } from '../../api/hooks';
@@ -140,6 +140,13 @@ const POSITION_COLUMNS: ColDef<Position>[] = [
   },
 ];
 
+/** 委托页工具条过滤：全部 / 未成（仍可撤）/ 废单（柜台拒绝）。 */
+type OrderFilter = 'all' | 'open' | 'rejected';
+
+const OPEN_STATUSES: OrderStatus[] = ['pending', 'submitted', 'partial'];
+
+const isOpenOrder = (order: Order): boolean => OPEN_STATUSES.includes(order.status);
+
 export default function OrderTabs() {
   const queryClient = useQueryClient();
   const acctId = useSessionStore((state) => state.acctId);
@@ -147,6 +154,46 @@ export default function OrderTabs() {
   const { data: fills = [] } = useFills(acctId);
   const { data: positionsData } = usePositions(acctId);
   const [selected, setSelected] = useState<Order[]>([]);
+  const [orderFilter, setOrderFilter] = useState<OrderFilter>('all');
+  const [checkedOrders, setCheckedOrders] = useState<Order[]>([]);
+
+  const visibleOrders = useMemo(() => {
+    if (orderFilter === 'open') {
+      return orders.filter(isOpenOrder);
+    }
+    if (orderFilter === 'rejected') {
+      return orders.filter((order) => order.status === 'rejected');
+    }
+    return orders;
+  }, [orders, orderFilter]);
+
+  const visibleOpen = useMemo(
+    () => visibleOrders.filter(isOpenOrder),
+    [visibleOrders],
+  );
+
+  const cancelBatch = async (ids: string[]) => {
+    if (ids.length === 0) {
+      return;
+    }
+    const idSet = new Set(ids);
+    try {
+      const result = await api.cancelBatch({ ids });
+      if (result.cancelled < ids.length) {
+        message.warning(`${ids.length - result.cancelled} 笔撤单失败，请刷新后重试`);
+      }
+      queryClient.setQueryData<Order[]>(queryKeys.orders('today', acctId), (old) =>
+        old?.map((order) =>
+          idSet.has(order.orderId) && isOpenOrder(order)
+            ? { ...order, status: 'cancelled' }
+            : { ...order },
+        ),
+      );
+    } catch {
+      message.error('撤单失败，请刷新后重试');
+    }
+    setCheckedOrders([]);
+  };
 
   const cancellable = useMemo(
     () => orders.filter((item) => item.status === 'submitted' || item.status === 'partial'),
@@ -166,7 +213,10 @@ export default function OrderTabs() {
     if (failed > 0) {
       void message.warning(`${failed} 笔撤单失败，请刷新后重试`);
     }
-    await queryClient.invalidateQueries({ queryKey: queryKeys.orders('today', acctId) });
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.orders('today', acctId),
+      refetchType: 'all',
+    });
   };
 
   const funds = positionsData?.funds;
@@ -180,7 +230,48 @@ export default function OrderTabs() {
         {
           key: 'orders',
           label: '今日委托',
-          children: <DataGrid<Order> columnDefs={ORDER_COLUMNS} rowData={orders} />,
+          children: (
+            <div className="orders-pane">
+              <div className="grid-toolbar" data-testid="orders-toolbar">
+                <Radio.Group
+                  size="small"
+                  value={orderFilter}
+                  options={[
+                    { label: '全部', value: 'all' },
+                    { label: '未成', value: 'open' },
+                    { label: '废单', value: 'rejected' },
+                  ]}
+                  onChange={(event) => setOrderFilter(event.target.value as OrderFilter)}
+                />
+                <div className="toolbar-actions">
+                  <Button
+                    danger
+                    size="small"
+                    disabled={visibleOpen.length === 0}
+                    onClick={() => void cancelBatch(visibleOpen.map((order) => order.orderId))}
+                  >
+                    全撤
+                  </Button>
+                  <Button
+                    danger
+                    size="small"
+                    disabled={checkedOrders.length === 0}
+                    onClick={() => void cancelBatch(checkedOrders.map((order) => order.orderId))}
+                  >
+                    批撤
+                  </Button>
+                </div>
+              </div>
+              <DataGrid<Order>
+                key={orderFilter}
+                columnDefs={ORDER_COLUMNS}
+                rowData={visibleOrders}
+                getRowId={(params) => params.data.orderId}
+                selection="multiple"
+                onSelectionChanged={(rows) => setCheckedOrders(rows.filter(isOpenOrder))}
+              />
+            </div>
+          ),
         },
         {
           key: 'fills',
@@ -206,6 +297,7 @@ export default function OrderTabs() {
               <DataGrid<Order>
                 columnDefs={ORDER_COLUMNS}
                 rowData={cancellable}
+                getRowId={(params) => params.data.orderId}
                 selection="multiple"
                 onSelectionChanged={setSelected}
               />

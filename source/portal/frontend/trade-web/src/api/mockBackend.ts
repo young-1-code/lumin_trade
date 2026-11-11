@@ -686,7 +686,7 @@ export function createMockBackend(): MockBackend {
       return orders
         .filter((order) => !query.acctId || order.acctId === query.acctId)
         .filter((order) => !query.status || order.status === query.status)
-        .slice()
+        .map((order) => ({ ...order }))
         .sort((a, b) => b.createdAt - a.createdAt);
     },
 

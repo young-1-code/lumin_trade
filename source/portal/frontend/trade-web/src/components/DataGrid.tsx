@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { AgGridReact } from 'ag-grid-react';
-import type { ColDef, RowSelectionOptions } from 'ag-grid-community';
+import type { ColDef, GetRowIdFunc, RowSelectionOptions } from 'ag-grid-community';
 
 export type GridSelection = 'none' | 'single' | 'multiple';
 
@@ -8,6 +8,8 @@ export interface DataGridProps<T extends object> {
   columnDefs: ColDef<T>[];
   rowData: T[];
   selection?: GridSelection;
+  /** 行的稳定标识。状态变更时同一行才能就地刷新，而不是按行号复用旧单元格。 */
+  getRowId?: GetRowIdFunc<T>;
   onSelectionChanged?: (rows: T[]) => void;
   onRowClicked?: (row: T) => void;
   emptyText?: string;
@@ -23,6 +25,7 @@ export default function DataGrid<T extends object>({
   columnDefs,
   rowData,
   selection = 'none',
+  getRowId,
   onSelectionChanged,
   onRowClicked,
   emptyText = '暂无数据',
@@ -43,6 +46,7 @@ export default function DataGrid<T extends object>({
         rowData={rowData}
         columnDefs={columnDefs}
         defaultColDef={DEFAULT_COL_DEF}
+        getRowId={getRowId}
         domLayout="autoHeight"
         suppressRowVirtualisation
         rowSelection={rowSelection}
