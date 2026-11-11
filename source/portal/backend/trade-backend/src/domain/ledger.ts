@@ -1,0 +1,607 @@
+import { canTransition, canTransitionT0, isCancellable, nextParentStatus, nextT0Status } from './stateMachine.js';
+import {
+  ACCOUNTS,
+  CODES,
+  PRICE_BASE,
+  WATCHLIST,
+  codeName,
+  seedAlerts,
+  seedAudits,
+  seedFills,
+  seedInstances,
+  seedOrders,
+  seedParents,
+} from './seed.js';
+import {
+  ApiError,
+  type AuditLog,
+  type CancelBatchFilter,
+  type ChildOrder,
+  type CreateParentRequest,
+  type CreateT0Request,
+  type Fill,
+  type Order,
+  type ParentAction,
+  type ParentDetail,
+  type ParentOrder,
+  type ParentStatus,
+  type PlaceOrderRequest,
+  type PositionsData,
+  type Quote,
+  type QuoteTick,
+  type RiskAlert,
+  type T0Action,
+  type T0Detail,
+  type T0Instance,
+} from './types.js';
+
+export interface DomainEvent {
+  topic: string;
+  type: string;
+  data: unknown;
+}
+
+export type EventSink = (event: DomainEvent) => void;
+
+/** 价格定点（万分之一）相乘，结果仍是定点字符串，全程不用浮点。 */
+function mulFixed(price: string, qty: number): string {
+  return (BigInt(price) * BigInt(qty)).toString();
+}
+
+/** 把 `today` 或 `YYYY-MM-DD` 解析成当天的毫秒区间，解析不了返回 null。 */
+function dayRange(date: string | undefined): { start: number; end: number } | null {
+  if (!date) {
+    return null;
+  }
+  const target = date === 'today' ? new Date() : new Date(`${date}T00:00:00`);
+  if (Number.isNaN(target.getTime())) {
+    return null;
+  }
+  const start = new Date(target.getFullYear(), target.getMonth(), target.getDate()).getTime();
+  return { start, end: start + 24 * 60 * 60 * 1000 };
+}
+
+function quoteFor(code: string, now: number): Quote {
+  const base = PRICE_BASE[code] ?? '1000000';
+  const baseInt = BigInt(base);
+  return {
+    code,
+    last: base,
+    prevClose: base,
+    changePpm: 0,
+    bids: Array.from({ length: 5 }, (_, i) => ({
+      price: (baseInt - BigInt(i + 1) * 1000n).toString(),
+      qty: 100 * (i + 1),
+    })),
+    asks: Array.from({ length: 5 }, (_, i) => ({
+      price: (baseInt + BigInt(i + 1) * 1000n).toString(),
+      qty: 100 * (i + 1),
+    })),
+    ts: now,
+  };
+}
+
+function childrenOf(parent: ParentOrder): ChildOrder[] {
+  const count = parent.status === 'PENDING' ? 0 : 4;
+  const chunk = Math.floor(parent.targetQty / Math.max(count, 1));
+  return Array.from({ length: count }, (_, i) => {
+    const filled = parent.status === 'FINISHED' || i < 2 ? chunk : 0;
+    return {
+      orderId: `${parent.parentId}-C${i + 1}`,
+      clientOrderId: `${parent.parentId}-CC${i + 1}`,
+      parentId: parent.parentId,
+      acctId: parent.acctId,
+      bizType: parent.bizType,
+      code: parent.code,
+      codeName: parent.codeName,
+      side: parent.side,
+      orderType: 'limit',
+      price: parent.benchmarkPrice,
+      quantity: chunk,
+      filledQty: filled,
+      avgPrice: filled > 0 ? parent.avgPrice : null,
+      status: filled === chunk ? 'filled' : filled > 0 ? 'partial' : 'submitted',
+      createdAt: parent.createdAt + i * 60_000,
+      updatedAt: parent.updatedAt,
+    };
+  });
+}
+
+/**
+ * 内存账本。交易核心的 gRPC 就绪后，写路径换成 trade_gateway、读路径换成 query_gateway，
+ * 这里的方法签名就是那层适配的边界。
+ */
+export class Ledger {
+  private orders: Order[];
+  private fills: Fill[];
+  private parents: ParentOrder[];
+  private instances: T0Instance[];
+  private alerts: RiskAlert[];
+  private audits: AuditLog[];
+  private counter = 1000;
+  private readonly lastQuote = new Map<string, Quote>();
+
+  constructor(private readonly sink: EventSink = () => {}) {
+    const base = Date.now();
+    this.orders = seedOrders(base);
+    this.fills = seedFills(base);
+    this.parents = seedParents(base);
+    this.instances = seedInstances(base);
+    this.alerts = seedAlerts(base);
+    this.audits = seedAudits(base);
+  }
+
+  private nextId(prefix: string): string {
+    this.counter += 1;
+    return `${prefix}-${Date.now().toString(36)}-${this.counter.toString(36)}`;
+  }
+
+  private emit(topic: string, type: string, data: unknown): void {
+    this.sink({ topic, type, data });
+  }
+
+  private record(actor: string, action: string, target: string, detail: string): void {
+    this.audits = [
+      { logId: this.nextId('LOG'), actor, action, target, detail, ts: Date.now() },
+      ...this.audits,
+    ];
+  }
+
+  accounts() {
+    return ACCOUNTS.map((item) => ({ ...item }));
+  }
+
+  codes() {
+    return CODES.map((item) => ({ ...item }));
+  }
+
+  watchlist() {
+    return [...WATCHLIST];
+  }
+
+  boot() {
+    return {
+      accounts: this.accounts(),
+      codes: this.codes(),
+      watchlist: this.watchlist(),
+      orders: this.listOrders({}),
+      serverTime: Date.now(),
+    };
+  }
+
+  quote(code: string): Quote {
+    if (!CODES.some((item) => item.code === code)) {
+      throw new ApiError(10002, '标的不存在', 404);
+    }
+    const quote = quoteFor(code, Date.now());
+    this.lastQuote.set(code, quote);
+    return quote;
+  }
+
+  /**
+   * 行情一跳：最新价在基准上下小幅摆动，并按上一跳差分出一笔合成逐笔。
+   * 返回需要推送的帧，调用方决定发给谁。
+   */
+  tick(code: string): { quote: Quote; tick: QuoteTick | null } {
+    const prev = this.lastQuote.get(code) ?? quoteFor(code, Date.now());
+    const base = BigInt(PRICE_BASE[code] ?? '1000000');
+    const swing = BigInt((this.counter % 9) - 4) * 1000n;
+    const last = (base + swing).toString();
+    const changePpm = Number(((BigInt(last) - base) * 1_000_000n) / base);
+    const quote: Quote = { ...quoteFor(code, Date.now()), last, changePpm };
+    this.lastQuote.set(code, quote);
+    const delta = BigInt(last) - BigInt(prev.last);
+    const tick: QuoteTick | null =
+      delta === 0n
+        ? null
+        : {
+            ts: quote.ts,
+            price: last,
+            qty: 100,
+            side: delta > 0n ? 'buy' : 'sell',
+            synthetic: true,
+          };
+    return { quote, tick };
+  }
+
+  placeOrder(input: PlaceOrderRequest, actor: string): Order {
+    if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+      throw new ApiError(10004, '账户不存在');
+    }
+    if (!CODES.some((item) => item.code === input.code)) {
+      throw new ApiError(10002, '标的不存在');
+    }
+    if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
+      throw new ApiError(10001, '数量必须为正整数');
+    }
+    if (input.bizType === 'margin' && !input.marginType) {
+      throw new ApiError(10001, '两融委托必须选择委托类型');
+    }
+    if (input.bizType === 'future' && !input.futureFlag) {
+      throw new ApiError(10001, '期货委托必须选择开平方向');
+    }
+    if (
+      input.orderType === 'limit' &&
+      (!input.price || !/^\d+$/.test(input.price) || input.price === '0')
+    ) {
+      throw new ApiError(10001, '限价单必须填写价格');
+    }
+    const stamp = Date.now();
+    const order: Order = {
+      orderId: this.nextId('ORD'),
+      clientOrderId: this.nextId('C'),
+      acctId: input.acctId,
+      bizType: input.bizType,
+      code: input.code,
+      codeName: codeName(input.code),
+      side: input.side,
+      orderType: input.orderType,
+      price: input.orderType === 'market' ? null : input.price,
+      quantity: input.quantity,
+      filledQty: 0,
+      avgPrice: null,
+      status: 'submitted',
+      createdAt: stamp,
+      updatedAt: stamp,
+    };
+    // 600000 固定被柜台拒绝，用来对齐前端的拒绝展示。
+    if (input.code === '600000') {
+      order.status = 'rejected';
+      order.rejectReason = '柜台拒绝：该标的暂停交易';
+      order.errorCode = 20001;
+    }
+    this.orders = [order, ...this.orders];
+    if (order.status === 'rejected') {
+      // 停牌标的走柜台拒绝，同时记一条当笔拦截，供消息中心与 risk: topic 推送。
+      const alert: RiskAlert = {
+        alertId: this.nextId('ALERT'),
+        level: 'D1',
+        code: input.code,
+        rule: 'G1-交易状态',
+        message: order.rejectReason ?? '委托被拒绝',
+        ts: stamp,
+        read: false,
+      };
+      this.alerts = [alert, ...this.alerts];
+      this.emit(`risk:${order.acctId}`, 'risk.blocked', {
+        eventId: alert.alertId,
+        action: alert.level,
+        rule: alert.rule,
+        code: order.errorCode,
+        message: alert.message,
+        ts: stamp,
+        detail: { code: input.code },
+      });
+    }
+    this.emit(`orders:${order.acctId}`, order.status === 'rejected' ? 'order.reject' : 'order.accept', {
+      ...order,
+    });
+    this.record(actor, 'placeOrder', order.orderId, `${input.side} ${input.code} ${input.quantity}`);
+    return { ...order };
+  }
+
+  private findOrder(orderId: string): Order {
+    const order = this.orders.find((item) => item.orderId === orderId);
+    if (!order) {
+      throw new ApiError(20002, '委托不存在', 404);
+    }
+    return order;
+  }
+
+  cancelOrder(orderId: string, actor: string): void {
+    const order = this.findOrder(orderId);
+    if (order.status === 'filled') {
+      throw new ApiError(20003, '委托已成交，无法撤单');
+    }
+    if (!isCancellable(order.status)) {
+      throw new ApiError(40003, '非法状态迁移：委托不可撤销');
+    }
+    order.status = 'cancelled';
+    order.updatedAt = Date.now();
+    this.emit(`orders:${order.acctId}`, 'order.cancel', { ...order });
+    // 撤单释放冻结资金，持仓与资金快照需要刷新。
+    this.emit(`account:${order.acctId}`, 'account.changed', { acctId: order.acctId, reason: 'cancel' });
+    this.record(actor, 'cancelOrder', orderId, `撤单 ${order.code}`);
+  }
+
+  cancelBatch(filter: CancelBatchFilter, actor: string): { cancelled: number } {
+    const targets = this.orders.filter((order) => {
+      if (filter.ids?.length) {
+        return filter.ids.includes(order.orderId);
+      }
+      if (filter.acctId && order.acctId !== filter.acctId) {
+        return false;
+      }
+      if (filter.bizType && order.bizType !== filter.bizType) {
+        return false;
+      }
+      if (filter.code && order.code !== filter.code) {
+        return false;
+      }
+      return true;
+    });
+    let cancelled = 0;
+    for (const order of targets) {
+      if (!isCancellable(order.status)) {
+        continue;
+      }
+      order.status = 'cancelled';
+      order.updatedAt = Date.now();
+      cancelled += 1;
+      this.emit(`orders:${order.acctId}`, 'order.cancel', { ...order });
+    }
+    if (cancelled > 0) {
+      const acctIds = new Set(targets.filter((order) => order.status === 'cancelled').map((order) => order.acctId));
+      for (const acctId of acctIds) {
+        this.emit(`account:${acctId}`, 'account.changed', { acctId, reason: 'cancel' });
+      }
+    }
+    this.record(actor, 'cancelBatch', filter.acctId ?? '*', `撤单 ${cancelled} 笔`);
+    return { cancelled };
+  }
+
+  listOrders(query: { acctId?: string; status?: string }): Order[] {
+    return this.orders
+      .filter((order) => !query.acctId || order.acctId === query.acctId)
+      .filter((order) => !query.status || order.status === query.status)
+      .map((order) => ({ ...order }))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /**
+   * 成交查询。`date` 为 `today` 时只返回当天，具体日期按 `YYYY-MM-DD` 过滤，
+   * 缺省或无法解析时不限日期。账户缺省返回全部，由调用方决定是否收窄。
+   */
+  listFills(query: { acctId?: string; date?: string }): Fill[] {
+    const range = dayRange(query.date);
+    return this.fills
+      .filter((fill) => !query.acctId || fill.acctId === query.acctId)
+      .filter((fill) => !range || (fill.tradedAt >= range.start && fill.tradedAt < range.end))
+      .map((fill) => ({ ...fill }));
+  }
+
+  positions(acctId: string): PositionsData {
+    if (!ACCOUNTS.some((item) => item.acctId === acctId)) {
+      throw new ApiError(10004, '账户不存在', 404);
+    }
+    const held = this.orders.filter(
+      (order) => order.acctId === acctId && order.filledQty > 0 && order.side === 'buy',
+    );
+    const positions = held.map((order) => {
+      const last = PRICE_BASE[order.code] ?? order.avgPrice ?? '0';
+      const marketValue = mulFixed(last, order.filledQty);
+      const cost = mulFixed(order.avgPrice ?? '0', order.filledQty);
+      const pnl = (BigInt(marketValue) - BigInt(cost)).toString();
+      return {
+        acctId,
+        code: order.code,
+        codeName: order.codeName,
+        qty: order.filledQty,
+        availableQty: order.filledQty,
+        avgCost: order.avgPrice ?? '0',
+        last,
+        marketValue,
+        pnl,
+        pnlPpm: BigInt(cost) === 0n ? 0 : Number((BigInt(pnl) * 1_000_000n) / BigInt(cost)),
+      };
+    });
+    const marketValue = positions
+      .reduce((sum, item) => sum + BigInt(item.marketValue), 0n)
+      .toString();
+    const funds = {
+      acctId,
+      available: '1000000000000',
+      frozen: '0',
+      marketValue,
+      totalAsset: (1_000_000_000_000n + BigInt(marketValue)).toString(),
+    };
+    const account = ACCOUNTS.find((item) => item.acctId === acctId);
+    const marginDebt =
+      account?.type === 'margin'
+        ? { acctId, debtBalance: '5000000000', interest: '12000000', maintenanceRatioPpm: 2_500_000 }
+        : null;
+    return { positions, funds, marginDebt };
+  }
+
+  listParents(status?: ParentStatus): ParentOrder[] {
+    return this.parents
+      .filter((parent) => !status || parent.status === status)
+      .map((parent) => ({ ...parent, signalParams: { ...parent.signalParams } }));
+  }
+
+  getParent(parentId: string): ParentDetail {
+    const parent = this.parents.find((item) => item.parentId === parentId);
+    if (!parent) {
+      throw new ApiError(20002, '母单不存在', 404);
+    }
+    const progressSeries = Array.from({ length: 20 }, (_, i) => ({
+      ts: parent.createdAt + i * 120_000,
+      filled: Math.round((parent.filledQty * (i + 1)) / 20),
+      benchmark: parent.benchmarkPrice,
+    }));
+    return {
+      parent: { ...parent, signalParams: { ...parent.signalParams } },
+      children: childrenOf(parent),
+      progressSeries,
+    };
+  }
+
+  createParent(input: CreateParentRequest, actor: string): ParentOrder {
+    if (!input.name || !input.code) {
+      throw new ApiError(10001, '名称与代码不能为空');
+    }
+    if (!Number.isInteger(input.targetQty) || input.targetQty <= 0) {
+      throw new ApiError(10001, '目标数量必须为正整数');
+    }
+    if (!CODES.some((item) => item.code === input.code)) {
+      throw new ApiError(10002, '标的不存在');
+    }
+    const stamp = Date.now();
+    const parent: ParentOrder = {
+      parentId: this.nextId('P'),
+      name: input.name,
+      acctId: input.acctId,
+      bizType: input.bizType,
+      code: input.code,
+      codeName: codeName(input.code),
+      side: input.side,
+      targetQty: input.targetQty,
+      filledQty: 0,
+      progressPpm: 0,
+      status: 'PENDING',
+      benchmarkPrice: PRICE_BASE[input.code] ?? '1000000',
+      avgPrice: '0',
+      slippagePpm: 0,
+      createdAt: stamp,
+      updatedAt: stamp,
+      signalParams: {
+        算法: input.benchmark,
+        时间窗: `${input.startTime}-${input.endTime}`,
+        价格上限: input.priceLimit || '未设置',
+      },
+    };
+    this.parents = [parent, ...this.parents];
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent });
+    this.record(actor, 'createParent', parent.parentId, input.name);
+    return { ...parent, signalParams: { ...parent.signalParams } };
+  }
+
+  parentAction(
+    parentId: string,
+    action: ParentAction,
+    params: Record<string, unknown> | undefined,
+    actor: string,
+  ): ParentOrder {
+    const parent = this.parents.find((item) => item.parentId === parentId);
+    if (!parent) {
+      throw new ApiError(20002, '母单不存在', 404);
+    }
+    if (!canTransition(parent.status, action)) {
+      throw new ApiError(40003, '非法状态迁移');
+    }
+    if (action === 'amend') {
+      const remainingQty = Number(params?.remainingQty);
+      if (!Number.isInteger(remainingQty) || remainingQty <= 0) {
+        throw new ApiError(40001, '剩余量必须为正整数');
+      }
+      parent.targetQty = parent.filledQty + remainingQty;
+      parent.progressPpm = Math.round((parent.filledQty / parent.targetQty) * 1_000_000);
+      if (typeof params?.priceLimit === 'string') {
+        parent.signalParams['价格上限'] = params.priceLimit || '未设置';
+      }
+      if (typeof params?.timeWindow === 'string' && params.timeWindow.trim()) {
+        parent.signalParams['时间窗'] = params.timeWindow.trim();
+      }
+    }
+    parent.status = nextParentStatus(parent.status, action);
+    parent.updatedAt = Date.now();
+    if (parent.status === 'FINISHED') {
+      parent.filledQty = parent.targetQty;
+      parent.progressPpm = 1_000_000;
+    }
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent });
+    this.record(actor, `parent.${action}`, parentId, parent.name);
+    return { ...parent, signalParams: { ...parent.signalParams } };
+  }
+
+  listInstances(): T0Instance[] {
+    return this.instances.map((item) => ({ ...item }));
+  }
+
+  getInstance(instanceId: string): T0Detail {
+    const instance = this.instances.find((item) => item.instanceId === instanceId);
+    if (!instance) {
+      throw new ApiError(20002, 'T0 实例不存在', 404);
+    }
+    const count = Math.min(instance.signalCount, 12);
+    const signals = Array.from({ length: count }, (_, i) => ({
+      ts: instance.updatedAt - (count - i) * 300_000,
+      side: (i % 2 === 0 ? 'buy' : 'sell') as 'buy' | 'sell',
+      price: PRICE_BASE[instance.code] ?? '1000000',
+      qty: 100 * ((i % 4) + 1),
+    }));
+    const exposureSeries = Array.from({ length: 20 }, (_, i) => ({
+      ts: instance.updatedAt - (20 - i) * 180_000,
+      exposure: Math.round((instance.netExposure * (i + 1)) / 20),
+    }));
+    const children: ChildOrder[] = signals.slice(0, 4).map((signal, i) => ({
+      orderId: `${instance.instanceId}-C${i + 1}`,
+      clientOrderId: `${instance.instanceId}-CC${i + 1}`,
+      parentId: instance.instanceId,
+      acctId: instance.acctId,
+      bizType: 'spot',
+      code: instance.code,
+      codeName: instance.codeName,
+      side: signal.side,
+      orderType: 'limit',
+      price: signal.price,
+      quantity: signal.qty,
+      filledQty: signal.qty,
+      avgPrice: signal.price,
+      status: 'filled',
+      createdAt: signal.ts,
+      updatedAt: signal.ts,
+    }));
+    return { instance: { ...instance }, signals, exposureSeries, children };
+  }
+
+  createInstance(input: CreateT0Request, actor: string): T0Instance {
+    if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+      throw new ApiError(10004, '账户不存在');
+    }
+    if (!CODES.some((item) => item.code === input.code)) {
+      throw new ApiError(10002, '标的不存在');
+    }
+    if (!Number.isInteger(input.baseQty) || input.baseQty <= 0) {
+      throw new ApiError(10001, '底仓数量必须为正整数');
+    }
+    const instance: T0Instance = {
+      instanceId: this.nextId('T0'),
+      code: input.code,
+      codeName: codeName(input.code),
+      acctId: input.acctId,
+      status: 'LOADED',
+      baseQty: input.baseQty,
+      buyQty: 0,
+      sellQty: 0,
+      netExposure: 0,
+      exposureLimit: 0,
+      tReturnPpm: 0,
+      signalCount: 0,
+      forcedCloseAt: '14:55',
+      updatedAt: Date.now(),
+    };
+    this.instances = [instance, ...this.instances];
+    this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
+    this.record(actor, 'createInstance', instance.instanceId, input.code);
+    return { ...instance };
+  }
+
+  instanceAction(instanceId: string, action: T0Action, actor: string): T0Instance {
+    const instance = this.instances.find((item) => item.instanceId === instanceId);
+    if (!instance) {
+      throw new ApiError(20002, 'T0 实例不存在', 404);
+    }
+    if (!canTransitionT0(instance.status, action)) {
+      throw new ApiError(40003, '非法状态迁移');
+    }
+    instance.status = nextT0Status(instance.status, action);
+    instance.updatedAt = Date.now();
+    this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
+    this.record(actor, `t0.${action}`, instanceId, instance.code);
+    return { ...instance };
+  }
+
+  listAlerts(): RiskAlert[] {
+    return this.alerts.map((item) => ({ ...item }));
+  }
+
+  /** 记录一条审计。供推送层回写越权订阅这类不经过账本的安全事件。 */
+  audit(actor: string, action: string, target: string, detail: string): void {
+    this.record(actor, action, target, detail);
+  }
+
+  listAudits(): AuditLog[] {
+    return this.audits.map((item) => ({ ...item }));
+  }
+}
