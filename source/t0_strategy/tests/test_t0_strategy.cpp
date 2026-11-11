@@ -1,0 +1,237 @@
+#include "lumin/t0_strategy/t0_instance.hpp"
+#include "lumin/t0_strategy/runtime.hpp"
+#include "lumin/t0_strategy/process.hpp"
+
+#include <cassert>
+#include <cstring>
+#include <cstdio>
+#include <memory>
+
+using lumin::t0::Config;
+using lumin::t0::IntentSource;
+using lumin::t0::LevelState;
+using lumin::t0::Market;
+using lumin::t0::Signal;
+using lumin::t0::T0Instance;
+using lumin::t0::T0Runtime;
+using lumin::t0::Event;
+using lumin::t0::Journal;
+using lumin::t0::T0Process;
+
+class FakeTransport final : public lumin::t0::IProcessTransport {
+public:
+    std::vector<lumin::t0::Event> events;
+    std::vector<lumin::wire::ChildOrderMsg> orders;
+
+    bool poll(lumin::t0::Event& event) override {
+        if (events.empty()) return false;
+        event = events.front();
+        events.erase(events.begin());
+        return true;
+    }
+
+    bool publish(const lumin::wire::ChildOrderMsg& order) override {
+        orders.push_back(order);
+        return true;
+    }
+};
+
+namespace {
+Config config() {
+    Config c;
+    c.t0_instance_id = 0x8000000100000001ULL;
+    c.symbol = "000001";
+    c.base_qty = 10'000;
+    c.qty_per_level = 100;
+    c.max_deviation_qty = 300;
+    c.band_levels = 3;
+    c.trading_day = 20'000;
+    return c;
+}
+
+Signal signal(int64_t ts, int direction, uint32_t confidence) {
+    Signal s;
+    s.symbol = "000001";
+    s.ts_ns = ts;
+    s.direction = direction;
+    s.confidence_ppm = confidence;
+    s.signal_id[0] = 7;
+    return s;
+}
+
+Market market(int64_t ts, int64_t price) {
+    Market m;
+    m.symbol = "000001";
+    m.md_seq = 1;
+    m.ts_ns = ts;
+    m.recv_ts_ns = ts;
+    m.last_e4 = price;
+    return m;
+}
+}
+
+int main() {
+    T0Instance instance(config());
+    instance.set_reservation_result(1, true);
+    assert(instance.start(1, 100'000));
+    assert(instance.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+
+    assert(instance.on_signal(signal(1, -1, 800'000)));
+    instance.on_market(market(2, 99'000), 2);
+    auto intents = instance.decide(2);
+    assert(intents.size() == 1);
+    assert(intents[0].source == IntentSource::Grid);
+    assert(intents[0].side == 1);
+
+    auto wire = instance.to_wire(intents[0]);
+    assert(wire.parent_id == config().t0_instance_id);
+    assert(wire.client_order_id == intents[0].client_order_id);
+    assert(wire.intent_id == 0);
+    assert(std::strncmp(wire.symbol, "000001", 6) == 0);
+
+    lumin::wire::ExecutionReport fill{};
+    fill.parent_id = config().t0_instance_id;
+    fill.client_order_id = intents[0].client_order_id;
+    fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    fill.qty = 100;
+    fill.filled_qty = 100;
+    instance.on_execution_report(fill);
+    assert(instance.deviation_qty() == 100);
+    assert(instance.level_states()[0] == LevelState::WaitingRecovery);
+    assert(instance.pending_qty() == 0);
+
+    instance.on_close_window();
+    auto flat = instance.decide(3);
+    assert(flat.size() == 1);
+    assert(flat[0].source == IntentSource::Flat);
+    assert(flat[0].side == 2);
+
+    T0Instance stopping(config());
+    stopping.set_reservation_result(4, true);
+    assert(stopping.start(1, 100'000));
+    assert(stopping.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    stopping.on_signal(signal(1, -1, 800'000));
+    stopping.on_market(market(2, 99'000), 2);
+    auto buy = stopping.decide(2);
+    assert(buy.size() == 1);
+    lumin::wire::ExecutionReport buy_fill{};
+    buy_fill.parent_id = config().t0_instance_id;
+    buy_fill.client_order_id = buy[0].client_order_id;
+    buy_fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    buy_fill.filled_qty = buy[0].quantity;
+    stopping.on_execution_report(buy_fill);
+    assert(stopping.stop());
+    assert(stopping.lifecycle() == lumin::t0::LifecycleState::Running);
+    auto closing = stopping.decide(3);
+    assert(closing.size() == 1 && closing[0].source == IntentSource::Flat);
+    lumin::wire::ExecutionReport sell_fill{};
+    sell_fill.parent_id = config().t0_instance_id;
+    sell_fill.client_order_id = closing[0].client_order_id;
+    sell_fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    sell_fill.filled_qty = closing[0].quantity;
+    stopping.on_execution_report(sell_fill);
+    assert(stopping.deviation_qty() == 0);
+    assert(stopping.lifecycle() == lumin::t0::LifecycleState::Stopped);
+
+    T0Instance panic(config());
+    panic.set_reservation_result(5, true);
+    assert(panic.start(1, 100'000));
+    assert(panic.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    panic.on_signal(signal(1, -1, 800'000));
+    panic.on_market(market(2, 99'000), 2);
+    auto panic_buy = panic.decide(2);
+    lumin::wire::ExecutionReport panic_fill{};
+    panic_fill.parent_id = config().t0_instance_id;
+    panic_fill.client_order_id = panic_buy[0].client_order_id;
+    panic_fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    panic_fill.filled_qty = panic_buy[0].quantity;
+    panic.on_execution_report(panic_fill);
+    panic.on_market(market(3, 97'000), 3);
+    assert(panic.mode() == lumin::t0::RuntimeMode::Safe);
+
+    T0Instance pausable(config());
+    pausable.set_reservation_result(3, true);
+    assert(pausable.start(1, 100'000));
+    assert(pausable.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    pausable.on_signal(signal(1, -1, 800'000));
+    pausable.on_market(market(1, 99'000), 1);
+    auto pending = pausable.decide(1);
+    assert(pending.size() == 1);
+    assert(pausable.pause());
+    assert(pausable.lifecycle() == lumin::t0::LifecycleState::Running);
+    auto cancels = pausable.cancel_orders(2);
+    assert(cancels.size() == 1);
+    lumin::wire::ExecutionReport cancelled{};
+    cancelled.parent_id = config().t0_instance_id;
+    cancelled.client_order_id = pending[0].client_order_id;
+    cancelled.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kCancelled);
+    pausable.on_execution_report(cancelled);
+    assert(pausable.lifecycle() == lumin::t0::LifecycleState::Paused);
+
+    T0Instance stale(config());
+    stale.set_reservation_result(2, true);
+    assert(stale.start(1, 100'000));
+    assert(stale.on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    stale.on_signal(signal(1, -1, 800'000));
+    stale.on_market(market(1, 99'000), 1);
+    stale.on_market(market(1, 99'000), 3'000'000'002LL);
+    assert(stale.mode() == lumin::t0::RuntimeMode::Safe);
+    assert(stale.decide(3'000'000'002LL).empty());
+
+    auto runtime_instance = std::make_unique<T0Instance>(config());
+    runtime_instance->set_reservation_result(6, true);
+    assert(runtime_instance->start(1, 100'000));
+    assert(runtime_instance->on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    T0Runtime runtime;
+    assert(runtime.add(std::move(runtime_instance)));
+    Event signal_event;
+    signal_event.t0_instance_id = config().t0_instance_id;
+    signal_event.type = lumin::t0::EventType::Signal;
+    signal_event.signal = signal(1, -1, 800'000);
+    assert(runtime.submit(std::move(signal_event)));
+    Event market_event;
+    market_event.t0_instance_id = config().t0_instance_id;
+    market_event.type = lumin::t0::EventType::Market;
+    market_event.now_ns = 2;
+    market_event.market = market(2, 99'000);
+    assert(runtime.submit(std::move(market_event)));
+    assert(runtime.dispatch_all() == 2);
+    assert(runtime.decide_all(2) == 1);
+    assert(runtime.drain_orders().size() == 1);
+
+    const char* journal_path = "/tmp/lumin_t0_strategy_test.wal";
+    std::remove(journal_path);
+    Journal journal(journal_path);
+    assert(journal.append(config().t0_instance_id, "RUNNING", 1));
+    bool replayed = false;
+    assert(journal.replay([&](uint64_t id, const std::string& event, int64_t ts) {
+        replayed = id == config().t0_instance_id && event == "RUNNING" && ts == 1;
+    }));
+    assert(replayed);
+    std::remove(journal_path);
+
+    auto transport = std::make_unique<FakeTransport>();
+    Event process_signal;
+    process_signal.t0_instance_id = config().t0_instance_id;
+    process_signal.type = lumin::t0::EventType::Signal;
+    process_signal.signal = signal(1, -1, 800'000);
+    Event process_market;
+    process_market.t0_instance_id = config().t0_instance_id;
+    process_market.type = lumin::t0::EventType::Market;
+    process_market.now_ns = 2;
+    process_market.market = market(2, 99'000);
+    transport->events.push_back(std::move(process_signal));
+    transport->events.push_back(std::move(process_market));
+    auto process_instance = std::make_unique<T0Instance>(config());
+    process_instance->set_reservation_result(7, true);
+    assert(process_instance->start(1, 100'000));
+    assert(process_instance->on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    auto* transport_ptr = transport.get();
+    T0Process process(std::move(transport));
+    assert(process.runtime().add(std::move(process_instance)));
+    assert(process.run_once(2) == 2);
+    assert(transport_ptr->orders.size() == 1);
+    assert(process.published_orders() == 1);
+
+    return 0;
+}
