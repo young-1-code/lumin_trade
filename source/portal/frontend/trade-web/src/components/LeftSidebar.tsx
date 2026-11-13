@@ -11,6 +11,7 @@ export default function LeftSidebar() {
   const leftCollapsed = useUiStore((state) => state.leftCollapsed);
   const toggleLeft = useUiStore((state) => state.toggleLeft);
   const setActiveCode = useUiStore((state) => state.setActiveCode);
+  const activeCode = useUiStore((state) => state.activeCode);
   const acctId = useSessionStore((state) => state.acctId);
   const bizType = useSessionStore((state) => state.bizType);
   const accounts = useSessionStore((state) => state.accounts);
@@ -54,26 +55,24 @@ export default function LeftSidebar() {
             ) : (
               <ul className="position-list">
                 {positions.map((item) => (
-                  <li
-                    key={item.code}
-                    className="quote-line"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setActiveCode(item.code)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        setActiveCode(item.code);
-                      }
-                    }}
-                  >
-                    <span className="code-name">
-                      {item.code} {item.codeName}
-                    </span>
-                    <span className="mono-number">{formatPrice(item.last)}</span>
-                    <span className={`mono-number ${signClass(item.pnlPpm)}`}>
-                      {formatPercent(item.pnlPpm)}
-                    </span>
+                  <li key={item.code} className="quote-line">
+                    <button
+                      className={`position-row${activeCode === item.code ? ' is-active' : ''}`}
+                      type="button"
+                      title="点击查看行情"
+                      aria-label={`查看 ${item.codeName} ${item.code} 行情`}
+                      aria-pressed={activeCode === item.code}
+                      onClick={() => setActiveCode(item.code)}
+                    >
+                      <span className="code-name">
+                        {item.code} {item.codeName}
+                      </span>
+                      <span className="mono-number">{formatPrice(item.last)}</span>
+                      <span className={`mono-number ${signClass(item.pnlPpm)}`}>
+                        {formatPercent(item.pnlPpm)}
+                      </span>
+                      <span className="position-row-action">查看行情</span>
+                    </button>
                   </li>
                 ))}
               </ul>

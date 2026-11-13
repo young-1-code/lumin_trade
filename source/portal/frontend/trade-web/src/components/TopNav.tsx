@@ -13,6 +13,7 @@ export default function TopNav() {
   const accounts = useSessionStore((state) => state.accounts);
   const bizType = useSessionStore((state) => state.bizType);
   const setBiz = useSessionStore((state) => state.setBiz);
+  const acctId = useSessionStore((state) => state.acctId);
   const user = useSessionStore((state) => state.user);
   const logout = useSessionStore((state) => state.logout);
   const unreadAlerts = useUiStore((state) => state.unreadAlerts);
@@ -23,23 +24,32 @@ export default function TopNav() {
   }, [location.pathname]);
 
   const phase = marketPhase();
+  const currentAccount = accounts.find((item) => item.acctId === acctId);
 
   return (
     <header className="top-nav" data-testid="top-nav">
       <div className="brand">lumin 交易终端</div>
-      <Select
-        className="account-select"
-        aria-label="账号类型"
-        value={bizType}
-        options={[...new Set(accounts.map(accountBizType))].map((item) => ({
-          value: item,
-          label: BIZ_TEXT[item],
-        }))}
-        onChange={(next) => {
-          setBiz(next);
-        }}
-        variant="borderless"
-      />
+      <div className="account-type-switcher" aria-label="当前交易账号">
+        <div className="account-type-switcher-topline">
+          <span className="account-type-caption">当前交易类型</span>
+          <Select
+            className="account-select"
+            aria-label="账号类型"
+            value={bizType}
+            options={[...new Set(accounts.map(accountBizType))].map((item) => ({
+              value: item,
+              label: BIZ_TEXT[item],
+            }))}
+            onChange={(next) => {
+              setBiz(next);
+            }}
+            variant="borderless"
+          />
+        </div>
+        <span className="account-type-account">
+          已选资金账号：{currentAccount?.acctId ?? '—'}
+        </span>
+      </div>
       <Menu
         className="main-menu"
         mode="horizontal"
