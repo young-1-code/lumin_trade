@@ -839,6 +839,13 @@ body,
   line-height: 1.5;
 }
 
+.grid-clickable-column-header {
+  border: 1px solid #bfdbfe !important;
+  border-radius: 6px;
+  background: #eff6ff;
+  box-shadow: inset 0 -2px 0 #60a5fa;
+}
+
 .parent-name-link {
   padding: 2px 5px;
   border: 0;
@@ -960,6 +967,15 @@ body,
   gap: 12px;
 }
 
+.t0-create-account {
+  margin-bottom: 16px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 12px;
+}
+
 .import-step {
   margin-top: 16px;
 }
@@ -1017,12 +1033,6 @@ body,
 
 .countdown-cell.is-over {
   color: var(--color-up);
-  font-weight: 700;
-}
-
-.exposure-direction {
-  margin-right: 4px;
-  font-size: 10px;
   font-weight: 700;
 }
 

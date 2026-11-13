@@ -206,6 +206,8 @@ export interface T0Instance {
   netExposure: number;
   exposureLimit: number;
   tReturnPpm: number;
+  /** T0 策略累计盈亏，使用与 Position.pnl 相同的 1e-4 定点金额。 */
+  pnl: string;
   signalCount: number;
   forcedCloseAt: string;
   updatedAt: number;

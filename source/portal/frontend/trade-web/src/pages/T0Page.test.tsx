@@ -29,12 +29,15 @@ describe('T0Page', () => {
     expect(await screen.findByText('T0-3003')).toBeInTheDocument();
     expect(screen.getAllByText('运行中').length).toBeGreaterThan(0);
 
-    await user.click(screen.getByText('T0-3002'));
+    await user.click(
+      await screen.findByRole('button', { name: '查看 T0 实例 T0-3002 详情' }),
+    );
     const drawer = await screen.findByRole('dialog');
 
     expect(document.querySelector('.t0-detail-modal')).toBeInTheDocument();
     expect(within(drawer).getByText('14:50 强平倒计时')).toBeInTheDocument();
-    expect(within(drawer).getByText(/21,500（上限 20,000）/)).toBeInTheDocument();
+    expect(within(drawer).getByText('21,500')).toBeInTheDocument();
+    expect(within(drawer).getByText(/上限 20,000/)).toBeInTheDocument();
     expect(within(drawer).getByTestId('chart-signals')).toBeInTheDocument();
     expect(within(drawer).getByTestId('chart-exposure')).toBeInTheDocument();
   });
@@ -43,7 +46,9 @@ describe('T0Page', () => {
     const user = userEvent.setup();
     renderWithProviders(<T0Page />);
 
-    await user.click(await screen.findByText('T0-3001'));
+    await user.click(
+      await screen.findByRole('button', { name: '查看 T0 实例 T0-3001 详情' }),
+    );
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('待启动')).toBeInTheDocument();
 
@@ -65,7 +70,9 @@ describe('T0Page', () => {
     const user = userEvent.setup();
     renderWithProviders(<T0Page />);
 
-    await user.click(await screen.findByText('T0-3004'));
+    await user.click(
+      await screen.findByRole('button', { name: '查看 T0 实例 T0-3004 详情' }),
+    );
     const drawer = await screen.findByRole('dialog');
     expect(within(drawer).getByText('已完成')).toBeInTheDocument();
     expect(within(drawer).queryByTestId('t0-actions')).not.toBeInTheDocument();
@@ -98,5 +105,24 @@ describe('T0Page', () => {
           .every((instance) => instance.status === 'FINISHED'),
       ).toBe(true);
     });
+  });
+
+  test('creates a loaded T0 mother order for the current account', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<T0Page />);
+
+    await user.click(await screen.findByRole('button', { name: '创建母单' }));
+    const modal = await screen.findByRole('dialog');
+    await user.type(within(modal).getByLabelText('标的'), '600519');
+    await user.type(within(modal).getByLabelText('底仓数量'), '1200');
+    await user.click(within(modal).getByRole('button', { name: /创\s*建/ }));
+
+    await waitFor(async () => {
+      const instances = await backend.api.listInstances();
+      expect(instances.some((instance) => instance.code === '600519' && instance.baseQty === 1200)).toBe(
+        true,
+      );
+    });
+    expect(screen.queryByText('创建 T0 母单')).not.toBeInTheDocument();
   });
 });

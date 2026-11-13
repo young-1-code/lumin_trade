@@ -6,7 +6,14 @@ import { useT0Instance } from '../../api/hooks';
 import Chart from '../../components/Chart';
 import DataGrid from '../../components/DataGrid';
 import { ORDER_STATUS_TEXT, T0_STATUS_TEXT } from '../../shared/constants';
-import { formatDateTime, formatPpm, formatPrice, formatQty } from '../../shared/format';
+import {
+  formatDateTime,
+  formatPpm,
+  formatPrice,
+  formatQty,
+  formatSignedMoney,
+  signClass,
+} from '../../shared/format';
 import type { ChildOrder, T0Action, T0Status } from '../../shared/types';
 import { allowedT0Actions } from '../parent-order/stateMachine';
 import { formatCountdown, msUntilForcedClose } from './countdown';
@@ -82,13 +89,6 @@ export default function T0Drawer({
   const remaining = instance
     ? msUntilForcedClose(now, instance.forcedCloseAt)
     : 0;
-  const exposureDirection = instance
-    ? instance.netExposure > 0
-      ? '多头'
-      : instance.netExposure < 0
-        ? '空头'
-        : '中性'
-    : '中性';
 
   const signalOption = useMemo<EChartsOption>(() => {
     const signals = data?.signals ?? [];
@@ -170,12 +170,19 @@ export default function T0Drawer({
             </Descriptions.Item>
             <Descriptions.Item label="买入">{formatQty(instance.buyQty)}</Descriptions.Item>
             <Descriptions.Item label="卖出">{formatQty(instance.sellQty)}</Descriptions.Item>
-            <Descriptions.Item label="净敞口">
-              {exposureDirection} {formatQty(Math.abs(instance.netExposure))}（上限{' '}
-              {formatQty(instance.exposureLimit)}）
+            <Descriptions.Item label="敞口">
+              <span className={signClass(instance.netExposure)}>
+                {formatQty(Math.abs(instance.netExposure))}
+              </span>
+              （上限 {formatQty(instance.exposureLimit)}）
             </Descriptions.Item>
             <Descriptions.Item label="T 收益">
               {formatPpm(instance.tReturnPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="盈亏">
+              <span className={signClass(instance.pnl.startsWith('-') ? -1 : instance.pnl === '0' ? 0 : 1)}>
+                {formatSignedMoney(instance.pnl)}
+              </span>
             </Descriptions.Item>
           </Descriptions>
 

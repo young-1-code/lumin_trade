@@ -3,6 +3,7 @@ import type {
   BootData,
   CancelBatchFilter,
   CreateParentRequest,
+  CreateT0Request,
   Fill,
   LoginResult,
   Order,
@@ -57,6 +58,7 @@ export interface RestApi {
   ): Promise<ParentOrder>;
   listInstances(date?: string): Promise<T0Instance[]>;
   getInstance(instanceId: string): Promise<T0Detail>;
+  createT0(input: CreateT0Request): Promise<T0Instance>;
   instanceAction(instanceId: string, action: T0Action): Promise<T0Instance>;
   listRiskAlerts(date?: string): Promise<RiskAlert[]>;
   listAuditLogs(): Promise<AuditLog[]>;

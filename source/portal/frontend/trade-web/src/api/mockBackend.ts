@@ -6,6 +6,7 @@ import type {
   ChildOrder,
   CodeInfo,
   CreateParentRequest,
+  CreateT0Request,
   Fill,
   Order,
   OrderQuery,
@@ -359,6 +360,7 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 1_000,
       exposureLimit: 5_000,
       tReturnPpm: 0,
+      pnl: '0',
       signalCount: 0,
       forcedCloseAt: '14:50',
       updatedAt: base - 60_000,
@@ -375,6 +377,7 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 21_500,
       exposureLimit: 20_000,
       tReturnPpm: 8_420,
+      pnl: '128000000',
       signalCount: 17,
       forcedCloseAt: '14:50',
       updatedAt: base - 5_000,
@@ -391,6 +394,7 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 600,
       exposureLimit: 5_000,
       tReturnPpm: -1_250,
+      pnl: '-25600000',
       signalCount: 9,
       forcedCloseAt: '14:50',
       updatedAt: base - 30_000,
@@ -407,6 +411,7 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 5_000,
       exposureLimit: 10_000,
       tReturnPpm: 3_100,
+      pnl: '480000000',
       signalCount: 24,
       forcedCloseAt: '14:50',
       updatedAt: base - 900_000,
@@ -821,6 +826,48 @@ export function createMockBackend(): MockBackend {
     async listInstances(date?: string) {
       void date;
       return instances.map((item) => ({ ...item }));
+    },
+
+    async createT0(input: CreateT0Request) {
+      if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+        throw new ApiError(10004, '账户不存在');
+      }
+      if (!CODES.some((item) => item.code === input.code)) {
+        throw new ApiError(10002, '标的不存在');
+      }
+      if (!Number.isInteger(input.baseQty) || input.baseQty <= 0) {
+        throw new ApiError(10001, '底仓数量必须为正整数');
+      }
+      if (!Number.isInteger(input.buySignalPpm) || input.buySignalPpm < 0) {
+        throw new ApiError(10001, '买入信号阈值必须为非负整数');
+      }
+      if (!Number.isInteger(input.sellSignalPpm) || input.sellSignalPpm < 0) {
+        throw new ApiError(10001, '卖出信号阈值必须为非负整数');
+      }
+      void input.buySignalPpm;
+      void input.sellSignalPpm;
+      const stamp = Date.now();
+      orderCounter += 1;
+      const instance: T0Instance = {
+        instanceId: makeId('T0', orderCounter),
+        code: input.code,
+        codeName: codeName(input.code),
+        acctId: input.acctId,
+        status: 'LOADED',
+        baseQty: input.baseQty,
+        buyQty: 0,
+        sellQty: 0,
+        netExposure: input.baseQty,
+        exposureLimit: Math.max(input.baseQty * 5, 1),
+        tReturnPpm: 0,
+        pnl: '0',
+        signalCount: 0,
+        forcedCloseAt: '14:50',
+        updatedAt: stamp,
+      };
+      instances = [instance, ...instances];
+      emit(`t0:${instance.instanceId}`, { ...instance });
+      return { ...instance };
     },
 
     async getInstance(instanceId: string): Promise<T0Detail> {

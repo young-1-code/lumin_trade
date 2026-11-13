@@ -17,6 +17,7 @@ function instance(overrides: Partial<T0Instance> = {}): T0Instance {
     netExposure: 0,
     exposureLimit: 10_000,
     tReturnPpm: 0,
+    pnl: '0',
     signalCount: 0,
     forcedCloseAt: '14:50',
     updatedAt: Date.now(),
@@ -49,8 +50,24 @@ describe('T0Grid', () => {
 
     expect(screen.getByTestId('t0-exposure-T0-LONG').className).toContain('text-up');
     expect(screen.getByTestId('t0-exposure-T0-SHORT').className).toContain('text-down');
-    expect(screen.getByTestId('t0-exposure-T0-LONG')).toHaveTextContent('多头');
-    expect(screen.getByTestId('t0-exposure-T0-SHORT')).toHaveTextContent('空头');
+    expect(screen.getByTestId('t0-exposure-T0-LONG')).toHaveTextContent('1,500');
+    expect(screen.getByTestId('t0-exposure-T0-SHORT')).toHaveTextContent('800');
+  });
+
+  test('renders T0 pnl with a sign and direction color', () => {
+    render(
+      <T0Grid
+        instances={[
+          instance({ instanceId: 'T0-PROFIT', pnl: '123450000' }),
+          instance({ instanceId: 'T0-LOSS', pnl: '-80000000' }),
+        ]}
+      />,
+    );
+
+    expect(screen.getByTestId('t0-pnl-T0-PROFIT')).toHaveTextContent('+12,345.00');
+    expect(screen.getByTestId('t0-pnl-T0-PROFIT').className).toContain('text-up');
+    expect(screen.getByTestId('t0-pnl-T0-LOSS')).toHaveTextContent('-8,000.00');
+    expect(screen.getByTestId('t0-pnl-T0-LOSS').className).toContain('text-down');
   });
 
   test('marks exposure at or beyond the limit for blinking', () => {

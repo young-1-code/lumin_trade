@@ -583,6 +583,7 @@ export class Ledger {
       netExposure: 0,
       exposureLimit: 0,
       tReturnPpm: 0,
+      pnl: '0',
       signalCount: 0,
       forcedCloseAt: '14:55',
       updatedAt: Date.now(),

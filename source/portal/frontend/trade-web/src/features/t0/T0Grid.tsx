@@ -4,7 +4,7 @@ import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import DataGrid from '../../components/DataGrid';
 import InfoHeader from '../../components/InfoHeader';
 import { T0_STATUS_TEXT } from '../../shared/constants';
-import { formatPpm, formatQty, signClass } from '../../shared/format';
+import { formatPpm, formatQty, formatSignedMoney, signClass } from '../../shared/format';
 import type { T0Instance, T0Status } from '../../shared/types';
 import { formatCountdown, msUntilForcedClose } from './countdown';
 
@@ -16,16 +16,16 @@ const STATUS_COLOR: Record<T0Status, string> = {
 };
 
 const T0_COLUMN_HELP: Record<string, string> = {
-  instanceId: 'T0 策略实例编号，点击蓝色编号可查看详情。',
+  instanceId: 'T0 策略实例编号，点击蓝色实例号可查看详情。',
   code: 'T0 实例对应的交易标的代码。',
   codeName: '交易标的简称。',
   status: 'T0 实例当前的运行状态。',
   baseQty: '策略开始时持有的底仓数量。',
   buyQty: '策略运行期间累计买入数量。',
   sellQty: '策略运行期间累计卖出数量。',
-  netExposure: '当前净敞口方向和数量，正数为多头，负数为空头。',
+  netExposure: '当前敞口数量，红色数字表示多头，绿色数字表示空头。',
   tReturnPpm: 'T0 策略当前累计收益率。',
-  signalCount: '策略累计产生的交易信号数量。',
+  pnl: 'T0 策略当前累计盈亏，正数红色显示，负数绿色显示。',
   countdown: '距离强平截止时间的剩余时间。',
 };
 
@@ -37,7 +37,8 @@ export function t0Columns(
     {
       headerName: '实例号',
       field: 'instanceId',
-      minWidth: 140,
+      minWidth: 110,
+      headerClass: 'grid-clickable-column-header',
       cellRenderer: (params: ICellRendererParams<T0Instance>) => {
         const instance = params.data;
         if (!instance || !onInstanceClick) {
@@ -60,7 +61,11 @@ export function t0Columns(
       },
     },
     { headerName: '代码', field: 'code', width: 90 },
-    { headerName: '名称', field: 'codeName', width: 110 },
+    {
+      headerName: '名称',
+      field: 'codeName',
+      width: 130,
+    },
     {
       headerName: '状态',
       field: 'status',
@@ -91,7 +96,7 @@ export function t0Columns(
       valueFormatter: (params) => formatQty(params.value),
     },
     {
-      headerName: '净敞口',
+      headerName: '敞口',
       field: 'netExposure',
       width: 120,
       cellRenderer: (params: ICellRendererParams<T0Instance>) => {
@@ -99,7 +104,6 @@ export function t0Columns(
           return null;
         }
         const { netExposure, exposureLimit, instanceId } = params.data;
-        const direction = netExposure > 0 ? '多头' : netExposure < 0 ? '空头' : '中性';
         const classes = [signClass(netExposure)];
         if (exposureLimit > 0 && Math.abs(netExposure) >= exposureLimit) {
           classes.push('exposure-alert');
@@ -109,7 +113,6 @@ export function t0Columns(
             className={classes.filter(Boolean).join(' ')}
             data-testid={`t0-exposure-${instanceId}`}
           >
-            <span className="exposure-direction">{direction}</span>
             <span className="mono-number">{formatQty(Math.abs(netExposure))}</span>
           </span>
         );
@@ -121,7 +124,26 @@ export function t0Columns(
       width: 100,
       valueFormatter: (params) => formatPpm(params.value),
     },
-    { headerName: '信号数', field: 'signalCount', width: 90 },
+    {
+      headerName: '盈亏',
+      field: 'pnl',
+      width: 110,
+      cellRenderer: (params: ICellRendererParams<T0Instance>) => {
+        if (!params.data) {
+          return null;
+        }
+        const { pnl, instanceId } = params.data;
+        const numericSign = pnl.startsWith('-') ? -1 : pnl === '0' ? 0 : 1;
+        return (
+          <span
+            className={signClass(numericSign)}
+            data-testid={`t0-pnl-${instanceId}`}
+          >
+            {formatSignedMoney(pnl)}
+          </span>
+        );
+      },
+    },
     {
       headerName: '强平倒计时',
       colId: 'countdown',

@@ -1,14 +1,15 @@
 import { useCallback, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Button, message } from 'antd';
+import { AutoComplete, Button, Form, InputNumber, Modal, message } from 'antd';
 import { api } from '../api';
 import { ApiError } from '../api/client';
-import { useT0Instances } from '../api/hooks';
+import { useBoot, useT0Instances } from '../api/hooks';
 import T0Drawer from '../features/t0/T0Drawer';
 import T0Grid from '../features/t0/T0Grid';
 import { describeError } from '../shared/errors';
 import { allowedT0Actions } from '../features/parent-order/stateMachine';
-import type { T0Action, T0Instance } from '../shared/types';
+import type { CreateT0Request, T0Action, T0Instance } from '../shared/types';
+import { useSessionStore } from '../stores/session';
 
 const T0_ACTION_TEXT: Record<T0Action, string> = {
   start: '启动',
@@ -18,12 +19,130 @@ const T0_ACTION_TEXT: Record<T0Action, string> = {
 };
 const BATCH_ACTIONS: T0Action[] = ['start', 'pause', 'resume', 'stop'];
 
+interface CreateT0FormValues {
+  code: string;
+  baseQty: number;
+  buySignalPpm: number;
+  sellSignalPpm: number;
+}
+
+function CreateT0Modal({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose(): void;
+}) {
+  const [form] = Form.useForm<CreateT0FormValues>();
+  const queryClient = useQueryClient();
+  const { data: boot } = useBoot();
+  const acctId = useSessionStore((state) => state.acctId);
+  const accounts = useSessionStore((state) => state.accounts);
+  const account = accounts.find((item) => item.acctId === acctId);
+
+  const create = useMutation({
+    mutationFn: (input: CreateT0Request) => api.createT0(input),
+    onSuccess: () => {
+      message.success('T0 母单已创建');
+      form.resetFields();
+      void queryClient.invalidateQueries({ queryKey: ['t0'] });
+      onClose();
+    },
+    onError: (error) => {
+      const described =
+        error instanceof ApiError
+          ? describeError(error.code, error.message)
+          : { title: '系统异常', detail: '创建 T0 母单失败' };
+      void message.error(`${described.title}：${described.detail}`);
+    },
+  });
+
+  const submit = (values: CreateT0FormValues) => {
+    if (!acctId) {
+      void message.error('请先选择资金账号');
+      return;
+    }
+    create.mutate({
+      acctId,
+      code: values.code,
+      baseQty: values.baseQty,
+      buySignalPpm: values.buySignalPpm,
+      sellSignalPpm: values.sellSignalPpm,
+    });
+  };
+
+  return (
+    <Modal
+      open={open}
+      centered
+      title="创建 T0 母单"
+      okText="创建"
+      cancelText="取消"
+      confirmLoading={create.isPending}
+      onCancel={onClose}
+      onOk={() => void form.submit()}
+      destroyOnHidden
+    >
+      <div className="t0-create-account">
+        当前资金账号：{account ? `${account.name} · ${account.acctId}` : '未选择'}
+      </div>
+      <Form<CreateT0FormValues>
+        form={form}
+        layout="vertical"
+        initialValues={{ buySignalPpm: 1000, sellSignalPpm: 1000 }}
+        onFinish={submit}
+      >
+        <Form.Item
+          label="标的"
+          name="code"
+          rules={[{ required: true, message: '请选择标的' }]}
+        >
+          <AutoComplete
+            options={(boot?.codes ?? []).map((item) => ({
+              value: item.code,
+              label: `${item.code} ${item.name}`,
+            }))}
+            filterOption={(input, option) =>
+              String(option?.label ?? '').includes(input)
+            }
+            placeholder="代码 / 名称"
+          />
+        </Form.Item>
+        <Form.Item
+          label="底仓数量"
+          name="baseQty"
+          rules={[{ required: true, message: '请输入底仓数量' }]}
+        >
+          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+        <div className="form-row">
+          <Form.Item
+            label="买入信号阈值（ppm）"
+            name="buySignalPpm"
+            rules={[{ required: true, message: '请输入买入阈值' }]}
+          >
+            <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item
+            label="卖出信号阈值（ppm）"
+            name="sellSignalPpm"
+            rules={[{ required: true, message: '请输入卖出阈值' }]}
+          >
+            <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </div>
+      </Form>
+    </Modal>
+  );
+}
+
 export default function T0Page() {
   const queryClient = useQueryClient();
   const { data: instances = [] } = useT0Instances();
   const [detailId, setDetailId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const actionMutation = useMutation({
     mutationFn: ({ instanceId, action }: { instanceId: string; action: T0Action }) =>
@@ -85,6 +204,9 @@ export default function T0Page() {
           <span className="grid-toolbar-hint">勾选后批量操作</span>
         </div>
         <div className="toolbar-actions">
+          <Button type="primary" onClick={() => setCreateOpen(true)}>
+            创建母单
+          </Button>
           {BATCH_ACTIONS.map((action) => (
             <Button
               key={action}
@@ -115,6 +237,7 @@ export default function T0Page() {
         onClose={() => setDetailId(null)}
         onAction={(instanceId, action) => actionMutation.mutate({ instanceId, action })}
       />
+      <CreateT0Modal open={createOpen} onClose={() => setCreateOpen(false)} />
     </div>
   );
 }

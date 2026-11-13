@@ -3,6 +3,7 @@ import type {
   BootData,
   CancelBatchFilter,
   CreateParentRequest,
+  CreateT0Request,
   Fill,
   LoginResult,
   Order,
@@ -140,6 +141,13 @@ export function createRealApi(): RestApi {
     },
     getInstance(instanceId: string) {
       return request<T0Detail>(`/t0-instances/${encodeURIComponent(instanceId)}`);
+    },
+    createT0(input: CreateT0Request) {
+      return request<T0Instance>(
+        '/t0-instances',
+        { method: 'POST', body: JSON.stringify(input) },
+        { idempotent: true },
+      );
     },
     instanceAction(instanceId: string, action: T0Action) {
       return request<T0Instance>(
