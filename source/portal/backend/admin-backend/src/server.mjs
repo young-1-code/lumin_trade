@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 
-const PORT = Number(process.env.PORT || 8787);
+const PORT = Number(process.env.PORT || 19991);
 const HOST = process.env.HOST || '127.0.0.1';
 const ACCESS_TTL_MS = 15 * 60 * 1000;
 

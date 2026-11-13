@@ -9,7 +9,7 @@ lumin 交易终端前端（React 18 + TypeScript + Vite）。设计依据：`pro
 ```bash
 cd source/portal/frontend/trade-web
 npm install
-npm run dev        # http://localhost:5173
+npm run dev        # http://localhost:9990
 npm test           # Vitest 全量
 npm run build      # 类型检查 + 生产构建
 ```

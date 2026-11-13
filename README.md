@@ -145,7 +145,7 @@ PYTHONPATH=source python3 -m unittest discover -s source/ai_signal/single_timing
 cd source/portal/backend/trade-backend
 pnpm install --registry https://registry.npmmirror.com
 pnpm test
-pnpm dev    # 默认 0.0.0.0:8080，可用 PORT / HOST 覆盖
+pnpm dev    # 默认 0.0.0.0:19990，可用 PORT / HOST 覆盖
 ```
 
 管理 BFF：
@@ -153,7 +153,7 @@ pnpm dev    # 默认 0.0.0.0:8080，可用 PORT / HOST 覆盖
 ```bash
 cd source/portal/backend/admin-backend
 npm test
-npm start   # 健康检查 http://127.0.0.1:8787/healthz
+npm start   # 健康检查 http://127.0.0.1:19991/healthz
 ```
 
 交易终端与管理后台（各自目录内 `npm install` 后）：
@@ -168,11 +168,12 @@ npm run build
 
 ```bash
 VITE_API_MODE=real \
-VITE_API_BASE=http://127.0.0.1:8080 \
-VITE_WS_URL=ws://127.0.0.1:8080/ws \
+VITE_API_BASE=http://127.0.0.1:19990 \
+VITE_WS_URL=ws://127.0.0.1:19990/ws \
 npm run dev
 ```
 
+交易终端默认访问 `http://localhost:9990`，管理后台默认访问 `http://localhost:9991`。
 
 开发账号、验证码和本地 TOTP 只存在于对应模块 README，仅供本机联调，不能用于任何共享或生产环境。
 

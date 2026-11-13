@@ -11,6 +11,7 @@ npm install
 npm run dev
 ```
 
+本地开发地址：`http://localhost:9991`。
 
 生产构建：`npm run build`，产物位于 `dist/`。
 

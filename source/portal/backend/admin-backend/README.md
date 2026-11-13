@@ -19,7 +19,7 @@ lumin 管理 BFF（admin-BFF），只服务 `source/portal/frontend/admin-web`�
 ```bash
 npm test
 npm start
-curl http://127.0.0.1:8787/healthz
+curl http://127.0.0.1:19991/healthz
 ```
 
 开发账号：`wangmin / admin-password-2026`（管理员）、`zhangwei / risk-password-2026`（风控岗），TOTP 示例值为 `000000`。示例凭证仅用于本地开发，生产环境必须接入真实 IAM/TOTP。

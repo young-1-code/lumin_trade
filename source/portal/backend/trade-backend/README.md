@@ -16,7 +16,7 @@ lumin 交易 BFF，只服务 `source/portal/frontend/trade-web`。
 ```bash
 cd source/portal/backend/trade-backend
 pnpm install --registry https://registry.npmmirror.com
-pnpm dev        # tsx watch，默认 0.0.0.0:8080
+pnpm dev        # tsx watch，默认 0.0.0.0:19990
 pnpm test       # vitest
 pnpm typecheck  # tsc --noEmit
 ```
@@ -32,5 +32,5 @@ pnpm typecheck  # tsc --noEmit
 `source/portal/frontend/trade-web` 默认 `VITE_API_MODE=mock`。指向本服务时：
 
 ```bash
-VITE_API_MODE=real VITE_API_BASE=http://127.0.0.1:8080 VITE_WS_URL=ws://127.0.0.1:8080/ws pnpm dev
+VITE_API_MODE=real VITE_API_BASE=http://127.0.0.1:19990 VITE_WS_URL=ws://127.0.0.1:19990/ws pnpm dev
 ```
