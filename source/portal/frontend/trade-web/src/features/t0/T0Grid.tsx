@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Tag } from 'antd';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import DataGrid from '../../components/DataGrid';
+import InfoHeader from '../../components/InfoHeader';
 import { T0_STATUS_TEXT } from '../../shared/constants';
 import { formatPpm, formatQty, signClass } from '../../shared/format';
 import type { T0Instance, T0Status } from '../../shared/types';
@@ -14,11 +15,25 @@ const STATUS_COLOR: Record<T0Status, string> = {
   FINISHED: 'success',
 };
 
+const T0_COLUMN_HELP: Record<string, string> = {
+  instanceId: 'T0 策略实例编号，点击蓝色编号可查看详情。',
+  code: 'T0 实例对应的交易标的代码。',
+  codeName: '交易标的简称。',
+  status: 'T0 实例当前的运行状态。',
+  baseQty: '策略开始时持有的底仓数量。',
+  buyQty: '策略运行期间累计买入数量。',
+  sellQty: '策略运行期间累计卖出数量。',
+  netExposure: '当前净敞口方向和数量，正数为多头，负数为空头。',
+  tReturnPpm: 'T0 策略当前累计收益率。',
+  signalCount: '策略累计产生的交易信号数量。',
+  countdown: '距离强平截止时间的剩余时间。',
+};
+
 export function t0Columns(
   now: Date,
   onInstanceClick?: (instance: T0Instance) => void,
 ): ColDef<T0Instance>[] {
-  return [
+  const columns: ColDef<T0Instance>[] = [
     {
       headerName: '实例号',
       field: 'instanceId',
@@ -128,6 +143,16 @@ export function t0Columns(
       },
     },
   ];
+
+  return columns.map((column) => ({
+    ...column,
+    headerComponent: InfoHeader,
+    headerComponentParams: {
+      description:
+        T0_COLUMN_HELP[String(column.field ?? column.colId ?? '')] ??
+        '该列用于展示 T0 策略运行信息。',
+    },
+  }));
 }
 
 export default function T0Grid({

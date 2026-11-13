@@ -803,9 +803,40 @@ body,
 }
 
 .grid-toolbar-hint {
-  color: #2563eb;
+  color: #64748b;
   font-size: 11px;
   white-space: nowrap;
+}
+
+.grid-header-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #334155;
+  font: inherit;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.grid-header-info:hover,
+.grid-header-info:focus-visible {
+  color: #1d4ed8;
+  outline: none;
+}
+
+.grid-header-info .anticon {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.grid-header-info-content {
+  display: block;
+  max-width: 260px;
+  line-height: 1.5;
 }
 
 .parent-name-link {

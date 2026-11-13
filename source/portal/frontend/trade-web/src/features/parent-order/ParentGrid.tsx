@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Progress, Tag } from 'antd';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import DataGrid from '../../components/DataGrid';
+import InfoHeader from '../../components/InfoHeader';
 import { BIZ_TEXT, PARENT_STATUS_TEXT, SIDE_TEXT } from '../../shared/constants';
 import { formatPpm, formatPrice, formatQty } from '../../shared/format';
 import type { ParentOrder, ParentStatus } from '../../shared/types';
@@ -13,10 +14,25 @@ const STATUS_COLOR: Record<ParentStatus, string> = {
   FINISHED: 'success',
 };
 
+const PARENT_COLUMN_HELP: Record<string, string> = {
+  name: '母单策略名称，点击蓝色名称可查看完整详情。',
+  code: '母单对应的交易标的代码。',
+  codeName: '交易标的简称。',
+  side: '母单的买入或卖出方向。',
+  bizType: '母单所属的交易业务类型。',
+  targetQty: '母单计划完成的总数量。',
+  filledQty: '当前已经成交的数量。',
+  progressPpm: '已成交数量占目标数量的比例。',
+  benchmarkPrice: '算法拆单使用的参考基准价格。',
+  avgPrice: '当前子单的平均成交价格。',
+  slippagePpm: '平均成交价相对基准价的偏离幅度。',
+  status: '母单当前所处的执行状态。',
+};
+
 export function createParentColumns(
   onNameClick?: (parent: ParentOrder) => void,
 ): ColDef<ParentOrder>[] {
-  return [
+  const columns: ColDef<ParentOrder>[] = [
   {
     headerName: '名称',
     field: 'name',
@@ -110,6 +126,16 @@ export function createParentColumns(
       ) : null,
   },
   ];
+
+  return columns.map((column) => ({
+    ...column,
+    headerComponent: InfoHeader,
+    headerComponentParams: {
+      description:
+        PARENT_COLUMN_HELP[String(column.field ?? column.colId ?? '')] ??
+        '该列用于展示母单执行信息。',
+    },
+  }));
 }
 
 export const PARENT_COLUMNS: ColDef<ParentOrder>[] = createParentColumns();

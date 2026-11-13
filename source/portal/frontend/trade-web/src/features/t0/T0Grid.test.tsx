@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { act, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import T0Grid from './T0Grid';
 import type { T0Instance } from '../../shared/types';
 
@@ -28,6 +29,14 @@ afterEach(() => {
 });
 
 describe('T0Grid', () => {
+  test('explains a column when its info icon is clicked', async () => {
+    const user = userEvent.setup();
+    render(<T0Grid instances={[instance()]} />);
+
+    await user.click(screen.getByRole('button', { name: '代码说明' }));
+    expect(await screen.findByText('T0 实例对应的交易标的代码。')).toBeInTheDocument();
+  });
+
   test('colors positive exposure red and negative exposure green', () => {
     render(
       <T0Grid
