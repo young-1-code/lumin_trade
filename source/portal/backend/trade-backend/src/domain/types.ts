@@ -21,7 +21,7 @@ export type AlertLevel = 'D0' | 'D1' | 'D2' | 'D5';
 export interface Account {
   acctId: string;
   name: string;
-  type: 'cash' | 'margin';
+  type: 'cash' | 'margin' | 'future';
   bizType?: BizType;
 }
 

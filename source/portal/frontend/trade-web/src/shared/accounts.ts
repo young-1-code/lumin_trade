@@ -5,5 +5,8 @@ export function accountBizType(account: Pick<Account, 'type' | 'bizType'> | null
   if (account?.bizType) {
     return account.bizType;
   }
+  if (account?.type === 'future') {
+    return 'future';
+  }
   return account?.type === 'margin' ? 'margin' : 'spot';
 }

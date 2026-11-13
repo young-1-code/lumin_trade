@@ -52,8 +52,9 @@ export interface Envelope<T = unknown> {
 export interface Account {
   acctId: string;
   name: string;
-  type: 'cash' | 'margin';
-  /** Account-level trading mode; optional for older mock sessions. */
+  /** Legacy cash/margin values remain supported; futures is a separate account type. */
+  type: 'cash' | 'margin' | 'future';
+  /** Account-level trading mode; optional for older sessions. */
   bizType?: BizType;
 }
 

@@ -9,6 +9,7 @@ const loginResult: LoginResult = {
   accounts: [
     { acctId: 'A1001', name: '自营现货账户', type: 'cash' },
     { acctId: 'A1002', name: '两融信用账户', type: 'margin' },
+    { acctId: 'A1003', name: '期货账户', type: 'future', bizType: 'future' },
   ],
 };
 
@@ -48,5 +49,13 @@ describe('session store', () => {
 
     expect(useSessionStore.getState().acctId).toBe('A1002');
     expect(useSessionStore.getState().bizType).toBe('margin');
+  });
+
+  test('selecting futures switches to the separate futures account', () => {
+    useSessionStore.getState().login(loginResult);
+    useSessionStore.getState().setBiz('future');
+
+    expect(useSessionStore.getState().acctId).toBe('A1003');
+    expect(useSessionStore.getState().bizType).toBe('future');
   });
 });
