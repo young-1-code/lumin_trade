@@ -84,6 +84,7 @@ export function t0Columns(
           return null;
         }
         const { netExposure, exposureLimit, instanceId } = params.data;
+        const direction = netExposure > 0 ? '多头' : netExposure < 0 ? '空头' : '中性';
         const classes = [signClass(netExposure)];
         if (exposureLimit > 0 && Math.abs(netExposure) >= exposureLimit) {
           classes.push('exposure-alert');
@@ -93,7 +94,8 @@ export function t0Columns(
             className={classes.filter(Boolean).join(' ')}
             data-testid={`t0-exposure-${instanceId}`}
           >
-            {formatQty(netExposure)}
+            <span className="exposure-direction">{direction}</span>
+            <span className="mono-number">{formatQty(Math.abs(netExposure))}</span>
           </span>
         );
       },

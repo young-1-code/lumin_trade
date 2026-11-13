@@ -40,6 +40,8 @@ describe('T0Grid', () => {
 
     expect(screen.getByTestId('t0-exposure-T0-LONG').className).toContain('text-up');
     expect(screen.getByTestId('t0-exposure-T0-SHORT').className).toContain('text-down');
+    expect(screen.getByTestId('t0-exposure-T0-LONG')).toHaveTextContent('多头');
+    expect(screen.getByTestId('t0-exposure-T0-SHORT')).toHaveTextContent('空头');
   });
 
   test('marks exposure at or beyond the limit for blinking', () => {

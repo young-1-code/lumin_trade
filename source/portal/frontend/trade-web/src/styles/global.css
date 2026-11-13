@@ -989,6 +989,12 @@ body,
   font-weight: 700;
 }
 
+.exposure-direction {
+  margin-right: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
 .exposure-alert {
   font-weight: 700;
   animation: exposure-blink 1s steps(1, end) infinite;

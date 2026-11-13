@@ -82,6 +82,13 @@ export default function T0Drawer({
   const remaining = instance
     ? msUntilForcedClose(now, instance.forcedCloseAt)
     : 0;
+  const exposureDirection = instance
+    ? instance.netExposure > 0
+      ? '多头'
+      : instance.netExposure < 0
+        ? '空头'
+        : '中性'
+    : '中性';
 
   const signalOption = useMemo<EChartsOption>(() => {
     const signals = data?.signals ?? [];
@@ -164,7 +171,8 @@ export default function T0Drawer({
             <Descriptions.Item label="买入">{formatQty(instance.buyQty)}</Descriptions.Item>
             <Descriptions.Item label="卖出">{formatQty(instance.sellQty)}</Descriptions.Item>
             <Descriptions.Item label="净敞口">
-              {formatQty(instance.netExposure)}（上限 {formatQty(instance.exposureLimit)}）
+              {exposureDirection} {formatQty(Math.abs(instance.netExposure))}（上限{' '}
+              {formatQty(instance.exposureLimit)}）
             </Descriptions.Item>
             <Descriptions.Item label="T 收益">
               {formatPpm(instance.tReturnPpm)}
