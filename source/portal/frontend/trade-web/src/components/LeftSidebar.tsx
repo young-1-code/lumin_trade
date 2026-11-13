@@ -27,7 +27,10 @@ export default function LeftSidebar() {
       {!leftCollapsed && (
         <div className="sidebar-body">
           <section className="sidebar-section">
-            <h3>自选</h3>
+            <div className="sidebar-section-heading">
+              <h3>自选</h3>
+              <span className="data-status">行情未接入</span>
+            </div>
             <Watchlist codes={boot?.watchlist ?? []} codeInfos={boot?.codes ?? []} />
           </section>
           <section className="sidebar-section">

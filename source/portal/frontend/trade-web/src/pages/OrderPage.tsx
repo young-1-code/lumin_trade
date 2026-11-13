@@ -13,6 +13,17 @@ export default function OrderPage() {
 
   return (
     <div className="page order-page">
+      <div className="page-heading">
+        <div>
+          <div className="page-eyebrow">交易工作台 / ORDER DESK</div>
+          <h1>普通委托</h1>
+          <p>快速完成现货、两融与期货下单，实时跟踪委托状态。</p>
+        </div>
+        <div className="page-heading-note">
+          <span className="page-heading-dot" />
+          <span>交易链路就绪</span>
+        </div>
+      </div>
       <Tabs
         className="biz-tabs"
         activeKey={bizType}

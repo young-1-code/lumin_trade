@@ -74,7 +74,7 @@ describe('LoginPage', () => {
     expect(await screen.findByTestId('app-shell')).toBeInTheDocument();
     expect(screen.getByTestId('top-nav')).toBeInTheDocument();
     expect(screen.getByTestId('left-sidebar')).toBeInTheDocument();
-    expect(screen.getByTestId('right-quote-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('right-quote-panel')).not.toBeInTheDocument();
     expect(screen.getByTestId('status-bar')).toBeInTheDocument();
   });
 });

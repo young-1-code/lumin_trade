@@ -33,6 +33,14 @@ export default function T0Page() {
 
   return (
     <div className="page t0-page">
+      <div className="page-heading compact-page-heading">
+        <div>
+          <div className="page-eyebrow">日内回转 / INTRADAY</div>
+          <h1>T0 交易</h1>
+          <p>监控策略实例、敞口和强平截止时间。</p>
+        </div>
+        <div className="page-heading-note">风险可控</div>
+      </div>
       <div className="grid-toolbar">
         <span className="muted">共 {instances.length} 个 T0 实例</span>
         <span className="muted">强平截止 14:50</span>

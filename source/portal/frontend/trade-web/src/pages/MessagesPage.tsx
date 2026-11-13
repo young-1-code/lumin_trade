@@ -45,8 +45,16 @@ export default function MessagesPage() {
 
   return (
     <div className="page messages-page">
+      <div className="page-heading compact-page-heading">
+        <div>
+          <div className="page-eyebrow">风险中心 / RISK CENTER</div>
+          <h1>消息中心</h1>
+          <p>查看风控告警、交易提醒与处理状态。</p>
+        </div>
+        <div className="page-heading-note">需关注 {unread} 条</div>
+      </div>
       <div className="grid-toolbar">
-        <h2>消息中心</h2>
+        <span className="section-title">全部消息</span>
         <Space size={12}>
           <span className="muted">
             共 {visible.length} 条，未读 {unread} 条

@@ -15,7 +15,6 @@ const CONN_TEXT: Record<string, string> = {
 export default function StatusBar() {
   const connState = useUiStore((state) => state.connState);
   const holes = useUiStore((state) => state.holes);
-  const lastTickTs = useUiStore((state) => state.lastTickTs);
   const reconnectCount = useUiStore((state) => state.reconnectCount);
   const acctId = useSessionStore((state) => state.acctId);
   const { data: fills } = useFills(acctId);
@@ -27,9 +26,6 @@ export default function StatusBar() {
     return () => clearInterval(timer);
   }, []);
 
-  const quoteDelay =
-    lastTickTs === null ? '—' : `${Math.max(0, now.getTime() - lastTickTs)}ms`;
-
   return (
     <footer className="status-bar" data-testid="status-bar">
       <span className={`conn-state conn-${connState}`}>
@@ -37,7 +33,7 @@ export default function StatusBar() {
         {CONN_TEXT[connState] ?? connState}
       </span>
       <span>市场：{marketPhase(now)}</span>
-      <span>行情延迟：{quoteDelay}</span>
+      <span className="status-source">行情源：未接入</span>
       <span>今日成交：{fills?.length ?? '—'}</span>
       <span>风控告警：{alerts?.length ?? '—'}</span>
       <span>重连次数：{reconnectCount}</span>

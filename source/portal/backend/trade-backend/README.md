@@ -23,6 +23,18 @@ pnpm typecheck  # tsc --noEmit
 
 端口与地址用 `PORT`、`HOST` 覆盖。
 
+## 本地行情回放
+
+`src/replay/marketReplayData.ts` 内置了 2026-11-13 从腾讯财经公开接口抓取的 6 个标的日线样本：贵州茅台、平安银行、宁德时代、中国平安、五粮液和沪深 300 ETF。样本只用于本地测试实验，不代表实时行情或交易建议。
+
+开启回放后，行情每隔一段时间推进一根样本 K 线，播完会循环到第一根：
+
+```bash
+MARKET_REPLAY=1 MARKET_REPLAY_INTERVAL_MS=1000 pnpm dev
+```
+
+`MARKET_REPLAY_INTERVAL_MS` 默认为 3000 毫秒。关闭 `MARKET_REPLAY` 或不设置时，继续使用原有的合成行情。
+
 ## 演示账号
 
 仅供开发联调：用户名 `trader01`，密码 `lumin-trade`，验证码任意 6 位数字。登录返回会话 token（8 小时）和一次性 WS token（10 分钟，连接时消费）。会话中途换 WS token 走 `POST /api/v1/auth/ws-token`。

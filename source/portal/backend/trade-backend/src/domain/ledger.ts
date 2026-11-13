@@ -34,6 +34,7 @@ import {
   type T0Detail,
   type T0Instance,
 } from './types.js';
+import type { MarketReplay } from '../replay/marketReplay.js';
 
 export interface DomainEvent {
   topic: string;
@@ -42,6 +43,11 @@ export interface DomainEvent {
 }
 
 export type EventSink = (event: DomainEvent) => void;
+
+export interface LedgerOptions {
+  /** Optional deterministic captured-market provider used by local experiments. */
+  replay?: MarketReplay;
+}
 
 /** 价格定点（万分之一）相乘，结果仍是定点字符串，全程不用浮点。 */
 function mulFixed(price: string, qty: number): string {
@@ -120,8 +126,10 @@ export class Ledger {
   private audits: AuditLog[];
   private counter = 1000;
   private readonly lastQuote = new Map<string, Quote>();
+  private readonly replay?: MarketReplay;
 
-  constructor(private readonly sink: EventSink = () => {}) {
+  constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
+    this.replay = options.replay;
     const base = Date.now();
     this.orders = seedOrders(base);
     this.fills = seedFills(base);
@@ -173,7 +181,7 @@ export class Ledger {
     if (!CODES.some((item) => item.code === code)) {
       throw new ApiError(10002, '标的不存在', 404);
     }
-    const quote = quoteFor(code, Date.now());
+    const quote = this.replay?.quote(code) ?? quoteFor(code, Date.now());
     this.lastQuote.set(code, quote);
     return quote;
   }
@@ -183,6 +191,14 @@ export class Ledger {
    * 返回需要推送的帧，调用方决定发给谁。
    */
   tick(code: string): { quote: Quote; tick: QuoteTick | null } {
+    if (!CODES.some((item) => item.code === code)) {
+      throw new ApiError(10002, '标的不存在', 404);
+    }
+    const replayTick = this.replay?.tick(code, this.lastQuote.get(code));
+    if (replayTick) {
+      this.lastQuote.set(code, replayTick.quote);
+      return replayTick;
+    }
     const prev = this.lastQuote.get(code) ?? quoteFor(code, Date.now());
     const base = BigInt(PRICE_BASE[code] ?? '1000000');
     const swing = BigInt((this.counter % 9) - 4) * 1000n;

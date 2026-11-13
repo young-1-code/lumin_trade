@@ -12,6 +12,8 @@ interface Deps {
   push: PushGateway;
   /** 测试里关掉行情定时推送。 */
   liveQuotes?: boolean;
+  /** 行情推送间隔，回放实验可缩短到 1 秒。 */
+  quoteIntervalMs?: number;
   /** 越权订阅等安全事件的审计出口，由路由层接到账本。 */
   onAudit?: (actor: string, action: string, target: string, detail: string) => void;
 }
@@ -27,7 +29,7 @@ interface ClientMessage {
 const QUOTE_INTERVAL_MS = 3_000;
 
 export async function registerPush(app: FastifyInstance, deps: Deps): Promise<void> {
-  const { ledger, auth, push, liveQuotes = true, onAudit } = deps;
+  const { ledger, auth, push, liveQuotes = true, quoteIntervalMs = QUOTE_INTERVAL_MS, onAudit } = deps;
   await app.register(websocket);
 
   app.get('/ws', { websocket: true }, (socket: WebSocket, request) => {
@@ -89,7 +91,7 @@ export async function registerPush(app: FastifyInstance, deps: Deps): Promise<vo
         push.publish({ topic: `quote:${code}`, type: 'quote.tick', data: tick });
       }
     }
-  }, QUOTE_INTERVAL_MS);
+  }, quoteIntervalMs);
   timer.unref();
 
   app.addHook('onClose', async () => {

@@ -224,6 +224,14 @@ export default function AlgoPage() {
 
   return (
     <div className="page algo-page">
+      <div className="page-heading compact-page-heading">
+        <div>
+          <div className="page-eyebrow">执行管理 / ALGO EXECUTION</div>
+          <h1>算法拆单</h1>
+          <p>创建母单、跟踪执行进度，并在需要时进行干预。</p>
+        </div>
+        <div className="page-heading-note">母单策略</div>
+      </div>
       <Tabs
         activeKey={tab}
         onChange={(key) => setSearchParams(key === 'list' ? {} : { tab: key })}

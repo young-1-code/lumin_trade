@@ -231,6 +231,15 @@ export default function OrderEntryPanel() {
 
   return (
     <section className="order-entry" data-testid="order-entry">
+      <div className="order-entry-heading">
+        <div>
+          <span className="section-kicker">ORDER ENTRY</span>
+          <h2>快速下单</h2>
+        </div>
+        <span className={`side-indicator ${side === 'buy' ? 'is-buy' : 'is-sell'}`}>
+          {side === 'buy' ? '买入模式' : '卖出模式'}
+        </span>
+      </div>
       <Form<OrderFormValues>
         form={form}
         layout="vertical"

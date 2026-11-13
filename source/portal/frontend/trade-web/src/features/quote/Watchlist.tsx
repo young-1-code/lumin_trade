@@ -1,7 +1,4 @@
 import type { CodeInfo } from '../../shared/types';
-import { formatPercent, formatPrice, signClass } from '../../shared/format';
-import { useQuote } from '../../stores/quoteHooks';
-import { useUiStore } from '../../stores/ui';
 
 interface WatchlistProps {
   codes: string[];
@@ -9,30 +6,13 @@ interface WatchlistProps {
 }
 
 function WatchRow({ code, name }: { code: string; name: string }) {
-  const quote = useQuote(code);
-  const activeCode = useUiStore((state) => state.activeCode);
-  const setActiveCode = useUiStore((state) => state.setActiveCode);
-
   return (
     <li
-      className={`quote-line watch-row${activeCode === code ? ' is-active' : ''}`}
-      onClick={() => setActiveCode(code)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          setActiveCode(code);
-        }
-      }}
+      className="watch-row"
     >
       <span className="code-name">
-        {code} {name}
-      </span>
-      <span className={`mono-number ${signClass(quote?.changePpm ?? 0)}`}>
-        {quote ? formatPrice(quote.last) : '—'}
-      </span>
-      <span className={`mono-number ${signClass(quote?.changePpm ?? 0)}`}>
-        {quote ? formatPercent(quote.changePpm) : '—'}
+        <strong>{code}</strong>
+        <span>{name}</span>
       </span>
     </li>
   );

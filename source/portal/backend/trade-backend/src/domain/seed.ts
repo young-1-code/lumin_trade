@@ -30,7 +30,9 @@ export const CODES: CodeInfo[] = [
   { code: 'IH2412', name: '上证50股指2512', market: 'CFFEX', lotSize: 1 },
 ];
 
-export const WATCHLIST = ['600519', '000001', '300750', 'IF2412'];
+// Captured symbols are the default replay universe. IF2412 remains available
+// in the code catalog for order-flow tests, but has no captured sample.
+export const WATCHLIST = ['600519', '000001', '300750', '601318', '000858', '510300'];
 
 /** 基准价，万分之一定点。 */
 export const PRICE_BASE: Record<string, string> = {

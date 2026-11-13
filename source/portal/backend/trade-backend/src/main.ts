@@ -5,10 +5,20 @@ import { IdempotencyStore } from './http/idempotency.js';
 import { registerRoutes } from './http/routes.js';
 import { PushGateway } from './push/gateway.js';
 import { registerPush } from './push/server.js';
+import { MarketReplay } from './replay/marketReplay.js';
+import { MARKET_REPLAY_DATA } from './replay/marketReplayData.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
   liveQuotes?: boolean;
+  /** 使用抓取的公开日线样本循环回放。默认由 MARKET_REPLAY=1 开启。 */
+  marketReplay?: boolean;
+  /** 覆盖行情推送间隔，单位毫秒。 */
+  marketReplayIntervalMs?: number;
+}
+
+function positiveInterval(value: number | undefined, fallback: number): number {
+  return value && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
@@ -34,9 +44,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     }
   });
   const push = new PushGateway();
+  const replayEnabled = options.marketReplay ?? process.env.MARKET_REPLAY === '1';
+  const replay = replayEnabled ? new MarketReplay(MARKET_REPLAY_DATA) : undefined;
   const ledger = new Ledger((event) => {
     push.publish(event);
-  });
+  }, { replay });
   const auth = new AuthService();
   const idempotency = new IdempotencyStore();
 
@@ -46,6 +58,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     auth,
     push,
     liveQuotes: options.liveQuotes,
+    quoteIntervalMs: positiveInterval(
+      options.marketReplayIntervalMs,
+      positiveInterval(Number(process.env.MARKET_REPLAY_INTERVAL_MS), 3_000),
+    ),
     onAudit: (actor, action, target, detail) => ledger.audit(actor, action, target, detail),
   });
   return app;

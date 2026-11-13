@@ -6,7 +6,6 @@ import { useUiStore } from '../stores/ui';
 import { useRealtimeBridge } from '../ws/useRealtimeBridge';
 import RiskAlertLayer from '../features/risk/RiskAlertLayer';
 import LeftSidebar from './LeftSidebar';
-import RightQuotePanel from './RightQuotePanel';
 import StatusBar from './StatusBar';
 import TopNav from './TopNav';
 
@@ -28,7 +27,6 @@ export default function AppShell() {
           <Outlet />
         </Suspense>
       </main>
-      <RightQuotePanel />
       <StatusBar />
     </div>
   );
