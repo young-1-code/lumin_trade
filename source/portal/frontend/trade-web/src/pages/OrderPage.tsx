@@ -4,6 +4,7 @@ import type { BizType } from '../shared/types';
 import { useSessionStore } from '../stores/session';
 import OrderEntryPanel from '../features/order-entry/OrderEntryPanel';
 import OrderTabs from '../features/order-entry/OrderTabs';
+import OrderMarketPanel from '../features/quote/OrderMarketPanel';
 
 const BIZ_TYPES: BizType[] = ['spot', 'margin', 'future'];
 
@@ -32,8 +33,9 @@ export default function OrderPage() {
       />
       <div className="order-layout">
         <OrderEntryPanel />
-        <OrderTabs />
+        <OrderMarketPanel />
       </div>
+      <OrderTabs />
     </div>
   );
 }
