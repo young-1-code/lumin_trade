@@ -69,4 +69,4 @@ SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
 - query_gateway 的副本完全由 RESYNC 标记驱动重建;成交镜像上限 1024 条,
   权威流水在 trade_gateway 的 Journal。
 - 完整计划与后续任务见
-  `docs/superpowers/plans/2026-11-09-gateway-dual-process.md`。
+  `docs/plans/2026-11-09-gateway-dual-process.md`。

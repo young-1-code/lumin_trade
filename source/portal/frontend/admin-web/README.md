@@ -1,6 +1,6 @@
 # admin-web
 
-lumin 运维管理后台前端（管控面），使用与 `trade-web` 相同的 React + TypeScript + Vite 工程约定，设计依据：`product/运维管理后台系统.md` 与 `product/design/lumin-ops-console.html`。
+lumin 运维管理后台前端（管控面），使用与 `trade-web` 相同的 React + TypeScript + Vite 工程约定，设计依据：`product/portal/运维管理后台系统.md` 与 `product/prototypes/lumin-ops-console.html`。
 
 与 `trade-web` 物理分离：独立域名、内网部署（admin.lumin.internal），交易终端用户不可见、不可达。
 
@@ -10,6 +10,7 @@ lumin 运维管理后台前端（管控面），使用与 `trade-web` 相同的 
 npm install
 npm run dev
 ```
+
 
 生产构建：`npm run build`，产物位于 `dist/`。
 

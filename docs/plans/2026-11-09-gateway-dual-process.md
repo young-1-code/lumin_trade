@@ -8,7 +8,7 @@
 
 **Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，只读依赖）、`source/core/comm`（已交付的 lumin::comm/lumin::wire/lumin::codec）。
 
-**Spec:** `product/通信数据结构设计.md` V0.9（锚文档：§2.2 帧/心跳/seq、§2.4 通道清单、§2.5 生命周期与恢复协议、§3.1/§3.2 消息、§8 错误码）+ `product/交易系统设计框架.md` V1.3（§1.1 拆分注、§2.1/§2.2 模块职责、§5.3 启动序列）。编码规范：`docs/C与C++编码规范.md`。
+**Spec:** `product/architecture/通信数据结构设计.md` V0.9（锚文档：§2.2 帧/心跳/seq、§2.4 通道清单、§2.5 生命周期与恢复协议、§3.1/§3.2 消息、§8 错误码）+ `product/architecture/交易系统设计框架.md` V1.3（§1.1 拆分注、§2.1/§2.2 模块职责、§5.3 启动序列）。编码规范：`docs/standards/C与C++编码规范.md`。
 
 ## Global Constraints
 

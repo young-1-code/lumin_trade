@@ -8,7 +8,7 @@
 
 **Tech Stack:** React 18.3 + TypeScript 5.6 + Vite 5 / Ant Design 5 / AG Grid Community 32 / ECharts 5（SVG renderer）/ TanStack Query 5 / Zustand 4 / React Router 6 / Vitest 2 + Testing Library。
 
-**Spec:** `product/web交易终端设计.md`（V1.1）
+**Spec:** `product/portal/web交易终端设计.md`（V1.1）
 
 ## Global Constraints
 

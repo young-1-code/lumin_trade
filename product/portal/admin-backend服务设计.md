@@ -5,7 +5,7 @@
 | 文档版本 | V1.0 |
 | 编写日期 | 2026-11-11 |
 | 上游文档 | 《运维管理后台系统设计》V1.1、《交易系统设计框架》V1.3、《通信数据结构设计》V0.9、《风控设计规则》V1.1 |
-| 页面依据 | `product/design/lumin-ops-console.html` |
+| 页面依据 | `product/prototypes/lumin-ops-console.html` |
 | 服务对象 | `source/portal/frontend/admin-web` |
 | 实现建议 | Node.js + TypeScript admin-BFF；配置/监控服务可独立部署 |
 | 文档状态 | 待评审 |

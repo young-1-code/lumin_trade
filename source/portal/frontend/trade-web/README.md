@@ -1,6 +1,6 @@
 # trade-web
 
-lumin 交易终端前端（React 18 + TypeScript + Vite）。设计依据：`product/web交易终端设计.md`。
+lumin 交易终端前端（React 18 + TypeScript + Vite）。设计依据：`product/portal/web交易终端设计.md`。
 
 管理后台是独立工程，见 `source/portal/frontend/admin-web`，两者分别部署。
 

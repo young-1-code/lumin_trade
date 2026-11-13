@@ -4,7 +4,7 @@ lumin 交易 BFF，只服务 `source/portal/frontend/trade-web`。
 
 ## 职责
 
-- 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/web交易终端设计.md`。
+- 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/portal/web交易终端设计.md`。
 - 鉴权、幂等、推送扇出与聚合在本服务完成。
 - 下单、撤单、母单与 T0 实例目前由内存账本 `src/domain/ledger.ts` 承接。它的方法签名就是将来替换成交易核心 gRPC 适配器的边界，账本发出的领域事件由推送网关按 topic 下发。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。

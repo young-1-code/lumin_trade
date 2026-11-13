@@ -1,6 +1,6 @@
 # admin-backend
 
-lumin 管理 BFF（admin-BFF），只服务 `source/portal/frontend/admin-web`。设计依据：`product/运维管理后台系统.md`。
+lumin 管理 BFF（admin-BFF），只服务 `source/portal/frontend/admin-web`。设计依据：`product/portal/运维管理后台系统.md`。
 
 ## 职责
 
@@ -35,4 +35,4 @@ curl http://127.0.0.1:8787/healthz
 
 当前实现将阈值提审状态与生效状态分开：`POST /admin/risk/thresholds` 只生成“待复核”版本，`POST /admin/risk/thresholds/:id/review` 通过后才切换生效版本并记录下发。
 
-完整接口与状态机约束见 `product/admin-backend服务设计.md`。
+完整接口与状态机约束见 `product/portal/admin-backend服务设计.md`。

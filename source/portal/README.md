@@ -5,8 +5,8 @@
 ```
 source/portal
 ├─ frontend
-│  ├─ trade-web      # 交易终端（交易面）  product/web交易终端设计.md
-│  └─ admin-web      # 运维管理后台（管控面） product/运维管理后台系统.md
+│  ├─ trade-web      # 交易终端（交易面）  product/portal/web交易终端设计.md
+│  └─ admin-web      # 运维管理后台（管控面） product/portal/运维管理后台系统.md
 └─ backend
    ├─ trade-backend  # 交易 BFF，只服务 trade-web
    └─ admin-backend  # 管理 BFF，只服务 admin-web，不直连交易核心下单链路
