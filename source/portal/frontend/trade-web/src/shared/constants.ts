@@ -50,8 +50,8 @@ export const T0_STATUS_TEXT: Record<T0Status, string> = {
 };
 
 export const NAV_ITEMS = [
-  { key: 'order', path: '/order', label: '普通委托' },
-  { key: 'algo', path: '/algo', label: '算法拆单' },
+  { key: 'order', path: '/order', label: '普通交易' },
+  { key: 'algo', path: '/algo', label: '拆单交易' },
   { key: 't0', path: '/t0', label: 'T0 交易' },
 ] as const;
 

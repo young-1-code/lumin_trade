@@ -25,7 +25,7 @@ describe('LoginPage', () => {
     await user.click(screen.getByRole('button', { name: /登\s*录/ }));
 
     expect(await screen.findByTestId('app-shell')).toBeInTheDocument();
-    expect(screen.getAllByText('普通委托').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('普通交易').length).toBeGreaterThan(0);
     expect(screen.getByText(/连接中|已连接/)).toBeInTheDocument();
   });
 

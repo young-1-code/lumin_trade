@@ -72,7 +72,11 @@ export default function TopNav() {
         className="main-menu"
         mode="horizontal"
         selectedKeys={[selectedKey]}
-        items={NAV_ITEMS.map((item) => ({ key: item.key, label: item.label }))}
+        items={NAV_ITEMS.map((item) => ({
+          key: item.key,
+          label: item.label,
+          className: `main-menu-item-${item.key}`,
+        }))}
         onClick={({ key }) => {
           const target = NAV_ITEMS.find((item) => item.key === key);
           if (target) {

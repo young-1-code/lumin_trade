@@ -310,7 +310,6 @@ export default function OrderTabs() {
   };
 
   const columns = orderColumns((order) => void cancelOne(order));
-  const funds = positionsData?.funds;
   const debt = positionsData?.marginDebt;
   const showDebt = bizType === 'margin' || Boolean(debt);
 
@@ -415,24 +414,6 @@ export default function OrderTabs() {
                 getRowId={(params) => params.data.code}
                 onRowClicked={(row) => setActiveCode(row.code)}
               />
-            </div>
-          ),
-        },
-        {
-          key: 'funds',
-          label: '资金',
-          children: (
-            <div data-testid="funds-pane">
-              {funds ? (
-                <div className="metric-grid">
-                  <Metric label="可用资金" value={formatMoney(funds.available)} />
-                  <Metric label="冻结" value={formatMoney(funds.frozen)} />
-                  <Metric label="市值" value={formatMoney(funds.marketValue)} />
-                  <Metric label="总资产" value={formatMoney(funds.totalAsset)} />
-                </div>
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无资金数据" />
-              )}
             </div>
           ),
         },
