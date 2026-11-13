@@ -234,10 +234,13 @@ export default function AlgoPage() {
             children: (
               <>
                 <div className="grid-toolbar" data-testid="algo-toolbar">
-                  <span className="muted">
-                    共 {parents.length} 个母单
-                    {selectedParent ? ` · 已选 ${selectedParent.name}` : ''}
-                  </span>
+                  <div className="grid-toolbar-summary">
+                    <span className="muted">
+                      共 {parents.length} 个母单
+                      {selectedParent ? ` · 已选 ${selectedParent.name}` : ''}
+                    </span>
+                    <span className="grid-toolbar-hint">点击母单所在行查看详情</span>
+                  </div>
                   <div className="toolbar-actions">
                     {toolbarActions.map((action) => (
                       <Button

@@ -26,6 +26,7 @@ describe('AlgoPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<AlgoPage />, { route: '/algo' });
 
+    expect(await screen.findByText('点击母单所在行查看详情')).toBeInTheDocument();
     await user.click(await screen.findByText('茅台建仓-1112'));
     const drawer = await screen.findByRole('dialog');
 

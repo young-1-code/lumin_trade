@@ -787,6 +787,19 @@ body,
   margin-bottom: 8px;
 }
 
+.grid-toolbar-summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.grid-toolbar-hint {
+  color: #2563eb;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
 .toolbar-actions {
   display: flex;
   gap: 8px;
