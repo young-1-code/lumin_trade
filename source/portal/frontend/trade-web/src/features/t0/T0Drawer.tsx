@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Descriptions, Drawer, Tag } from 'antd';
+import { Button, Descriptions, Modal, Tag } from 'antd';
 import type { ColDef } from 'ag-grid-community';
 import type { EChartsOption } from 'echarts';
 import { useT0Instance } from '../../api/hooks';
@@ -70,7 +70,7 @@ export default function T0Drawer({
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    // 抽屉关闭时不跑秒表；打开时立即对齐一次，避免首秒显示旧值。
+    // 弹窗关闭时不跑秒表；打开时立即对齐一次，避免首秒显示旧值。
     if (!instanceId) {
       return;
     }
@@ -140,10 +140,13 @@ export default function T0Drawer({
   const actions = instance ? allowedT0Actions(instance.status) : [];
 
   return (
-    <Drawer
+    <Modal
       open={Boolean(instanceId)}
-      width={760}
-      onClose={onClose}
+      centered
+      width="min(760px, calc(100vw - 24px))"
+      className="t0-detail-modal"
+      onCancel={onClose}
+      footer={null}
       title={instance ? `${instance.code} ${instance.codeName}` : 'T0 详情'}
       destroyOnHidden
     >
@@ -206,6 +209,6 @@ export default function T0Drawer({
           />
         </div>
       )}
-    </Drawer>
+    </Modal>
   );
 }

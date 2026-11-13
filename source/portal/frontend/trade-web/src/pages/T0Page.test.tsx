@@ -32,6 +32,7 @@ describe('T0Page', () => {
     await user.click(screen.getByText('T0-3002'));
     const drawer = await screen.findByRole('dialog');
 
+    expect(document.querySelector('.t0-detail-modal')).toBeInTheDocument();
     expect(within(drawer).getByText('14:50 强平倒计时')).toBeInTheDocument();
     expect(within(drawer).getByText(/21,500（上限 20,000）/)).toBeInTheDocument();
     expect(within(drawer).getByTestId('chart-signals')).toBeInTheDocument();
