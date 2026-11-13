@@ -38,7 +38,6 @@ export function t0Columns(
       headerName: '实例号',
       field: 'instanceId',
       minWidth: 110,
-      headerClass: 'grid-clickable-column-header',
       cellRenderer: (params: ICellRendererParams<T0Instance>) => {
         const instance = params.data;
         if (!instance || !onInstanceClick) {
