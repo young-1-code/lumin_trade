@@ -100,7 +100,9 @@ export default function ParentDrawer({
   return (
     <Drawer
       open={Boolean(parentId)}
-      width={760}
+      placement="left"
+      width="min(760px, calc(100vw - 24px))"
+      className="parent-drawer"
       onClose={onClose}
       title={parent?.name ?? '母单详情'}
       destroyOnHidden
