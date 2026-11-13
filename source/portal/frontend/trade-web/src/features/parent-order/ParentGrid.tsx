@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Progress, Tag } from 'antd';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import DataGrid from '../../components/DataGrid';
@@ -12,8 +13,35 @@ const STATUS_COLOR: Record<ParentStatus, string> = {
   FINISHED: 'success',
 };
 
-export const PARENT_COLUMNS: ColDef<ParentOrder>[] = [
-  { headerName: '名称', field: 'name', minWidth: 130 },
+export function createParentColumns(
+  onNameClick?: (parent: ParentOrder) => void,
+): ColDef<ParentOrder>[] {
+  return [
+  {
+    headerName: '名称',
+    field: 'name',
+    minWidth: 160,
+    cellRenderer: (params: ICellRendererParams<ParentOrder>) => {
+      const parent = params.data;
+      if (!parent || !onNameClick) {
+        return parent?.name ?? '';
+      }
+      return (
+        <button
+          type="button"
+          className="parent-name-link"
+          title="点击查看母单详情"
+          aria-label={`查看母单 ${parent.name} 详情`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onNameClick(parent);
+          }}
+        >
+          {parent.name}
+        </button>
+      );
+    },
+  },
   { headerName: '代码', field: 'code', width: 90 },
   { headerName: '名称', field: 'codeName', width: 110 },
   {
@@ -81,24 +109,31 @@ export const PARENT_COLUMNS: ColDef<ParentOrder>[] = [
         </Tag>
       ) : null,
   },
-];
+  ];
+}
+
+export const PARENT_COLUMNS: ColDef<ParentOrder>[] = createParentColumns();
 
 export default function ParentGrid({
   parents,
-  onRowClick,
+  onNameClick,
   onSelectionChanged,
 }: {
   parents: ParentOrder[];
-  onRowClick?: (parent: ParentOrder) => void;
+  onNameClick?: (parent: ParentOrder) => void;
   onSelectionChanged?: (parents: ParentOrder[]) => void;
 }) {
+  const columnDefs = useMemo(
+    () => createParentColumns(onNameClick),
+    [onNameClick],
+  );
+
   return (
     <DataGrid<ParentOrder>
-      columnDefs={PARENT_COLUMNS}
+      columnDefs={columnDefs}
       rowData={parents}
-      selection="single"
+      selection="multiple"
       onSelectionChanged={onSelectionChanged}
-      onRowClicked={onRowClick}
       emptyText="暂无母单"
     />
   );

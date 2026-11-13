@@ -14,9 +14,36 @@ const STATUS_COLOR: Record<T0Status, string> = {
   FINISHED: 'success',
 };
 
-export function t0Columns(now: Date): ColDef<T0Instance>[] {
+export function t0Columns(
+  now: Date,
+  onInstanceClick?: (instance: T0Instance) => void,
+): ColDef<T0Instance>[] {
   return [
-    { headerName: '实例号', field: 'instanceId', minWidth: 110 },
+    {
+      headerName: '实例号',
+      field: 'instanceId',
+      minWidth: 140,
+      cellRenderer: (params: ICellRendererParams<T0Instance>) => {
+        const instance = params.data;
+        if (!instance || !onInstanceClick) {
+          return instance?.instanceId ?? '';
+        }
+        return (
+          <button
+            type="button"
+            className="grid-detail-link"
+            title="点击查看 T0 详情"
+            aria-label={`查看 T0 实例 ${instance.instanceId} 详情`}
+            onClick={(event) => {
+              event.stopPropagation();
+              onInstanceClick(instance);
+            }}
+          >
+            {instance.instanceId}
+          </button>
+        );
+      },
+    },
     { headerName: '代码', field: 'code', width: 90 },
     { headerName: '名称', field: 'codeName', width: 110 },
     {
@@ -103,10 +130,12 @@ export function t0Columns(now: Date): ColDef<T0Instance>[] {
 
 export default function T0Grid({
   instances,
-  onRowClick,
+  onInstanceClick,
+  onSelectionChanged,
 }: {
   instances: T0Instance[];
-  onRowClick?: (instance: T0Instance) => void;
+  onInstanceClick?: (instance: T0Instance) => void;
+  onSelectionChanged?: (instances: T0Instance[]) => void;
 }) {
   const [now, setNow] = useState(() => new Date());
 
@@ -120,13 +149,17 @@ export default function T0Grid({
     return () => clearInterval(timer);
   }, [instances.length]);
 
-  const columns = useMemo(() => t0Columns(now), [now]);
+  const columns = useMemo(
+    () => t0Columns(now, onInstanceClick),
+    [now, onInstanceClick],
+  );
 
   return (
     <DataGrid<T0Instance>
       columnDefs={columns}
       rowData={instances}
-      onRowClicked={onRowClick}
+      selection="multiple"
+      onSelectionChanged={onSelectionChanged}
       emptyText="暂无 T0 实例"
     />
   );

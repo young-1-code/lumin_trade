@@ -165,16 +165,19 @@ export default function AlgoPage() {
   const tab = searchParams.get('tab') === 'create' ? 'create' : 'list';
   const { data: parents = [] } = useParents();
   const [detailId, setDetailId] = useState<string | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [amendParent, setAmendParent] = useState<ParentOrder | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [batchBusy, setBatchBusy] = useState(false);
 
-  const selectedParent =
-    parents.find((item) => item.parentId === selectedId) ?? null;
-  // 未选中时保留工具条骨架并禁用，选中后按状态-操作矩阵激活。
-  const toolbarActions: ParentAction[] = selectedParent
-    ? allowedActions(selectedParent.status)
-    : ['pause', 'stop', 'amend'];
+  const selectedParents = parents.filter((item) => selectedIds.includes(item.parentId));
+  const batchActions: ParentAction[] = ['start', 'pause', 'resume', 'stop'];
+  const commonBatchActions = batchActions.filter(
+    (action) =>
+      selectedParents.length > 0 &&
+      selectedParents.every((parent) => allowedActions(parent.status).includes(action)),
+  );
+  const toolbarActions: ParentAction[] = [...batchActions, 'amend'];
 
   const actionMutation = useMutation({
     mutationFn: ({
@@ -200,6 +203,26 @@ export default function AlgoPage() {
   });
 
   const openDetail = (parent: ParentOrder) => setDetailId(parent.parentId);
+
+  const runBatchAction = async (action: ParentAction) => {
+    const targets = selectedParents.filter((parent) =>
+      allowedActions(parent.status).includes(action),
+    );
+    if (targets.length === 0) {
+      return;
+    }
+    setBatchBusy(true);
+    const results = await Promise.allSettled(
+      targets.map((parent) =>
+        actionMutation.mutateAsync({ parentId: parent.parentId, action }),
+      ),
+    );
+    setBatchBusy(false);
+    const failed = results.filter((result) => result.status === 'rejected').length;
+    if (failed > 0) {
+      void message.warning(`${failed} 个母单操作失败，请刷新后重试`);
+    }
+  };
 
   const handleAction = (parentId: string, action: ParentAction) => {
     if (action === 'amend') {
@@ -237,27 +260,40 @@ export default function AlgoPage() {
                   <div className="grid-toolbar-summary">
                     <span className="muted">
                       共 {parents.length} 个母单
-                      {selectedParent ? ` · 已选 ${selectedParent.name}` : ''}
+                      {selectedParents.length > 0 ? ` · 已选 ${selectedParents.length} 个` : ''}
                     </span>
-                    <span className="grid-toolbar-hint">点击母单所在行查看详情</span>
+                    <span className="grid-toolbar-hint">点击蓝色母单名称查看详情</span>
+                    <span className="grid-toolbar-hint">勾选后批量操作</span>
                   </div>
                   <div className="toolbar-actions">
                     {toolbarActions.map((action) => (
                       <Button
                         key={action}
-                        disabled={!selectedParent}
+                        disabled={
+                          selectedParents.length === 0 ||
+                          (action === 'amend'
+                            ? selectedParents.length !== 1 ||
+                              !allowedActions(selectedParents[0].status).includes(action)
+                            : !commonBatchActions.includes(action))
+                        }
                         danger={action === 'stop'}
                         type={
                           action === 'start' || action === 'resume'
                             ? 'primary'
                             : 'default'
                         }
-                        onClick={() =>
-                          selectedParent &&
-                          handleAction(selectedParent.parentId, action)
-                        }
+                        loading={batchBusy}
+                        onClick={() => {
+                          if (action === 'amend' && selectedParents.length === 1) {
+                            setAmendParent(selectedParents[0]);
+                          } else {
+                            void runBatchAction(action);
+                          }
+                        }}
                       >
-                        {PARENT_ACTION_TEXT[action]}
+                        {selectedParents.length > 1 && action !== 'amend'
+                          ? `批量${PARENT_ACTION_TEXT[action]}`
+                          : PARENT_ACTION_TEXT[action]}
                       </Button>
                     ))}
                     <Button onClick={() => setImportOpen(true)}>批量导入</Button>
@@ -265,9 +301,9 @@ export default function AlgoPage() {
                 </div>
                 <ParentGrid
                   parents={parents}
-                  onRowClick={openDetail}
+                  onNameClick={openDetail}
                   onSelectionChanged={(rows) =>
-                    setSelectedId(rows[0]?.parentId ?? null)
+                    setSelectedIds(rows.map((row) => row.parentId))
                   }
                 />
               </>
@@ -283,7 +319,7 @@ export default function AlgoPage() {
 
       <ParentDrawer
         parentId={detailId}
-        busy={actionMutation.isPending}
+        busy={actionMutation.isPending || batchBusy}
         onClose={() => setDetailId(null)}
         onAction={handleAction}
       />

@@ -69,4 +69,33 @@ describe('T0Page', () => {
     expect(within(drawer).getByText('已完成')).toBeInTheDocument();
     expect(within(drawer).queryByTestId('t0-actions')).not.toBeInTheDocument();
   });
+
+  test('batch actions apply to the selected instances', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<T0Page />);
+
+    const selectInstance = async (instanceId: string) => {
+      const instanceLink = await screen.findByRole('button', {
+        name: `查看 T0 实例 ${instanceId} 详情`,
+      });
+      const row = instanceLink.closest('[role="row"]');
+      expect(row).not.toBeNull();
+      await user.click(within(row as HTMLElement).getByRole('checkbox'));
+    };
+
+    await selectInstance('T0-3001');
+    await selectInstance('T0-3002');
+    const batchStop = await screen.findByRole('button', { name: /批量终\s*止/ });
+    await waitFor(() => expect(batchStop).toBeEnabled());
+    await user.click(batchStop);
+
+    await waitFor(async () => {
+      const instances = await backend.api.listInstances();
+      expect(
+        instances
+          .filter((instance) => ['T0-3001', 'T0-3002'].includes(instance.instanceId))
+          .every((instance) => instance.status === 'FINISHED'),
+      ).toBe(true);
+    });
+  });
 });
