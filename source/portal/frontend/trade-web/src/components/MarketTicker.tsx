@@ -16,7 +16,6 @@ export default function MarketTicker() {
           <strong>资金概览</strong>
           <span>{account?.name ?? '未选择资金账号'} · {account?.acctId ?? '—'}</span>
         </div>
-        <span className="data-status">行情回放</span>
       </div>
       <div className="account-overview-list">
         <AccountMetric label="可用资金" value={funds?.available} />

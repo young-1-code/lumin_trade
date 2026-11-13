@@ -301,26 +301,28 @@ export default function OrderEntryPanel() {
           <Select options={ORDER_TYPE_OPTIONS} />
         </Form.Item>
 
-        <Form.Item
-          label="价格"
-          name="price"
-          validateStatus={errors.price ? 'error' : undefined}
-          help={errors.price}
-        >
-          <Input
-            disabled={orderType === 'market'}
-            placeholder={orderType === 'market' ? '市价' : '请输入价格'}
-          />
-        </Form.Item>
+        <div className="order-entry-inline-fields">
+          <Form.Item
+            label="价格"
+            name="price"
+            validateStatus={errors.price ? 'error' : undefined}
+            help={errors.price}
+          >
+            <Input
+              disabled={orderType === 'market'}
+              placeholder={orderType === 'market' ? '市价' : '请输入价格'}
+            />
+          </Form.Item>
 
-        <Form.Item
-          label="数量"
-          name="quantity"
-          validateStatus={errors.quantity ? 'error' : undefined}
-          help={errors.quantity}
-        >
-          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-        </Form.Item>
+          <Form.Item
+            label="数量"
+            name="quantity"
+            validateStatus={errors.quantity ? 'error' : undefined}
+            help={errors.quantity}
+          >
+            <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+          </Form.Item>
+        </div>
 
         {bizType === 'margin' && (
           <Form.Item

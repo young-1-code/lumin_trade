@@ -1211,6 +1211,12 @@ body,
   margin-bottom: 8px;
 }
 
+.order-entry-inline-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
 .order-entry .ant-form-item-label {
   padding: 0 0 4px;
 }
@@ -1568,6 +1574,11 @@ body,
 
   .order-entry {
     padding: 14px;
+  }
+
+  .order-entry-inline-fields {
+    grid-template-columns: 1fr;
+    gap: 0;
   }
 
   .order-market {
