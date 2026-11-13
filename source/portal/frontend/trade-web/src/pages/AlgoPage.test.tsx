@@ -29,7 +29,7 @@ describe('AlgoPage', () => {
     await user.click(await screen.findByText('茅台建仓-1112'));
     const drawer = await screen.findByRole('dialog');
 
-    expect(document.querySelector('.ant-drawer-left')).toBeInTheDocument();
+    expect(document.querySelector('.parent-detail-modal')).toBeInTheDocument();
     expect(within(drawer).getByText('执行轨迹')).toBeInTheDocument();
     expect(within(drawer).getByTestId('chart-progress')).toBeInTheDocument();
     expect(within(drawer).getByText('子单')).toBeInTheDocument();

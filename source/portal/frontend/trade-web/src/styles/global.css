@@ -839,6 +839,12 @@ body,
   font-size: 14px;
 }
 
+.parent-detail-modal .ant-modal-body {
+  max-height: calc(100vh - 180px);
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
 .drawer-actions {
   display: flex;
   gap: 8px;

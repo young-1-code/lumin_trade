@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Button, Descriptions, Drawer, Progress, Tag } from 'antd';
+import { Button, Descriptions, Modal, Progress, Tag } from 'antd';
 import type { ColDef } from 'ag-grid-community';
 import type { EChartsOption } from 'echarts';
 import { useParent } from '../../api/hooks';
@@ -98,12 +98,13 @@ export default function ParentDrawer({
   const actions = parent ? allowedActions(parent.status) : [];
 
   return (
-    <Drawer
+    <Modal
       open={Boolean(parentId)}
-      placement="left"
+      centered
       width="min(760px, calc(100vw - 24px))"
-      className="parent-drawer"
-      onClose={onClose}
+      className="parent-detail-modal"
+      onCancel={onClose}
+      footer={null}
       title={parent?.name ?? '母单详情'}
       destroyOnHidden
     >
@@ -177,6 +178,6 @@ export default function ParentDrawer({
           </Descriptions>
         </div>
       )}
-    </Drawer>
+    </Modal>
   );
 }
