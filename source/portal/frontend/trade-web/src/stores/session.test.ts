@@ -58,4 +58,18 @@ describe('session store', () => {
     expect(useSessionStore.getState().acctId).toBe('A1003');
     expect(useSessionStore.getState().bizType).toBe('future');
   });
+
+  test('syncAccounts restores a newer account into a persisted session', () => {
+    useSessionStore.getState().login({
+      ...loginResult,
+      accounts: [loginResult.accounts[0]],
+    });
+    useSessionStore.getState().syncAccounts([
+      { acctId: 'A1003', name: '期货账户', type: 'future', bizType: 'future' },
+    ]);
+    useSessionStore.getState().setBiz('future');
+
+    expect(useSessionStore.getState().acctId).toBe('A1003');
+    expect(useSessionStore.getState().accounts).toHaveLength(2);
+  });
 });

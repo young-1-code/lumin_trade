@@ -1,9 +1,10 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { BellOutlined, DownOutlined } from '@ant-design/icons';
 import { Badge, Button, Dropdown, Menu, Select, Tag } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BIZ_TEXT, NAV_ITEMS, marketPhase } from '../shared/constants';
 import { accountBizType } from '../shared/accounts';
+import { useBoot } from '../api/hooks';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
 
@@ -11,12 +12,28 @@ export default function TopNav() {
   const navigate = useNavigate();
   const location = useLocation();
   const accounts = useSessionStore((state) => state.accounts);
+  const syncAccounts = useSessionStore((state) => state.syncAccounts);
   const bizType = useSessionStore((state) => state.bizType);
   const setBiz = useSessionStore((state) => state.setBiz);
   const acctId = useSessionStore((state) => state.acctId);
   const user = useSessionStore((state) => state.user);
   const logout = useSessionStore((state) => state.logout);
   const unreadAlerts = useUiStore((state) => state.unreadAlerts);
+  const { data: boot } = useBoot();
+
+  const accountPool = useMemo(() => {
+    const byId = new Map((accounts ?? []).map((account) => [account.acctId, account]));
+    for (const account of boot?.accounts ?? []) {
+      byId.set(account.acctId, account);
+    }
+    return [...byId.values()];
+  }, [accounts, boot?.accounts]);
+
+  useEffect(() => {
+    if (boot?.accounts?.length) {
+      syncAccounts(boot.accounts);
+    }
+  }, [boot?.accounts, syncAccounts]);
 
   const selectedKey = useMemo(() => {
     const matched = NAV_ITEMS.find((item) => location.pathname.startsWith(item.path));
@@ -24,7 +41,7 @@ export default function TopNav() {
   }, [location.pathname]);
 
   const phase = marketPhase();
-  const currentAccount = accounts.find((item) => item.acctId === acctId);
+  const currentAccount = accountPool.find((item) => item.acctId === acctId);
 
   return (
     <header className="top-nav" data-testid="top-nav">
@@ -36,11 +53,12 @@ export default function TopNav() {
             className="account-select"
             aria-label="账号类型"
             value={bizType}
-            options={[...new Set(accounts.map(accountBizType))].map((item) => ({
+            options={[...new Set(accountPool.map(accountBizType))].map((item) => ({
               value: item,
               label: BIZ_TEXT[item],
             }))}
             onChange={(next) => {
+              syncAccounts(accountPool);
               setBiz(next);
             }}
             variant="borderless"

@@ -14,6 +14,7 @@ export interface SessionState {
   bizType: BizType;
   login(result: LoginResult): void;
   logout(): void;
+  syncAccounts(accounts: Account[]): void;
   setAcct(acctId: string): void;
   setBiz(bizType: BizType): void;
 }
@@ -52,6 +53,22 @@ export const useSessionStore = create<SessionState>()(
         if (typeof sessionStorage !== 'undefined') {
           sessionStorage.removeItem(SESSION_STORAGE_KEY);
         }
+      },
+
+      syncAccounts(accounts) {
+        const current = get().accounts;
+        const merged = new Map(current.map((account) => [account.acctId, account]));
+        for (const account of accounts) {
+          merged.set(account.acctId, account);
+        }
+        const nextAccounts = [...merged.values()];
+        if (
+          nextAccounts.length === current.length &&
+          nextAccounts.every((account, index) => account === current[index])
+        ) {
+          return;
+        }
+        set({ accounts: nextAccounts });
       },
 
       setAcct(acctId) {
