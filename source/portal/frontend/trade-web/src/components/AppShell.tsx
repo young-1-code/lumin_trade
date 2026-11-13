@@ -8,6 +8,7 @@ import RiskAlertLayer from '../features/risk/RiskAlertLayer';
 import LeftSidebar from './LeftSidebar';
 import StatusBar from './StatusBar';
 import TopNav from './TopNav';
+import MarketTicker from './MarketTicker';
 
 export default function AppShell() {
   const acctId = useSessionStore((state) => state.acctId);
@@ -23,6 +24,7 @@ export default function AppShell() {
       <RiskAlertLayer />
       <LeftSidebar />
       <main className="app-main">
+        <MarketTicker />
         <Suspense fallback={<Spin className="route-loading" />}>
           <Outlet />
         </Suspense>

@@ -20,6 +20,7 @@ import type {
   T0Instance,
 } from '../shared/types';
 import { ApiError, type LoginInput, type RestApi } from './client';
+import { useSessionStore } from '../stores/session';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 const PREFIX = `${API_BASE}/api/v1`;
@@ -39,6 +40,10 @@ async function request<T>(
     'Content-Type': 'application/json',
     ...(init.headers as Record<string, string> | undefined),
   };
+  const token = useSessionStore.getState().token;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   if (options.idempotent) {
     headers['Idempotency-Key'] = crypto.randomUUID();
   }

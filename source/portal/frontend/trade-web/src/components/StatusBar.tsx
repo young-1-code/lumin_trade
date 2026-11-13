@@ -4,6 +4,7 @@ import { formatClock } from '../shared/format';
 import { marketPhase } from '../shared/constants';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
+import { apiMode } from '../api';
 
 const CONN_TEXT: Record<string, string> = {
   idle: '未连接',
@@ -33,7 +34,9 @@ export default function StatusBar() {
         {CONN_TEXT[connState] ?? connState}
       </span>
       <span>市场：{marketPhase(now)}</span>
-      <span className="status-source">行情源：未接入</span>
+      <span className="status-source">
+        行情源：{apiMode === 'real' ? '本地回放' : '本地模拟'}
+      </span>
       <span>今日成交：{fills?.length ?? '—'}</span>
       <span>风控告警：{alerts?.length ?? '—'}</span>
       <span>重连次数：{reconnectCount}</span>
