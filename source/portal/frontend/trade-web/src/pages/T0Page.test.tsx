@@ -111,11 +111,10 @@ describe('T0Page', () => {
     const user = userEvent.setup();
     renderWithProviders(<T0Page />);
 
-    await user.click(await screen.findByRole('button', { name: '创建母单' }));
-    const modal = await screen.findByRole('dialog');
-    await user.type(within(modal).getByLabelText('标的'), '600519');
-    await user.type(within(modal).getByLabelText('底仓数量'), '1200');
-    await user.click(within(modal).getByRole('button', { name: /创\s*建/ }));
+    await user.click(await screen.findByRole('tab', { name: '创建母单' }));
+    await user.type(screen.getByLabelText('标的'), '600519');
+    await user.type(screen.getByLabelText('底仓数量'), '1200');
+    await user.click(screen.getByRole('button', { name: /提\s*交/ }));
 
     await waitFor(async () => {
       const instances = await backend.api.listInstances();
@@ -123,6 +122,20 @@ describe('T0Page', () => {
         true,
       );
     });
-    expect(screen.queryByText('创建 T0 母单')).not.toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'T0 实例列表' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  test('fills the T0 code and base quantity from a current holding', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<T0Page />, { route: '/t0?tab=create' });
+
+    await user.click(screen.getByLabelText('从持仓选择'));
+    await user.click(await screen.findByText('600519 贵州茅台 · 可用 500'));
+
+    expect(screen.getByLabelText('标的')).toHaveValue('600519');
+    expect(screen.getByLabelText('底仓数量')).toHaveValue('500');
   });
 });

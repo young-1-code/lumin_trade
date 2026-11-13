@@ -1456,7 +1456,8 @@ body,
   font-weight: 650;
 }
 
-.algo-page > .ant-tabs {
+.algo-page > .ant-tabs,
+.t0-page > .ant-tabs {
   overflow: hidden;
   border: 1px solid #dbe3ef;
   border-radius: 12px;
@@ -1464,13 +1465,15 @@ body,
   box-shadow: 0 8px 24px rgb(15 23 42 / 4%);
 }
 
-.algo-page > .ant-tabs > .ant-tabs-nav {
+.algo-page > .ant-tabs > .ant-tabs-nav,
+.t0-page > .ant-tabs > .ant-tabs-nav {
   margin: 0;
   padding: 0 18px;
   border-bottom: 1px solid #eef2f7;
 }
 
-.algo-page > .ant-tabs > .ant-tabs-content-holder {
+.algo-page > .ant-tabs > .ant-tabs-content-holder,
+.t0-page > .ant-tabs > .ant-tabs-content-holder {
   padding: 14px 18px 18px;
 }
 
@@ -1749,7 +1752,9 @@ body,
   }
 
   .algo-page > .ant-tabs > .ant-tabs-nav,
-  .algo-page > .ant-tabs > .ant-tabs-content-holder {
+  .algo-page > .ant-tabs > .ant-tabs-content-holder,
+  .t0-page > .ant-tabs > .ant-tabs-nav,
+  .t0-page > .ant-tabs > .ant-tabs-content-holder {
     padding-left: 12px;
     padding-right: 12px;
   }
