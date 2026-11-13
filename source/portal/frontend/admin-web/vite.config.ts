@@ -11,5 +11,11 @@ export default defineConfig({
   },
   server: {
     port: 9991,
+    proxy: {
+      '/admin': {
+        target: 'http://127.0.0.1:19991',
+        changeOrigin: true,
+      },
+    },
   },
 });

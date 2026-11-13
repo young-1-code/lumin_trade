@@ -1,18 +1,23 @@
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { Button, Empty } from 'antd';
 import { formatPercent, formatPrice, signClass } from '../shared/format';
-import { useBoot, usePositions } from '../api/hooks';
+import { usePositions } from '../api/hooks';
+import { accountBizType } from '../shared/accounts';
+import type { Account } from '../shared/types';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
-import Watchlist from '../features/quote/Watchlist';
 
 export default function LeftSidebar() {
   const leftCollapsed = useUiStore((state) => state.leftCollapsed);
   const toggleLeft = useUiStore((state) => state.toggleLeft);
+  const setActiveCode = useUiStore((state) => state.setActiveCode);
   const acctId = useSessionStore((state) => state.acctId);
-  const { data: boot } = useBoot();
+  const bizType = useSessionStore((state) => state.bizType);
+  const accounts = useSessionStore((state) => state.accounts);
+  const setAcct = useSessionStore((state) => state.setAcct);
   const { data: positionsData } = usePositions(acctId);
   const positions = positionsData?.positions.slice(0, 3) ?? [];
+  const accountRows = accounts.filter((account) => accountBizType(account) === bizType);
 
   return (
     <aside className="left-sidebar" data-testid="left-sidebar">
@@ -28,10 +33,19 @@ export default function LeftSidebar() {
         <div className="sidebar-body">
           <section className="sidebar-section">
             <div className="sidebar-section-heading">
-              <h3>自选</h3>
-              <span className="data-status">本地回放</span>
+              <h3>资金账号</h3>
+              <span className="data-status">可选账号</span>
             </div>
-            <Watchlist codes={boot?.watchlist ?? []} codeInfos={boot?.codes ?? []} />
+            <ul className="account-list">
+              {accountRows.map((account) => (
+                <AccountRow
+                  key={account.acctId}
+                  account={account}
+                  active={account.acctId === acctId}
+                  onSelect={() => setAcct(account.acctId)}
+                />
+              ))}
+            </ul>
           </section>
           <section className="sidebar-section">
             <h3>持仓</h3>
@@ -40,7 +54,19 @@ export default function LeftSidebar() {
             ) : (
               <ul className="position-list">
                 {positions.map((item) => (
-                  <li key={item.code} className="quote-line">
+                  <li
+                    key={item.code}
+                    className="quote-line"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setActiveCode(item.code)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setActiveCode(item.code);
+                      }
+                    }}
+                  >
                     <span className="code-name">
                       {item.code} {item.codeName}
                     </span>
@@ -56,5 +82,24 @@ export default function LeftSidebar() {
         </div>
       )}
     </aside>
+  );
+}
+
+function AccountRow({
+  account,
+  active,
+  onSelect,
+}: {
+  account: Account;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <li>
+      <button className={`account-row${active ? ' is-active' : ''}`} type="button" onClick={onSelect}>
+        <span className="account-row-name">{account.name}</span>
+        <span className="account-row-id mono-number">{account.acctId}</span>
+      </button>
+    </li>
   );
 }

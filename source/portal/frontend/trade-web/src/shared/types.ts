@@ -53,6 +53,8 @@ export interface Account {
   acctId: string;
   name: string;
   type: 'cash' | 'margin';
+  /** Account-level trading mode; optional for older mock sessions. */
+  bizType?: BizType;
 }
 
 export interface CodeInfo {

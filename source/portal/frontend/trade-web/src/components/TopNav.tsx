@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 import { BellOutlined, DownOutlined } from '@ant-design/icons';
 import { Badge, Button, Dropdown, Menu, Select, Tag } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { NAV_ITEMS, marketPhase } from '../shared/constants';
+import { BIZ_TEXT, NAV_ITEMS, marketPhase } from '../shared/constants';
+import { accountBizType } from '../shared/accounts';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
 
@@ -10,8 +11,8 @@ export default function TopNav() {
   const navigate = useNavigate();
   const location = useLocation();
   const accounts = useSessionStore((state) => state.accounts);
-  const acctId = useSessionStore((state) => state.acctId);
-  const setAcct = useSessionStore((state) => state.setAcct);
+  const bizType = useSessionStore((state) => state.bizType);
+  const setBiz = useSessionStore((state) => state.setBiz);
   const user = useSessionStore((state) => state.user);
   const logout = useSessionStore((state) => state.logout);
   const unreadAlerts = useUiStore((state) => state.unreadAlerts);
@@ -28,10 +29,15 @@ export default function TopNav() {
       <div className="brand">lumin 交易终端</div>
       <Select
         className="account-select"
-        aria-label="账户"
-        value={acctId ?? undefined}
-        options={accounts.map((item) => ({ value: item.acctId, label: item.name }))}
-        onChange={setAcct}
+        aria-label="账号类型"
+        value={bizType}
+        options={[...new Set(accounts.map(accountBizType))].map((item) => ({
+          value: item,
+          label: BIZ_TEXT[item],
+        }))}
+        onChange={(next) => {
+          setBiz(next);
+        }}
         variant="borderless"
       />
       <Menu

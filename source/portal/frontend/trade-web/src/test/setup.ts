@@ -34,6 +34,37 @@ Object.defineProperty(window, 'matchMedia', {
   value: createMatchMedia,
 });
 
+// Node 22 exposes an experimental global localStorage object that has no
+// methods unless a --localstorage-file is supplied. Use jsdom's implementation
+// (or a small in-memory fallback) so Zustand persistence behaves like it does
+// in the browser.
+function createMemoryStorage(): Storage {
+  const values = new Map<string, string>();
+  return {
+    get length() {
+      return values.size;
+    },
+    clear: () => values.clear(),
+    getItem: (key) => values.get(key) ?? null,
+    key: (index) => [...values.keys()][index] ?? null,
+    removeItem: (key) => values.delete(key),
+    setItem: (key, value) => values.set(key, String(value)),
+  };
+}
+
+const browserStorage =
+  typeof window.localStorage?.setItem === 'function'
+    ? window.localStorage
+    : createMemoryStorage();
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: browserStorage,
+});
+Object.defineProperty(window, 'localStorage', {
+  configurable: true,
+  value: browserStorage,
+});
+
 if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = vi.fn();
 }

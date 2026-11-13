@@ -16,6 +16,7 @@ import {
 } from '../../shared/format';
 import type { Fill, Order, OrderStatus, Position } from '../../shared/types';
 import { useSessionStore } from '../../stores/session';
+import { useUiStore } from '../../stores/ui';
 
 /** 委托页工具条过滤：全部 / 未成（仍可撤）/ 废单（柜台拒绝）。 */
 type OrderFilter = 'all' | 'open' | 'rejected';
@@ -222,6 +223,8 @@ function Metric({ label, value }: { label: string; value: string }) {
 export default function OrderTabs() {
   const queryClient = useQueryClient();
   const acctId = useSessionStore((state) => state.acctId);
+  const bizType = useSessionStore((state) => state.bizType);
+  const setActiveCode = useUiStore((state) => state.setActiveCode);
   const { data: orders = [] } = useOrders(acctId);
   const { data: fills = [] } = useFills(acctId);
   const { data: positionsData } = usePositions(acctId);
@@ -309,6 +312,7 @@ export default function OrderTabs() {
   const columns = orderColumns((order) => void cancelOne(order));
   const funds = positionsData?.funds;
   const debt = positionsData?.marginDebt;
+  const showDebt = bizType === 'margin' || Boolean(debt);
 
   return (
     <Tabs
@@ -409,6 +413,7 @@ export default function OrderTabs() {
                 columnDefs={POSITION_COLUMNS}
                 rowData={positionsData?.positions ?? []}
                 getRowId={(params) => params.data.code}
+                onRowClicked={(row) => setActiveCode(row.code)}
               />
             </div>
           ),
@@ -431,23 +436,27 @@ export default function OrderTabs() {
             </div>
           ),
         },
-        {
-          key: 'debt',
-          label: '两融负债',
-          children: (
-            <div data-testid="debt-pane">
-              {debt ? (
-                <div className="metric-grid">
-                  <Metric label="负债余额" value={formatMoney(debt.debtBalance)} />
-                  <Metric label="利息" value={formatMoney(debt.interest)} />
-                  <Metric label="维持担保比例" value={formatMaintenance(debt.maintenanceRatioPpm)} />
-                </div>
-              ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无两融负债" />
-              )}
-            </div>
-          ),
-        },
+        ...(showDebt
+          ? [
+              {
+                key: 'debt',
+                label: '两融负债',
+                children: (
+                  <div data-testid="debt-pane">
+                    {debt ? (
+                      <div className="metric-grid">
+                        <Metric label="负债余额" value={formatMoney(debt.debtBalance)} />
+                        <Metric label="利息" value={formatMoney(debt.interest)} />
+                        <Metric label="维持担保比例" value={formatMaintenance(debt.maintenanceRatioPpm)} />
+                      </div>
+                    ) : (
+                      <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无两融负债" />
+                    )}
+                  </div>
+                ),
+              },
+            ]
+          : []),
       ]}
     />
   );

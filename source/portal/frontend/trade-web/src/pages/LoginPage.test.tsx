@@ -29,7 +29,7 @@ describe('LoginPage', () => {
     expect(screen.getByText(/连接中|已连接/)).toBeInTheDocument();
   });
 
-  test('applies the default business preference after login', async () => {
+  test('uses the selected funding account type after login', async () => {
     useUiStore.getState().setPrefs({ defaultBiz: 'future' });
     const user = userEvent.setup();
     renderWithProviders(<App />, { route: '/login' });
@@ -40,7 +40,7 @@ describe('LoginPage', () => {
     await user.click(screen.getByRole('button', { name: /登\s*录/ }));
 
     await waitFor(() => {
-      expect(useSessionStore.getState().bizType).toBe('future');
+      expect(useSessionStore.getState().bizType).toBe('spot');
     });
   });
 

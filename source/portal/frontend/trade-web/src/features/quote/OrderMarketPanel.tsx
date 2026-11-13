@@ -1,4 +1,3 @@
-import { Select } from 'antd';
 import type { EChartsOption } from 'echarts';
 import { useMemo } from 'react';
 import { useBoot } from '../../api/hooks';
@@ -15,7 +14,6 @@ function toNumber(raw: string): number {
 export default function OrderMarketPanel() {
   const { data: boot } = useBoot();
   const activeCode = useUiStore((state) => state.activeCode);
-  const setActiveCode = useUiStore((state) => state.setActiveCode);
   const quote = useQuote(activeCode);
   const ticks = useTicks(activeCode);
   const codeInfo = boot?.codes.find((item) => item.code === activeCode);
@@ -76,11 +74,6 @@ export default function OrderMarketPanel() {
   }, [values]);
 
   const sign = signClass(quote?.changePpm ?? 0);
-  const options = (boot?.codes ?? []).map((item) => ({
-    value: item.code,
-    label: `${item.code} ${item.name}`,
-  }));
-
   return (
     <section className="order-market" data-testid="order-market">
       <div className="order-market-heading">
@@ -91,16 +84,7 @@ export default function OrderMarketPanel() {
         <span className="data-status">本地回放</span>
       </div>
       <div className="order-market-toolbar">
-        <Select
-          aria-label="行情代码"
-          value={activeCode}
-          options={options}
-          onChange={setActiveCode}
-          showSearch
-          optionFilterProp="label"
-          style={{ minWidth: 190 }}
-        />
-        <span className="market-replay-note">日线样本循环</span>
+        <span className="market-replay-note">从持仓或下单代码切换 · 日线样本循环</span>
       </div>
       <div className="order-market-hero">
         <div>

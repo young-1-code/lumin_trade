@@ -31,9 +31,9 @@ import {
 } from '../features/parent-order/stateMachine';
 
 const ACCOUNTS: Account[] = [
-  { acctId: 'A1001', name: '自营现货账户', type: 'cash' },
-  { acctId: 'A1002', name: '两融信用账户', type: 'margin' },
-  { acctId: 'A1003', name: '期货账户', type: 'cash' },
+  { acctId: 'A1001', name: '自营现货账户', type: 'cash', bizType: 'spot' },
+  { acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' },
+  { acctId: 'A1003', name: '期货账户', type: 'cash', bizType: 'future' },
 ];
 
 const CODES: CodeInfo[] = [

@@ -22,6 +22,7 @@ export interface Account {
   acctId: string;
   name: string;
   type: 'cash' | 'margin';
+  bizType?: BizType;
 }
 
 export interface CodeInfo {

@@ -68,6 +68,7 @@ export default function OrderEntryPanel() {
   const acctId = useSessionStore((state) => state.acctId);
   const bizType = useSessionStore((state) => state.bizType);
   const confirmOrder = useUiStore((state) => state.prefs.confirmOrder);
+  const setActiveCode = useUiStore((state) => state.setActiveCode);
   const { data: boot } = useBoot();
 
   const [side, setSide] = useState<Side>('buy');
@@ -81,6 +82,7 @@ export default function OrderEntryPanel() {
   const submittingRef = useRef(false);
 
   const orderType = Form.useWatch('orderType', form) ?? 'limit';
+  const codeInput = Form.useWatch('code', form);
   const priceInput = Form.useWatch('price', form);
   const quantity = Form.useWatch('quantity', form);
   const estimated =
@@ -106,6 +108,23 @@ export default function OrderEntryPanel() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // 代码输入匹配到目录后，行情概览跟随下单标的切换。
+  useEffect(() => {
+    if (codeInput && boot?.codes.some((item) => item.code === codeInput)) {
+      try {
+        setActiveCode(codeInput);
+      } catch {
+        // Test environments may provide a read-only storage shim; the form still remains usable.
+      }
+    }
+  }, [boot?.codes, codeInput, setActiveCode]);
+
+  // 切换资金账号后清理上一种账号类型专属字段。
+  useEffect(() => {
+    form.resetFields(['marginType', 'futureFlag']);
+    setErrors({});
+  }, [bizType, form]);
 
   const ordersKey = queryKeys.orders('today', acctId);
 

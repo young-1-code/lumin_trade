@@ -22,7 +22,7 @@ npm start
 curl http://127.0.0.1:19991/healthz
 ```
 
-开发账号：`wangmin / admin-password-2026`（管理员）、`zhangwei / risk-password-2026`（风控岗），TOTP 示例值为 `000000`。示例凭证仅用于本地开发，生产环境必须接入真实 IAM/TOTP。
+开发账号：`admin / admin123`（管理员）、`risk / risk123`（风控岗），TOTP 示例值为 `000000`。示例凭证仅用于本地开发，生产环境必须接入真实 IAM/TOTP。
 
 ## 已实现接口
 

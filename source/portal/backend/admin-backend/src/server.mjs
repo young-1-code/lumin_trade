@@ -16,9 +16,9 @@ const verify = (value, encoded) => {
 
 const now = () => new Date().toISOString();
 const users = new Map([
-  ['wangmin', { id: 'wangmin', role: 'admin', passwordHash: hash('admin-password-2026'), totp: '000000', status: 'active' }],
-  ['zhangwei', { id: 'zhangwei', role: 'risk', passwordHash: hash('risk-password-2026'), totp: '000000', status: 'active' }],
-  ['lina', { id: 'lina', role: 'risk', passwordHash: hash('risk-password-2026'), totp: '000000', status: 'active' }],
+  ['admin', { id: 'admin', role: 'admin', passwordHash: hash('admin123'), totp: '000000', status: 'active' }],
+  ['risk', { id: 'risk', role: 'risk', passwordHash: hash('risk123'), totp: '000000', status: 'active' }],
+  ['lina', { id: 'lina', role: 'risk', passwordHash: hash('risk123'), totp: '000000', status: 'active' }],
 ]);
 
 const state = {
@@ -28,7 +28,7 @@ const state = {
   templates: [{ id: 'TPL-LDP', name: 'LDP-生产', brokerType: 'LDP', protocolVersion: 'LDP 1.0', front: '***' }, { id: 'TPL-CTP', name: 'CTP-生产', brokerType: 'CTP', protocolVersion: 'CTP 6.7', front: '***' }],
   settings: { marketSource: '主行情源', pushLagLineMs: 300, tradeDay: '2026-10-12', calendar: [{ date: '2026-10-12', kind: '交易日' }, { date: '2026-10-17', kind: '休市' }] },
   riskVersions: [{ id: 'v20261012-01', scope: '全部产品', state: '生效中', payload: { fundPct: 5, priceBandPct: 1, limitBlock: true } }],
-  blacklist: [{ symbol: '600123', reason: '停牌期间禁止买入' }], codes: [], marginPool: [], approvals: { parentOrder: false, approverId: 'zhangwei' },
+  blacklist: [{ symbol: '600123', reason: '停牌期间禁止买入' }], codes: [], marginPool: [], approvals: { parentOrder: false, approverId: 'risk' },
   emergency: { global: 'RUNNING', accounts: new Map() }, dispatches: [],
   metrics: { childRate: 320, engines: { total: 8, running: 8 }, push: { connections: 24, p99Ms: 87 }, riskBlockedToday: 12 },
 };
