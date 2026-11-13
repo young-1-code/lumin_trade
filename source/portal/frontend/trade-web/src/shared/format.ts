@@ -1,5 +1,3 @@
-import { formatPpm, formatQty } from './fixedpoint';
-
 export { formatMoney, formatPpm, formatPrice, formatQty } from './fixedpoint';
 
 export function formatDateTime(ts: number): string {
@@ -24,4 +22,15 @@ export function signClass(value: number): string {
   return '';
 }
 
-export { formatPpm as formatPercent, formatQty as formatQuantity };
+export { formatQty as formatQuantity } from './fixedpoint';
+
+/** 涨跌幅展示。ppm 四舍五入到两位百分比：178 → +0.02%，45454 → +4.55%。 */
+export function formatPercent(ppm: number): string {
+  const hundredths = Math.round(Math.abs(ppm) / 100);
+  const whole = Math.floor(hundredths / 100);
+  const frac = String(hundredths % 100).padStart(2, '0');
+  if (hundredths === 0) {
+    return '0.00%';
+  }
+  return `${ppm > 0 ? '+' : '-'}${whole}.${frac}%`;
+}

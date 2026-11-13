@@ -1,5 +1,5 @@
 import type { CodeInfo } from '../../shared/types';
-import { formatPpm, formatPrice, signClass } from '../../shared/format';
+import { formatPercent, formatPrice, signClass } from '../../shared/format';
 import { useQuote } from '../../stores/quoteHooks';
 import { useUiStore } from '../../stores/ui';
 
@@ -15,7 +15,7 @@ function WatchRow({ code, name }: { code: string; name: string }) {
 
   return (
     <li
-      className={`watch-row${activeCode === code ? ' is-active' : ''}`}
+      className={`quote-line watch-row${activeCode === code ? ' is-active' : ''}`}
       onClick={() => setActiveCode(code)}
       role="button"
       tabIndex={0}
@@ -32,7 +32,7 @@ function WatchRow({ code, name }: { code: string; name: string }) {
         {quote ? formatPrice(quote.last) : '—'}
       </span>
       <span className={`mono-number ${signClass(quote?.changePpm ?? 0)}`}>
-        {quote ? formatPpm(quote.changePpm) : '—'}
+        {quote ? formatPercent(quote.changePpm) : '—'}
       </span>
     </li>
   );

@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { AgGridReact } from 'ag-grid-react';
 import type { ColDef, GetRowIdFunc, RowSelectionOptions } from 'ag-grid-community';
+import 'ag-grid-community/styles/ag-grid.css';
+import 'ag-grid-community/styles/ag-theme-quartz.css';
 
 export type GridSelection = 'none' | 'single' | 'multiple';
 
@@ -18,7 +20,8 @@ export interface DataGridProps<T extends object> {
 const DEFAULT_COL_DEF: ColDef = {
   sortable: true,
   resizable: true,
-  minWidth: 80,
+  flex: 1,
+  minWidth: 64,
 };
 
 export default function DataGrid<T extends object>({
@@ -41,7 +44,7 @@ export default function DataGrid<T extends object>({
   }, [selection]);
 
   return (
-    <div className={`data-grid${onRowClicked ? ' is-clickable' : ''}`}>
+    <div className={`ag-theme-quartz data-grid${onRowClicked ? ' is-clickable' : ''}`}>
       <AgGridReact<T>
         rowData={rowData}
         columnDefs={columnDefs}

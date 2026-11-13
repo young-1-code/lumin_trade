@@ -1,6 +1,6 @@
 import { MenuFoldOutlined, MenuUnfoldOutlined } from '@ant-design/icons';
 import { Button, Empty } from 'antd';
-import { formatPpm, formatPrice, signClass } from '../shared/format';
+import { formatPercent, formatPrice, signClass } from '../shared/format';
 import { useBoot, usePositions } from '../api/hooks';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -37,12 +37,13 @@ export default function LeftSidebar() {
             ) : (
               <ul className="position-list">
                 {positions.map((item) => (
-                  <li key={item.code}>
+                  <li key={item.code} className="quote-line">
                     <span className="code-name">
                       {item.code} {item.codeName}
                     </span>
+                    <span className="mono-number">{formatPrice(item.last)}</span>
                     <span className={`mono-number ${signClass(item.pnlPpm)}`}>
-                      {formatPrice(item.last)} ({formatPpm(item.pnlPpm)})
+                      {formatPercent(item.pnlPpm)}
                     </span>
                   </li>
                 ))}

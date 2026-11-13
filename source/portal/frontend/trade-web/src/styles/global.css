@@ -138,12 +138,16 @@ body,
   list-style: none;
 }
 
-.watch-row {
+.quote-line {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) 4.6rem 4.2rem;
+  column-gap: 8px;
   align-items: center;
-  padding: 6px 8px;
+  min-width: 0;
+}
+
+.watch-row {
+  padding: 6px 4px;
   border-radius: 4px;
   cursor: pointer;
   font-size: 12px;
@@ -159,17 +163,47 @@ body,
 
 .watch-row .code-name,
 .position-list .code-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.watch-row .mono-number,
+.position-list .mono-number {
+  justify-self: end;
+  white-space: nowrap;
+  text-align: right;
+}
+
 .position-list li {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
+  padding: 6px 4px;
   font-size: 12px;
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 8px;
+}
+
+.metric-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--color-panel);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.metric-card span {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+
+.metric-card strong {
+  font-size: 16px;
 }
 
 .app-main {
@@ -380,7 +414,14 @@ body,
 
 .data-grid {
   width: 100%;
+  min-width: 0;
   --ag-font-size: 12px;
+}
+
+.data-grid .ag-root-wrapper,
+.data-grid .ag-root-wrapper-body,
+.data-grid .ag-body-viewport {
+  width: 100%;
 }
 
 .cell-rejected {

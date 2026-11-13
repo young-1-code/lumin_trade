@@ -1,151 +1,223 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Empty, Radio, Tabs, message } from 'antd';
-import type { ColDef } from 'ag-grid-community';
+import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import { api } from '../../api';
 import { queryKeys, useFills, useOrders, usePositions } from '../../api/hooks';
 import DataGrid from '../../components/DataGrid';
-import { BIZ_TEXT, ORDER_STATUS_TEXT, SIDE_TEXT } from '../../shared/constants';
-import { formatDateTime, formatMoney, formatPrice, formatQty } from '../../shared/format';
+import { ORDER_STATUS_TEXT, SIDE_TEXT } from '../../shared/constants';
+import {
+  formatDateTime,
+  formatMoney,
+  formatPercent,
+  formatPrice,
+  formatQty,
+  signClass,
+} from '../../shared/format';
 import type { Fill, Order, OrderStatus, Position } from '../../shared/types';
 import { useSessionStore } from '../../stores/session';
 
-const ORDER_COLUMNS: ColDef<Order>[] = [
-  { headerName: '委托号', field: 'orderId', minWidth: 110 },
-  { headerName: '代码', field: 'code', width: 90 },
-  { headerName: '名称', field: 'codeName', width: 100 },
-  {
-    headerName: '方向',
-    field: 'side',
-    width: 70,
-    valueFormatter: (params) => SIDE_TEXT[params.value as keyof typeof SIDE_TEXT] ?? '',
-  },
-  {
-    headerName: '业务',
-    field: 'bizType',
-    width: 80,
-    valueFormatter: (params) => BIZ_TEXT[params.value as keyof typeof BIZ_TEXT] ?? '',
-  },
-  {
-    headerName: '价格',
-    field: 'price',
-    width: 100,
-    valueFormatter: (params) => (params.value ? formatPrice(params.value) : '市价'),
-  },
-  {
-    headerName: '数量',
-    field: 'quantity',
-    width: 90,
-    valueFormatter: (params) => formatQty(params.value),
-  },
-  {
-    headerName: '已成',
-    field: 'filledQty',
-    width: 80,
-    valueFormatter: (params) => formatQty(params.value),
-  },
-  {
-    headerName: '状态',
-    field: 'status',
-    width: 100,
-    valueFormatter: (params) =>
-      ORDER_STATUS_TEXT[params.value as OrderStatus] ?? params.value,
-    cellClassRules: {
-      'cell-rejected': (params) => params.data?.status === 'rejected',
+/** 委托页工具条过滤：全部 / 未成（仍可撤）/ 废单（柜台拒绝）。 */
+type OrderFilter = 'all' | 'open' | 'rejected';
+
+/** 未完成、仍可撤：待报、已报、部分成交。 */
+const OPEN_STATUSES: OrderStatus[] = ['pending', 'submitted', 'partial'];
+
+const isOpenOrder = (order: Order): boolean => OPEN_STATUSES.includes(order.status);
+
+function sideClass(side: string | null | undefined): string {
+  if (side === 'buy') {
+    return 'text-up';
+  }
+  if (side === 'sell') {
+    return 'text-down';
+  }
+  return '';
+}
+
+function orderColumns(onCancel: (order: Order) => void): ColDef<Order>[] {
+  return [
+    {
+      headerName: '时间',
+      field: 'createdAt',
+      minWidth: 88,
+      flex: 1.1,
+      valueFormatter: (params) => formatDateTime(params.value),
     },
-    tooltipValueGetter: (params) => params.data?.rejectReason ?? '',
-  },
-  {
-    headerName: '时间',
-    field: 'createdAt',
-    width: 100,
-    valueFormatter: (params) => formatDateTime(params.value),
-  },
-];
+    {
+      headerName: '代码',
+      field: 'code',
+      minWidth: 72,
+      cellClassRules: {
+        'cell-rejected': (params) => params.data?.status === 'rejected',
+      },
+    },
+    {
+      headerName: '名称',
+      field: 'codeName',
+      minWidth: 72,
+      cellClassRules: {
+        'cell-rejected': (params) => params.data?.status === 'rejected',
+      },
+    },
+    {
+      headerName: '方向',
+      field: 'side',
+      minWidth: 56,
+      maxWidth: 72,
+      valueFormatter: (params) => SIDE_TEXT[params.value as keyof typeof SIDE_TEXT] ?? '',
+      cellClass: (params) => sideClass(params.value as string | null),
+    },
+    {
+      headerName: '价格',
+      field: 'price',
+      minWidth: 72,
+      valueFormatter: (params) => (params.value ? formatPrice(params.value) : '市价'),
+    },
+    {
+      headerName: '数量',
+      field: 'quantity',
+      minWidth: 64,
+      valueFormatter: (params) => formatQty(params.value),
+    },
+    {
+      headerName: '状态',
+      field: 'status',
+      minWidth: 72,
+      valueFormatter: (params) =>
+        ORDER_STATUS_TEXT[params.value as OrderStatus] ?? params.value,
+      cellClassRules: {
+        'cell-rejected': (params) => params.data?.status === 'rejected',
+      },
+      tooltipValueGetter: (params) => params.data?.rejectReason ?? '',
+    },
+    {
+      headerName: '操作',
+      colId: 'cancel',
+      minWidth: 64,
+      maxWidth: 80,
+      sortable: false,
+      cellRenderer: (params: ICellRendererParams<Order>) => {
+        const order = params.data;
+        if (!order || !isOpenOrder(order)) {
+          return null;
+        }
+        return (
+          <Button type="link" size="small" onClick={() => onCancel(order)}>
+            撤单
+          </Button>
+        );
+      },
+    },
+  ];
+}
 
 const FILL_COLUMNS: ColDef<Fill>[] = [
-  { headerName: '成交号', field: 'fillId', minWidth: 110 },
-  { headerName: '代码', field: 'code', width: 90 },
-  { headerName: '名称', field: 'codeName', width: 100 },
+  {
+    headerName: '时间',
+    field: 'tradedAt',
+    minWidth: 88,
+    flex: 1.1,
+    valueFormatter: (params) => formatDateTime(params.value),
+  },
+  { headerName: '代码', field: 'code', minWidth: 72 },
+  { headerName: '名称', field: 'codeName', minWidth: 72 },
   {
     headerName: '方向',
     field: 'side',
-    width: 70,
+    minWidth: 56,
+    maxWidth: 72,
     valueFormatter: (params) => SIDE_TEXT[params.value as keyof typeof SIDE_TEXT] ?? '',
+    cellClass: (params) => sideClass(params.value as string | null),
   },
   {
     headerName: '成交价',
     field: 'price',
-    width: 100,
+    minWidth: 72,
     valueFormatter: (params) => formatPrice(params.value),
   },
   {
     headerName: '数量',
     field: 'quantity',
-    width: 90,
+    minWidth: 64,
     valueFormatter: (params) => formatQty(params.value),
   },
   {
     headerName: '金额',
     field: 'amount',
-    width: 120,
+    minWidth: 96,
+    flex: 1.2,
     valueFormatter: (params) => formatMoney(params.value),
-  },
-  {
-    headerName: '时间',
-    field: 'tradedAt',
-    width: 100,
-    valueFormatter: (params) => formatDateTime(params.value),
   },
 ];
 
 const POSITION_COLUMNS: ColDef<Position>[] = [
-  { headerName: '代码', field: 'code', width: 90 },
-  { headerName: '名称', field: 'codeName', width: 110 },
+  { headerName: '代码', field: 'code', minWidth: 72 },
+  { headerName: '名称', field: 'codeName', minWidth: 72 },
   {
     headerName: '持仓',
     field: 'qty',
-    width: 90,
+    minWidth: 64,
     valueFormatter: (params) => formatQty(params.value),
   },
   {
     headerName: '可用',
     field: 'availableQty',
-    width: 90,
+    minWidth: 64,
     valueFormatter: (params) => formatQty(params.value),
   },
   {
     headerName: '成本',
     field: 'avgCost',
-    width: 100,
+    minWidth: 72,
     valueFormatter: (params) => formatPrice(params.value),
   },
   {
     headerName: '现价',
     field: 'last',
-    width: 100,
+    minWidth: 72,
     valueFormatter: (params) => formatPrice(params.value),
   },
   {
-    headerName: '市值',
-    field: 'marketValue',
-    width: 130,
-    valueFormatter: (params) => formatMoney(params.value),
+    headerName: '盈亏比例',
+    field: 'pnlPpm',
+    minWidth: 80,
+    valueFormatter: (params) => formatPercent(params.data?.pnlPpm ?? 0),
+    cellClass: (params) => signClass(params.data?.pnlPpm ?? 0),
   },
   {
     headerName: '盈亏',
     field: 'pnl',
-    width: 130,
+    minWidth: 96,
+    flex: 1.2,
+    valueFormatter: (params) => formatMoney(params.value),
+    cellClass: (params) => signClass(params.data?.pnlPpm ?? 0),
+  },
+  {
+    headerName: '市值',
+    field: 'marketValue',
+    minWidth: 96,
+    flex: 1.3,
     valueFormatter: (params) => formatMoney(params.value),
   },
 ];
 
-/** 委托页工具条过滤：全部 / 未成（仍可撤）/ 废单（柜台拒绝）。 */
-type OrderFilter = 'all' | 'open' | 'rejected';
+/** 维持担保比例是倍数，不是涨跌，不带正号。2_630_000 ppm → 263.00%。 */
+function formatMaintenance(ppm: number): string {
+  if (ppm <= 0) {
+    return '—';
+  }
+  return `${(ppm / 10_000).toFixed(2)}%`;
+}
 
-const OPEN_STATUSES: OrderStatus[] = ['pending', 'submitted', 'partial'];
-
-const isOpenOrder = (order: Order): boolean => OPEN_STATUSES.includes(order.status);
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="metric-card">
+      <span>{label}</span>
+      <strong className="mono-number">{value}</strong>
+    </div>
+  );
+}
 
 export default function OrderTabs() {
   const queryClient = useQueryClient();
@@ -172,6 +244,13 @@ export default function OrderTabs() {
     [visibleOrders],
   );
 
+  const accountFills = useMemo(
+    () => fills.filter((fill) => fill.acctId === acctId),
+    [fills, acctId],
+  );
+
+  const cancellable = useMemo(() => orders.filter(isOpenOrder), [orders]);
+
   const cancelBatch = async (ids: string[]) => {
     if (ids.length === 0) {
       return;
@@ -195,11 +274,6 @@ export default function OrderTabs() {
     setCheckedOrders([]);
   };
 
-  const cancellable = useMemo(
-    () => orders.filter((item) => item.status === 'submitted' || item.status === 'partial'),
-    [orders],
-  );
-
   const cancelSelected = async () => {
     let failed = 0;
     for (const order of selected) {
@@ -219,6 +293,20 @@ export default function OrderTabs() {
     });
   };
 
+  const cancelOne = async (order: Order) => {
+    try {
+      await api.cancelOrder(order.orderId);
+    } catch {
+      message.error('撤单失败，请刷新后重试');
+      return;
+    }
+    await queryClient.invalidateQueries({
+      queryKey: queryKeys.orders('today', acctId),
+      refetchType: 'all',
+    });
+  };
+
+  const columns = orderColumns((order) => void cancelOne(order));
   const funds = positionsData?.funds;
   const debt = positionsData?.marginDebt;
 
@@ -264,7 +352,7 @@ export default function OrderTabs() {
               </div>
               <DataGrid<Order>
                 key={orderFilter}
-                columnDefs={ORDER_COLUMNS}
+                columnDefs={columns}
                 rowData={visibleOrders}
                 getRowId={(params) => params.data.orderId}
                 selection="multiple"
@@ -276,13 +364,21 @@ export default function OrderTabs() {
         {
           key: 'fills',
           label: '今日成交',
-          children: <DataGrid<Fill> columnDefs={FILL_COLUMNS} rowData={fills} />,
+          children: (
+            <div data-testid="fills-pane">
+              <DataGrid<Fill>
+                columnDefs={FILL_COLUMNS}
+                rowData={accountFills}
+                getRowId={(params) => params.data.fillId}
+              />
+            </div>
+          ),
         },
         {
           key: 'cancellable',
           label: '可撤单',
           children: (
-            <div className="cancellable-pane">
+            <div className="cancellable-pane" data-testid="cancellable-pane">
               <div className="grid-toolbar">
                 <span className="muted">已选 {selected.length} 笔</span>
                 <Button
@@ -295,7 +391,7 @@ export default function OrderTabs() {
                 </Button>
               </div>
               <DataGrid<Order>
-                columnDefs={ORDER_COLUMNS}
+                columnDefs={columns}
                 rowData={cancellable}
                 getRowId={(params) => params.data.orderId}
                 selection="multiple"
@@ -308,48 +404,48 @@ export default function OrderTabs() {
           key: 'positions',
           label: '持仓',
           children: (
-            <DataGrid<Position>
-              columnDefs={POSITION_COLUMNS}
-              rowData={positionsData?.positions ?? []}
-            />
+            <div data-testid="positions-pane">
+              <DataGrid<Position>
+                columnDefs={POSITION_COLUMNS}
+                rowData={positionsData?.positions ?? []}
+                getRowId={(params) => params.data.code}
+              />
+            </div>
           ),
         },
         {
           key: 'funds',
           label: '资金',
-          children: funds ? (
-            <dl className="summary-list">
-              <dt>可用资金</dt>
-              <dd className="mono-number">{formatMoney(funds.available)}</dd>
-              <dt>冻结</dt>
-              <dd className="mono-number">{formatMoney(funds.frozen)}</dd>
-              <dt>市值</dt>
-              <dd className="mono-number">{formatMoney(funds.marketValue)}</dd>
-              <dt>总资产</dt>
-              <dd className="mono-number">{formatMoney(funds.totalAsset)}</dd>
-            </dl>
-          ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无资金数据" />
+          children: (
+            <div data-testid="funds-pane">
+              {funds ? (
+                <div className="metric-grid">
+                  <Metric label="可用资金" value={formatMoney(funds.available)} />
+                  <Metric label="冻结" value={formatMoney(funds.frozen)} />
+                  <Metric label="市值" value={formatMoney(funds.marketValue)} />
+                  <Metric label="总资产" value={formatMoney(funds.totalAsset)} />
+                </div>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无资金数据" />
+              )}
+            </div>
           ),
         },
         {
           key: 'debt',
           label: '两融负债',
-          children: debt ? (
-            <dl className="summary-list">
-              <dt>负债余额</dt>
-              <dd className="mono-number">{formatMoney(debt.debtBalance)}</dd>
-              <dt>利息</dt>
-              <dd className="mono-number">{formatMoney(debt.interest)}</dd>
-              <dt>维持担保比例</dt>
-              <dd className="mono-number">
-                {debt.maintenanceRatioPpm > 0
-                  ? `${(debt.maintenanceRatioPpm / 10_000).toFixed(2)}%`
-                  : '—'}
-              </dd>
-            </dl>
-          ) : (
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无两融负债" />
+          children: (
+            <div data-testid="debt-pane">
+              {debt ? (
+                <div className="metric-grid">
+                  <Metric label="负债余额" value={formatMoney(debt.debtBalance)} />
+                  <Metric label="利息" value={formatMoney(debt.interest)} />
+                  <Metric label="维持担保比例" value={formatMaintenance(debt.maintenanceRatioPpm)} />
+                </div>
+              ) : (
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无两融负债" />
+              )}
+            </div>
           ),
         },
       ]}

@@ -32,8 +32,15 @@ function ordersGrid(): HTMLElement {
   return screen.getByTestId('orders-toolbar').parentElement as HTMLElement;
 }
 
+function headerNames(grid: HTMLElement): string[] {
+  return within(grid)
+    .getAllByRole('columnheader')
+    .map((cell) => cell.textContent?.trim() ?? '')
+    .filter((name) => name.length > 0);
+}
+
 function rowByQuantity(quantityText: string): HTMLElement {
-  return screen.getByText(quantityText).closest('[role="row"]') as HTMLElement;
+  return within(ordersGrid()).getByText(quantityText).closest('[role="row"]') as HTMLElement;
 }
 
 beforeEach(() => {
@@ -55,7 +62,7 @@ describe('OrderPage', () => {
 
     await user.click(screen.getByRole('button', { name: /确\s*认/ }));
 
-    expect(await screen.findByText('32,100')).toBeInTheDocument();
+    expect(await within(ordersGrid()).findByText('32,100')).toBeInTheDocument();
     expect(within(rowByQuantity('32,100')).getByText('待报')).toBeInTheDocument();
 
     await waitFor(() => {
@@ -141,6 +148,88 @@ describe('OrderPage', () => {
       expect(orders.find((order) => order.orderId === 'ORD-1003')?.status).toBe('cancelled');
       expect(orders.find((order) => order.orderId === 'ORD-1002')?.status).toBe('partial');
     });
+  });
+
+  test('today orders follow the wireframe columns and cancel from the row', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<OrderPage />);
+
+    const grid = ordersGrid();
+    expect(await within(grid).findByRole('columnheader', { name: '时间' })).toBeInTheDocument();
+    expect(headerNames(grid).slice(0, 8)).toEqual([
+      '时间',
+      '代码',
+      '名称',
+      '方向',
+      '价格',
+      '数量',
+      '状态',
+      '操作',
+    ]);
+
+    expect(await within(ordersGrid()).findByText('宁德时代')).toBeInTheDocument();
+    const openRow = rowByQuantity('200');
+    await user.click(within(openRow).getByRole('button', { name: '撤单' }));
+    await waitFor(async () => {
+      const orders = await backend.api.listOrders({ date: 'today', acctId: 'A1001' });
+      expect(orders.find((order) => order.orderId === 'ORD-1003')?.status).toBe('cancelled');
+    });
+  });
+
+  test('today fills stay on the current account', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<OrderPage />);
+
+    await user.click(await screen.findByRole('tab', { name: '今日成交' }));
+    const pane = screen.getByTestId('fills-pane');
+    expect(await within(pane).findByText('贵州茅台')).toBeInTheDocument();
+    expect(within(pane).queryByText('IF2412')).not.toBeInTheDocument();
+    expect(headerNames(pane).slice(0, 7)).toEqual([
+      '时间',
+      '代码',
+      '名称',
+      '方向',
+      '成交价',
+      '数量',
+      '金额',
+    ]);
+  });
+
+  test('cancellable tab includes pending orders, not only submitted ones', async () => {
+    const user = userEvent.setup();
+    useSessionStore.getState().setAcct('A1002');
+    renderWithProviders(<OrderPage />);
+
+    await user.click(await screen.findByRole('tab', { name: '可撤单' }));
+    const pane = screen.getByTestId('cancellable-pane');
+    expect(await within(pane).findByText('待报')).toBeInTheDocument();
+    expect(within(pane).getAllByText('中国平安').length).toBeGreaterThan(0);
+  });
+
+  test('margin debt shows the maintenance ratio as a ppm percentage', async () => {
+    const user = userEvent.setup();
+    useSessionStore.getState().setAcct('A1002');
+    renderWithProviders(<OrderPage />);
+
+    await user.click(await screen.findByRole('tab', { name: '两融负债' }));
+    const pane = screen.getByTestId('debt-pane');
+    expect(await within(pane).findByText('263.00%')).toBeInTheDocument();
+    expect(within(pane).getByText('负债余额')).toBeInTheDocument();
+    expect(within(pane).getByText('利息')).toBeInTheDocument();
+  });
+
+  test('positions split last price from profit and color the pnl', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<OrderPage />);
+
+    await user.click(await screen.findByRole('tab', { name: '持仓' }));
+    const pane = screen.getByTestId('positions-pane');
+    expect(headerNames(pane)).toEqual(
+      expect.arrayContaining(['现价', '盈亏', '盈亏比例']),
+    );
+    const row = within(pane).getByText('600519').closest('[role="row"]') as HTMLElement;
+    expect(within(row).getByText('1688.00')).toBeInTheDocument();
+    expect(within(row).getByText('+5.50%')).toHaveClass('text-up');
   });
 
   test('counterparty rejection shows a red inline error with a hover reason', async () => {
