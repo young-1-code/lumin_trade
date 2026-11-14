@@ -26,6 +26,8 @@ curl http://127.0.0.1:19991/readyz
 curl http://127.0.0.1:19991/metrics
 ```
 
+联调 Agent 调试对话时先启动 `source/ops/monitor_agent`（默认 `19992`），再以 `OPS_AGENT_URL=http://127.0.0.1:19992 npm start` 启动管理端；管理端页面的“与 Agent 交流”区域只通过 `/admin/ops/agent/messages` 访问。
+
 开发账号：`admin / admin123`，TOTP 示例值为 `000000`。示例凭证仅用于本地开发，生产环境必须接入真实 IAM/TOTP。旧 `role` 字段只为兼容历史 API，管理端不再展示岗位概念。
 
 ## 已实现接口
@@ -43,10 +45,12 @@ Agent 内部接口使用独立的 `x-ops-agent-token` 服务凭证（生产环�
 
 ```bash
 export OPS_AGENT_SERVICE_TOKEN='<service-token>'
+export OPS_AGENT_URL='http://127.0.0.1:19992'
+export OPS_AGENT_TIMEOUT_MS=2000
 export OPS_AGENT_STALE_MS=60000
 ```
 
-推送接口包括 `/internal/ops/events:batch`、`/internal/ops/incidents:upsert`、`/internal/ops/diagnoses:upsert`、`/internal/ops/check-runs:batch` 和 `/internal/ops/sync-heartbeat`；查询和人工认领/关闭通过 `/internal/ops/*` 服务接口完成。浏览器只访问 `/admin/incidents*`、`/admin/monitor/check-runs` 和 `/admin/monitor/agent`，不直连 Agent 或数据源。Agent 心跳超过 `OPS_AGENT_STALE_MS` 时，相关管理端响应会标记 `stale=true`。
+推送接口包括 `/internal/ops/events:batch`、`/internal/ops/incidents:upsert`、`/internal/ops/diagnoses:upsert`、`/internal/ops/check-runs:batch` 和 `/internal/ops/sync-heartbeat`；管理端调试消息通过服务凭证转发到 Agent 的 `/internal/ops/debug/chat`，Agent 不可用时消息仍会留在管理端并标记 `unavailable`。查询和人工认领/关闭通过 `/internal/ops/*` 服务接口完成。浏览器只访问 `/admin/incidents*`、`/admin/monitor/check-runs`、`/admin/monitor/agent` 和 `/admin/ops/agent/messages`，不直连 Agent 或数据源。Agent 心跳超过 `OPS_AGENT_STALE_MS` 时，相关管理端响应会标记 `stale=true`。
 
 当前实现将阈值提审状态与生效状态分开：`POST /admin/risk/thresholds` 只生成“待复核”版本，`POST /admin/risk/thresholds/:id/review` 通过后才切换生效版本并记录下发。
 

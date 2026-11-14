@@ -10,7 +10,7 @@ PYTHONPATH=. python -m ops_monitor_agent.server
 
 生产环境注入 `OPS_AGENT_SERVICE_TOKEN`、`ADMIN_BACKEND_URL`，并使用带 mTLS 的只读数据源适配器。`ReadOnlyQueryClient` 只接受登记的 `monitor_*` MySQL 视图、受限 Redis 命令/key 前缀和带服务及 UTC 时间窗的日志查询；结果会限制行数、超时和脱敏。
 
-服务端点包括 `/healthz`、`/readyz`、`/metrics`，以及带 `x-ops-agent-token` 的 `/internal/ops/incidents`、`/internal/ops/check-runs`、Incident 时间线/诊断和只读查询接口。`POST /internal/ops/incidents/:id/ack` 与 `resolve` 只修改监控状态，要求 `Idempotency-Key`；组件没有下单、撤单、重启、急停、配置发布、Shell 或任意 SQL/Redis 命令接口。
+服务端点包括 `/healthz`、`/readyz`、`/metrics`，以及带 `x-ops-agent-token` 的 `/internal/ops/incidents`、`/internal/ops/check-runs`、Incident 时间线/诊断、只读查询和 `/internal/ops/debug/chat` 调试对话接口。调试接口只接收问题并返回健康/诊断信息，不创建 Incident、不执行动作。`POST /internal/ops/incidents/:id/ack` 与 `resolve` 只修改监控状态，要求 `Idempotency-Key`；组件没有下单、撤单、重启、急停、配置发布、Shell 或任意 SQL/Redis 命令接口。
 
 `create_default_agent(query=...)` 会通过只读查询客户端建立默认观察桥；业务字段不一致时可注入 `observe(check, context)`，返回 `metrics`、`source_status` 和证据引用。AI 诊断通过可选 `diagnosis_provider` 注入，模型不可用时规则检查仍会继续。
 

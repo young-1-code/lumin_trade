@@ -426,10 +426,11 @@ DETECTED → CORRELATED → DIAGNOSED → NOTIFIED → ACKED → RESOLVED
 | GET | `/internal/ops/incidents/:id/timeline` | 事件、指标和日志证据时间线 |
 | GET | `/internal/ops/incidents/:id/diagnoses` | 当前和历史诊断版本 |
 | GET | `/internal/ops/check-runs` | 检查运行记录和数据源状态 |
+| POST | `/internal/ops/debug/chat` | 只读调试对话，返回 Agent 健康信息或诊断建议；不创建 Incident、不执行动作 |
 | POST | `/internal/ops/incidents/:id/ack` | 更新 Agent 自有 Incident 的认领状态 |
 | POST | `/internal/ops/incidents/:id/resolve` | 写入人工处理说明并关闭 Incident |
 
-`ack/resolve` 只允许 admin-backend 调用，Agent 仍不得执行任何交易或基础设施动作。admin-backend 必须在调用前完成用户鉴权、RBAC、对象权限和审计；Agent 只校验服务身份、请求签名、状态迁移和幂等键。
+`debug/chat`、`ack/resolve` 只允许 admin-backend 调用，Agent 仍不得执行任何交易或基础设施动作。admin-backend 必须在调用前完成用户鉴权、RBAC、对象权限和审计；Agent 只校验服务身份、请求签名、状态迁移和幂等键。
 
 #### 8.2.3 浏览器侧接口
 
@@ -442,6 +443,8 @@ DETECTED → CORRELATED → DIAGNOSED → NOTIFIED → ACKED → RESOLVED
 | GET | `/admin/monitor/check-runs` | 检查运行记录和监控组件状态 |
 | POST | `/admin/incidents/:id/ack` | 人工认领，只写 ops 库并审计 |
 | POST | `/admin/incidents/:id/resolve` | 人工填写处理说明并关闭，只写 ops 库并审计 |
+| GET | `/admin/ops/agent/messages` | 查询 Agent 调试会话消息 |
+| POST | `/admin/ops/agent/messages` | 发送只读调试问题，由 admin-backend 转发给 Agent |
 
 上述接口没有交易控制语义。`ack/resolve` 不是自动修复，也不能传入动作命令。
 

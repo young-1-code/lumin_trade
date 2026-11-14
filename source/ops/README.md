@@ -9,4 +9,6 @@
 
 Agent 只能访问登记的 MySQL 监控视图、Redis 只读副本、日志备库和指标接口。ACK/RESOLVE 只改变监控状态，不执行交易、基础设施或配置动作。
 
+管理端 OPS 页面通过 `admin-backend` 的 `/admin/ops/agent/messages` 与 Agent 进行只读调试对话；Agent 端点为带 `x-ops-agent-token` 鉴权的 `POST /internal/ops/debug/chat`。调试问题可以查询健康状态、MySQL、Redis、日志和指标，但不会创建 Incident 或执行动作。
+
 AI 诊断默认关闭；设置 `OPS_AGENT_ENABLE_AI=true` 后，Agent 使用 `ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL` 和 `ANTHROPIC_AUTH_TOKEN` 调用 OpenAI 兼容的 `/v1/chat/completions`。

@@ -139,6 +139,67 @@ class OpsMonitorAgent:
             self.last_error = f"diagnosis: {exc}"
             return None
 
+    async def debug_chat(self, message: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Answer a read-only debugging question from the admin console.
+
+        This path never creates an Incident and never exposes a control
+        operation.  When an LLM provider is configured it receives the
+        question plus a bounded health snapshot; otherwise the agent returns
+        a deterministic capability/health response for local development.
+        """
+        prompt = str(message or "").strip()
+        if not prompt:
+            raise ValueError("消息不能为空")
+        if len(prompt) > 4000:
+            raise ValueError("消息长度不能超过 4000 个字符")
+        context = dict(context or {})
+        if self.diagnosis_provider:
+            health = self.health()
+            health_snapshot = {
+                "state": health.get("state"),
+                "runCount": health.get("runCount", 0),
+                "sources": {
+                    name: {key: source.get(key) for key in ("available", "stale", "latencyMs")}
+                    for name, source in (health.get("sources") or {}).items()
+                },
+            }
+            try:
+                output = await _maybe(self.diagnosis_provider({
+                    "debug": True,
+                    "chat_message": prompt,
+                    "incident": {"service": context.get("service", "ops-monitor-agent"), "severity": "P3", "summary": "管理端调试会话"},
+                    "event": {"event_type": "debug_chat", "message": prompt, "facts": {"health": health_snapshot}},
+                    "repository": self.repository,
+                    "query": self.query,
+                }))
+            except Exception as exc:
+                self.last_error = f"debug_chat: {exc}"
+                return {"text": "Agent 已收到消息，但当前诊断模型不可用；规则监控仍会继续，未执行任何动作。", "state": "degraded", "mode": "llm", "readOnly": True, "actionTaken": False}
+            output = output if isinstance(output, dict) else {"summary": str(output)}
+            # Keep the complete diagnosis useful for the console while making
+            # the no-action contract explicit even if a provider ignores it.
+            diagnosis = {**output, "action_taken": False, "actionTaken": False}
+            return {
+                "text": str(diagnosis.get("summary") or diagnosis.get("text") or "Agent 未返回诊断内容"),
+                "state": "acknowledged",
+                "mode": "llm",
+                "readOnly": True,
+                "actionTaken": False,
+                "modelName": diagnosis.get("model_name") or diagnosis.get("modelName"),
+                "modelVersion": diagnosis.get("model_version") or diagnosis.get("modelVersion"),
+                "diagnosis": diagnosis,
+            }
+        health = self.health()
+        source_count = len(health.get("sources") or {})
+        return {
+            "text": f"已收到调试消息：{prompt}\nAgent 状态：{health.get('state')}，已运行检查 {health.get('runCount', 0)} 次，已登记 {len(self.checks)} 条规则。当前仅允许只读查询（MySQL、Redis、日志和指标），不会执行交易或基础设施动作。",
+            "state": "acknowledged",
+            "mode": "rules-only",
+            "readOnly": True,
+            "actionTaken": False,
+            "health": {"state": health.get("state"), "runCount": health.get("runCount", 0), "sources": source_count},
+        }
+
     async def tick(self, at: datetime | None = None) -> dict[str, Any]:
         result = self.scheduler.tick(at)
         for item in result["due"]:

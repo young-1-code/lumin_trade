@@ -15,6 +15,8 @@ const CONTROL_PLANE_INTERVAL_MS = Number(process.env.CONTROL_PLANE_INTERVAL_MS |
 // Internal service authentication is deliberately separate from admin/risk user sessions.
 // Production deployments must override this with a secret delivered by the service identity layer.
 const OPS_AGENT_TOKEN = process.env.OPS_AGENT_SERVICE_TOKEN || 'ops-agent-local-dev';
+const OPS_AGENT_URL = String(process.env.OPS_AGENT_URL || 'http://127.0.0.1:19992').replace(/\/$/, '');
+const OPS_AGENT_TIMEOUT_MS = Number(process.env.OPS_AGENT_TIMEOUT_MS || 2_000);
 
 const hash = (value, salt = randomBytes(16).toString('hex')) => `${salt}:${scryptSync(value, salt, 32).toString('hex')}`;
 const verify = (value, encoded) => {
@@ -117,6 +119,45 @@ function agentAuthorized(req) {
   const token = String(req.headers['x-ops-agent-token'] || '').trim();
   if (!token || token !== OPS_AGENT_TOKEN) throw error(40102, 'ops-monitor-agent 服务认证失败', 401);
   return true;
+}
+
+async function askOpsAgent({ text, actorId, requestId, idempotencyKey }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(250, OPS_AGENT_TIMEOUT_MS));
+  try {
+    const response = await fetch(`${OPS_AGENT_URL}/internal/ops/debug/chat`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'content-type': 'application/json',
+        'x-ops-agent-token': OPS_AGENT_TOKEN,
+        'x-request-id': requestId,
+        'idempotency-key': idempotencyKey || requestId,
+      },
+      body: JSON.stringify({ text, actor: actorId || 'admin-backend', requestId }),
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload.code !== 0) throw new Error(payload.message || `Agent 返回 ${response.status}`);
+    const data = payload.data || {};
+    return {
+      state: data.state || 'acknowledged',
+      text: data.text || data.reply || data.summary || 'Agent 已收到消息。',
+      model: data.model || data.modelName || data.model_name || null,
+      actionTaken: Boolean(data.actionTaken ?? data.action_taken),
+      source: 'ops-monitor-agent',
+    };
+  } catch (error) {
+    return {
+      state: 'unavailable',
+      text: 'Agent 当前不可用，消息已记录；请确认 ops-monitor-agent 已启动并检查服务连接。',
+      model: null,
+      actionTaken: false,
+      source: 'admin-backend',
+      detail: error?.name === 'AbortError' ? 'timeout' : String(error?.message || error),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 function itemsFrom(body, key) {
   const items = Array.isArray(body) ? body : body?.[key] ?? body?.items;
@@ -550,12 +591,16 @@ async function dispatch(req, res) {
     const [item] = state.accounts.splice(index, 1); audit(u, '删除交易资金账户', p.id, '已生效'); return ok({ id: item.id, deleted: true }, requestId);
   }))) {}
   else if ((result = write('POST', '/admin/ops/agent/messages', (_, b, u) => {
-    const text = String(b.text || '').trim(); if (!text) throw error(42201, '消息不能为空');
+    const text = String(b.text || '').trim(); if (!text) throw error(42201, '消息不能为空'); if (text.length > 4000) throw error(42201, '消息长度不能超过 4000 个字符');
+    const idem = idempotent(req, u); if (idem.data) return idem.data;
     const message = { id: randomUUID(), actor: u.id, direction: 'to-agent', text, createdAt: now(), state: 'sent' };
     state.ops.messages.unshift(message);
-    const reply = { id: randomUUID(), actor: 'ops-agent', direction: 'from-agent', text: `已收到：${text}。Agent 将继续检查并回报结果。`, createdAt: now(), state: 'acknowledged' };
-    state.ops.messages.unshift(reply); audit(u, '发送 OPS Agent 消息', message.id, '已发送', null, message);
-    return ok({ message, reply }, requestId);
+    const replyResult = askOpsAgent({ text, actorId: u.id, requestId, idempotencyKey: req.headers['idempotency-key'] });
+    return replyResult.then((resultFromAgent) => {
+      const reply = { id: randomUUID(), actor: 'ops-agent', direction: 'from-agent', text: resultFromAgent.text, createdAt: now(), state: resultFromAgent.state, modelName: resultFromAgent.model, source: resultFromAgent.source, actionTaken: resultFromAgent.actionTaken };
+      state.ops.messages.unshift(reply); audit(u, '发送 OPS Agent 消息', message.id, resultFromAgent.state === 'unavailable' ? 'Agent 不可用，已记录' : '已发送', null, message);
+      const out = ok({ message, reply, agent: resultFromAgent }, requestId); finishIdempotent(idem, out); return out;
+    });
   }))) {}
   else if ((result = get('/admin/emergency/state', () => ok({ global: state.emergency.global, accounts: Object.fromEntries(state.emergency.accounts) }, requestId), ['risk']))) {}
   else if ((result = write('POST', '/admin/users', (_, b, u) => { const idem = idempotent(req, u); if (idem.data) return idem.data; if (!b.login || users.has(b.login)) throw error(40901, '用户已存在'); const item = { id: b.login, role: b.role === 'risk' ? 'risk' : 'admin', passwordHash: hash(b.initialPassword || randomUUID()), totp: '000000', status: 'active' }; users.set(item.id, item); const data = { id: item.id, role: item.role }; audit(u, '新建用户', item.id, '已生效', null, data); const out = ok(data, requestId); finishIdempotent(idem, out); return out; }, ['admin']))) {}
@@ -604,6 +649,7 @@ async function dispatch(req, res) {
   else if ((result = write('POST', '/admin/alerts/:id/claim', (p, _, u) => { const a = state.alerts.find((x) => x.id === p.id); if (!a) throw error(42204, '告警不存在'); a.state = 'CLAIMED'; a.assignee = u.id; audit(u, '认领告警', a.id, '已生效'); return ok(a, requestId); }))) {}
   else if ((result = write('POST', '/admin/accounts/:id/actions', (p, b, u) => { const a = state.accounts.find((x) => x.id === p.id); if (!a) throw error(42204, '资金账户不存在'); if (b.action === 'disable') requireReviewer(u, b); const before = a.status; if (b.action === 'reconnect') { a.status = 'ok'; a.reconnects += 1; } else if (b.action === 'disable') a.status = 'disabled'; else if (b.action === 'enable') a.status = 'ok'; else throw error(42201, '不支持的账户操作'); audit(u, `账户${b.action}`, a.id, '已受理', before, a.status); return ok({ commandId: randomUUID(), account: a }, requestId); }, ['admin']))) {}
   else throw error(40401, '接口不存在', 404);
+  if (result && typeof result.then === 'function') result = await result;
   return send(res, 200, result);
 }
 
@@ -612,4 +658,4 @@ if (IS_MAIN) {
   if (roleHasWorker(ADMIN_BACKEND_ROLE)) controlPlaneWorker.start();
   if (ADMIN_BACKEND_ROLE !== 'worker') server.listen(PORT, HOST, () => console.log(`admin-backend (${ADMIN_BACKEND_ROLE}) listening on http://${HOST}:${PORT}`));
 }
-export { server, state, users, hash, controlPlaneWorker, ADMIN_BACKEND_ROLE };
+export { server, state, users, hash, controlPlaneWorker, ADMIN_BACKEND_ROLE, askOpsAgent };

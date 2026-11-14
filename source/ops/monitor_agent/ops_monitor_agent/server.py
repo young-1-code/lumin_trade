@@ -100,6 +100,10 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             self._authorize(path)
             params = _query_params(self.path)
             repo = self.runtime.agent.repository
+            if method == "POST" and path == "/internal/ops/debug/chat":
+                body = self._body()
+                result = asyncio.run(self.runtime.agent.debug_chat(body.get("message", body.get("text", "")), body.get("context")))
+                self._send(200, _envelope(result, request_id)); return
             if method == "GET" and path == "/internal/ops/incidents":
                 rows = repo.list_incidents(status=params.get("status"), service=params.get("service"), severity=params.get("severity"), limit=_limit(params))
                 self._send(200, _envelope({"items": rows, "total": len(repo.incidents)}, request_id)); return

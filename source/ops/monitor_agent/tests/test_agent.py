@@ -144,3 +144,26 @@ class TestOpsMonitorAgent(unittest.TestCase):
             self.assertTrue(calls[0][1].startswith("Bearer "))
 
         asyncio.run(check())
+
+    def test_debug_chat_is_read_only_and_uses_optional_provider(self):
+        async def check_rules():
+            agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[])
+            result = await agent.debug_chat("检查当前 Agent 是否健康")
+            self.assertEqual(result["mode"], "rules-only")
+            self.assertTrue(result["readOnly"])
+            self.assertFalse(result["actionTaken"])
+            self.assertIn("只读查询", result["text"])
+
+        async def provider(_context):
+            return {"summary": "只读诊断完成", "model_name": "test-model", "action_taken": True}
+
+        async def check_provider():
+            agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[], diagnosis_provider=provider)
+            result = await agent.debug_chat("查询网关状态")
+            self.assertEqual(result["mode"], "llm")
+            self.assertEqual(result["text"], "只读诊断完成")
+            self.assertTrue(result["readOnly"])
+            self.assertFalse(result["actionTaken"])
+
+        asyncio.run(check_rules())
+        asyncio.run(check_provider())

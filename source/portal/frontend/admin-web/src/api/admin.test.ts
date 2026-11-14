@@ -30,4 +30,15 @@ describe('ops monitor admin API adapter', () => {
     const agent = await adminApi.agent();
     expect(agent).toMatchObject({ state: 'READY', stale: false });
   });
+
+  it('sends a debug message and preserves the Agent availability state', async () => {
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ code: 0, message: 'ok', data: {
+      message: { id: 'm1', actor: 'admin', direction: 'to-agent', text: '检查状态', createdAt: '2026-11-14T01:00:00Z', state: 'sent' },
+      reply: { id: 'm2', actor: 'ops-agent', direction: 'from-agent', text: 'Agent 当前未连接', createdAt: '2026-11-14T01:00:01Z', state: 'unavailable' },
+    }, requestId: 'test' }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    const result = await adminApi.sendOpsMessage('检查状态');
+    expect(result.reply).toMatchObject({ state: 'unavailable', text: 'Agent 当前未连接' });
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/ops/agent/messages'), expect.objectContaining({ method: 'POST' }));
+  });
 });
