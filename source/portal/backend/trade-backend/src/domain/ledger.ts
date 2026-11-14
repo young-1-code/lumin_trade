@@ -33,6 +33,7 @@ import {
   type T0Action,
   type T0Detail,
   type T0Instance,
+  type T0Params,
 } from './types.js';
 import type { MarketReplay } from '../replay/marketReplay.js';
 
@@ -52,6 +53,30 @@ export interface LedgerOptions {
 /** 价格定点（万分之一）相乘，结果仍是定点字符串，全程不用浮点。 */
 function mulFixed(price: string, qty: number): string {
   return (BigInt(price) * BigInt(qty)).toString();
+}
+
+function resolveT0Params(input: CreateT0Request): T0Params {
+  const params: T0Params = {
+    buySignalPpm: input.buySignalPpm,
+    sellSignalPpm: input.sellSignalPpm,
+    qtyPerLevel: 100,
+    maxDeviationQty: 1_000,
+    bandStepPpm: 10_000,
+    bandLevels: 3,
+    confidenceLowPpm: 600_000,
+    confidenceHighPpm: 750_000,
+    signalStaleSeconds: 180,
+    panicMovePpm: 20_000,
+    forcedCloseAt: '14:55',
+    signalSource: 'builtin',
+    ...input.params,
+  };
+  return {
+    ...params,
+    // Keep the legacy top-level thresholds authoritative when both shapes are sent.
+    buySignalPpm: input.buySignalPpm,
+    sellSignalPpm: input.sellSignalPpm,
+  };
 }
 
 /** 把 `today` 或 `YYYY-MM-DD` 解析成当天的毫秒区间，解析不了返回 null。 */
@@ -571,6 +596,43 @@ export class Ledger {
     if (!Number.isInteger(input.baseQty) || input.baseQty <= 0) {
       throw new ApiError(10001, '底仓数量必须为正整数');
     }
+    if (!Number.isInteger(input.buySignalPpm) || input.buySignalPpm < 0) {
+      throw new ApiError(10001, '买入信号阈值必须为非负整数');
+    }
+    if (!Number.isInteger(input.sellSignalPpm) || input.sellSignalPpm < 0) {
+      throw new ApiError(10001, '卖出信号阈值必须为非负整数');
+    }
+    const params = resolveT0Params(input);
+    if (!Number.isInteger(params.qtyPerLevel) || params.qtyPerLevel <= 0) {
+      throw new ApiError(10001, '单档下单量必须为正整数');
+    }
+    if (!Number.isInteger(params.maxDeviationQty) || params.maxDeviationQty < 0) {
+      throw new ApiError(10001, '日内敞口上限必须为非负整数');
+    }
+    if (!Number.isInteger(params.bandStepPpm) || params.bandStepPpm <= 0) {
+      throw new ApiError(10001, '价格保护带必须为正整数');
+    }
+    if (!Number.isInteger(params.bandLevels) || params.bandLevels < 1 || params.bandLevels > 20) {
+      throw new ApiError(10001, '网格档位必须为 1 到 20');
+    }
+    if (
+      !Number.isInteger(params.confidenceLowPpm) ||
+      !Number.isInteger(params.confidenceHighPpm) ||
+      params.confidenceLowPpm < 0 ||
+      params.confidenceHighPpm > 1_000_000 ||
+      params.confidenceLowPpm > params.confidenceHighPpm
+    ) {
+      throw new ApiError(10001, '信号置信度区间无效');
+    }
+    if (!Number.isInteger(params.signalStaleSeconds) || params.signalStaleSeconds <= 0) {
+      throw new ApiError(10001, '信号有效期必须为正整数');
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.forcedCloseAt)) {
+      throw new ApiError(10001, '强平时间格式应为 HH:mm');
+    }
+    if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
+      throw new ApiError(10001, '信号源类型无效');
+    }
     const instance: T0Instance = {
       instanceId: this.nextId('T0'),
       code: input.code,
@@ -581,11 +643,12 @@ export class Ledger {
       buyQty: 0,
       sellQty: 0,
       netExposure: 0,
-      exposureLimit: 0,
+      exposureLimit: params.maxDeviationQty,
       tReturnPpm: 0,
       pnl: '0',
       signalCount: 0,
-      forcedCloseAt: '14:55',
+      forcedCloseAt: params.forcedCloseAt,
+      params,
       updatedAt: Date.now(),
     };
     this.instances = [instance, ...this.instances];

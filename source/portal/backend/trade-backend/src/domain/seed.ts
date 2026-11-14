@@ -7,7 +7,26 @@ import type {
   ParentOrder,
   RiskAlert,
   T0Instance,
+  T0Params,
 } from './types.js';
+
+function makeT0Params(overrides: Partial<T0Params> = {}): T0Params {
+  return {
+    buySignalPpm: 1_000,
+    sellSignalPpm: 1_000,
+    qtyPerLevel: 100,
+    maxDeviationQty: 1_000,
+    bandStepPpm: 10_000,
+    bandLevels: 3,
+    confidenceLowPpm: 600_000,
+    confidenceHighPpm: 750_000,
+    signalStaleSeconds: 180,
+    panicMovePpm: 20_000,
+    forcedCloseAt: '14:55',
+    signalSource: 'builtin',
+    ...overrides,
+  };
+}
 
 export const ACCOUNTS: Account[] = [
   { acctId: 'A1001', name: '自营现货账户', type: 'cash', bizType: 'spot' },
@@ -249,6 +268,7 @@ export function seedInstances(base: number): T0Instance[] {
       pnl: '384000000',
       signalCount: 32,
       forcedCloseAt: '14:55',
+      params: makeT0Params({ maxDeviationQty: 2_000 }),
       updatedAt: base - 30_000,
     },
     {
@@ -266,6 +286,7 @@ export function seedInstances(base: number): T0Instance[] {
       pnl: '-115200000',
       signalCount: 8,
       forcedCloseAt: '14:55',
+      params: makeT0Params({ maxDeviationQty: 300 }),
       updatedAt: base - 900_000,
     },
   ];

@@ -32,6 +32,12 @@ const STATUS_COLOR: Record<T0Status, string> = {
   FINISHED: 'success',
 };
 
+const SIGNAL_SOURCE_TEXT = {
+  builtin: '系统内置信号',
+  ai: 'AI 外部信号',
+  hybrid: '内置 + AI',
+} as const;
+
 const CHILD_COLUMNS: ColDef<ChildOrder>[] = [
   { headerName: '委托号', field: 'orderId', minWidth: 110 },
   {
@@ -183,6 +189,41 @@ export default function T0Drawer({
               <span className={signClass(instance.pnl.startsWith('-') ? -1 : instance.pnl === '0' ? 0 : 1)}>
                 {formatSignedMoney(instance.pnl)}
               </span>
+            </Descriptions.Item>
+          </Descriptions>
+
+          <h3>策略参数</h3>
+          <Descriptions column={2} size="small" bordered>
+            <Descriptions.Item label="单档下单量">
+              {formatQty(instance.params.qtyPerLevel)}
+            </Descriptions.Item>
+            <Descriptions.Item label="日内敞口上限">
+              {formatQty(instance.params.maxDeviationQty)}
+            </Descriptions.Item>
+            <Descriptions.Item label="买入信号阈值">
+              {formatPpm(instance.params.buySignalPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="卖出信号阈值">
+              {formatPpm(instance.params.sellSignalPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="价格保护带">
+              {formatPpm(instance.params.bandStepPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="网格档位">
+              {instance.params.bandLevels}
+            </Descriptions.Item>
+            <Descriptions.Item label="置信度区间">
+              {formatPpm(instance.params.confidenceLowPpm)} -{' '}
+              {formatPpm(instance.params.confidenceHighPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="信号有效期">
+              {instance.params.signalStaleSeconds} 秒
+            </Descriptions.Item>
+            <Descriptions.Item label="保护触发幅度">
+              {formatPpm(instance.params.panicMovePpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="信号源">
+              {SIGNAL_SOURCE_TEXT[instance.params.signalSource]}
             </Descriptions.Item>
           </Descriptions>
 

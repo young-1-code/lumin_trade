@@ -118,14 +118,23 @@ describe('T0Page', () => {
 
     await waitFor(async () => {
       const instances = await backend.api.listInstances();
-      expect(instances.some((instance) => instance.code === '600519' && instance.baseQty === 1200)).toBe(
-        true,
+      const created = instances.find(
+        (instance) => instance.code === '600519' && instance.baseQty === 1200,
+      );
+      expect(created).toBeDefined();
+      expect(created?.params).toMatchObject({
+        qtyPerLevel: 100,
+        maxDeviationQty: 1000,
+        bandLevels: 3,
+        signalSource: 'builtin',
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'T0 实例列表' })).toHaveAttribute(
+        'aria-selected',
+        'true',
       );
     });
-    expect(screen.getByRole('tab', { name: 'T0 实例列表' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
   });
 
   test('fills the T0 code and base quantity from a current holding', async () => {

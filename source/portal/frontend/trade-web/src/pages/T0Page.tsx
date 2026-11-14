@@ -4,6 +4,7 @@ import {
   AutoComplete,
   Button,
   Form,
+  Input,
   InputNumber,
   Select,
   Tabs,
@@ -17,7 +18,12 @@ import T0Drawer from '../features/t0/T0Drawer';
 import T0Grid from '../features/t0/T0Grid';
 import { describeError } from '../shared/errors';
 import { allowedT0Actions } from '../features/parent-order/stateMachine';
-import type { CreateT0Request, T0Action, T0Instance } from '../shared/types';
+import type {
+  CreateT0Request,
+  T0Action,
+  T0Instance,
+  T0Params,
+} from '../shared/types';
 import { useSessionStore } from '../stores/session';
 
 const T0_ACTION_TEXT: Record<T0Action, string> = {
@@ -28,12 +34,10 @@ const T0_ACTION_TEXT: Record<T0Action, string> = {
 };
 const BATCH_ACTIONS: T0Action[] = ['start', 'pause', 'resume', 'stop'];
 
-interface CreateT0FormValues {
+interface CreateT0FormValues extends T0Params {
   positionCode?: string;
   code: string;
   baseQty: number;
-  buySignalPpm: number;
-  sellSignalPpm: number;
 }
 
 function CreateT0Form({ onCreated }: { onCreated(): void }) {
@@ -73,6 +77,20 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
       baseQty: values.baseQty,
       buySignalPpm: values.buySignalPpm,
       sellSignalPpm: values.sellSignalPpm,
+      params: {
+        buySignalPpm: values.buySignalPpm,
+        sellSignalPpm: values.sellSignalPpm,
+        qtyPerLevel: values.qtyPerLevel,
+        maxDeviationQty: values.maxDeviationQty,
+        bandStepPpm: values.bandStepPpm,
+        bandLevels: values.bandLevels,
+        confidenceLowPpm: values.confidenceLowPpm,
+        confidenceHighPpm: values.confidenceHighPpm,
+        signalStaleSeconds: values.signalStaleSeconds,
+        panicMovePpm: values.panicMovePpm,
+        forcedCloseAt: values.forcedCloseAt,
+        signalSource: values.signalSource,
+      },
     });
   };
 
@@ -89,7 +107,20 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
       form={form}
       layout="vertical"
       className="algo-create t0-create"
-      initialValues={{ buySignalPpm: 1000, sellSignalPpm: 1000 }}
+      initialValues={{
+        buySignalPpm: 1000,
+        sellSignalPpm: 1000,
+        qtyPerLevel: 100,
+        maxDeviationQty: 1000,
+        bandStepPpm: 10000,
+        bandLevels: 3,
+        confidenceLowPpm: 600000,
+        confidenceHighPpm: 750000,
+        signalStaleSeconds: 180,
+        panicMovePpm: 20000,
+        forcedCloseAt: '14:50',
+        signalSource: 'builtin',
+      }}
       onFinish={submit}
     >
       <div className="t0-create-account">
@@ -134,6 +165,23 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
       >
         <InputNumber min={1} precision={0} style={{ width: '100%' }} />
       </Form.Item>
+      <div className="t0-form-section-title">策略参数</div>
+      <div className="form-row">
+        <Form.Item
+          label="单档下单量"
+          name="qtyPerLevel"
+          rules={[{ required: true, message: '请输入单档下单量' }]}
+        >
+          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+        <Form.Item
+          label="日内敞口上限"
+          name="maxDeviationQty"
+          rules={[{ required: true, message: '请输入日内敞口上限' }]}
+        >
+          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </div>
       <div className="form-row">
         <Form.Item
           label="买入信号阈值（ppm）"
@@ -148,6 +196,75 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
           rules={[{ required: true, message: '请输入卖出阈值' }]}
         >
           <InputNumber min={0} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </div>
+      <div className="form-row">
+        <Form.Item
+          label="价格保护带（ppm）"
+          name="bandStepPpm"
+          rules={[{ required: true, message: '请输入价格保护带' }]}
+        >
+          <InputNumber min={1} max={1000000} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+        <Form.Item
+          label="网格档位"
+          name="bandLevels"
+          rules={[{ required: true, message: '请输入网格档位' }]}
+        >
+          <InputNumber min={1} max={20} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </div>
+      <div className="form-row">
+        <Form.Item
+          label="置信度下限（ppm）"
+          name="confidenceLowPpm"
+          rules={[{ required: true, message: '请输入置信度下限' }]}
+        >
+          <InputNumber min={0} max={1000000} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+        <Form.Item
+          label="置信度高档线（ppm）"
+          name="confidenceHighPpm"
+          rules={[{ required: true, message: '请输入置信度高档线' }]}
+        >
+          <InputNumber min={0} max={1000000} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </div>
+      <div className="form-row">
+        <Form.Item
+          label="信号有效期（秒）"
+          name="signalStaleSeconds"
+          rules={[{ required: true, message: '请输入信号有效期' }]}
+        >
+          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+        <Form.Item
+          label="保护触发幅度（ppm）"
+          name="panicMovePpm"
+          rules={[{ required: true, message: '请输入保护触发幅度' }]}
+        >
+          <InputNumber min={0} max={1000000} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </div>
+      <div className="form-row">
+        <Form.Item
+          label="强平时间"
+          name="forcedCloseAt"
+          rules={[
+            { required: true, message: '请输入强平时间' },
+            { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式应为 HH:mm' },
+          ]}
+        >
+          <Input placeholder="14:50" />
+        </Form.Item>
+        <Form.Item label="信号源" name="signalSource">
+          <Select
+            options={[
+              { value: 'builtin', label: '系统内置信号' },
+              { value: 'ai', label: 'AI 外部信号' },
+              { value: 'hybrid', label: '内置 + AI' },
+            ]}
+          />
         </Form.Item>
       </div>
       <Button type="primary" htmlType="submit" loading={create.isPending}>

@@ -16,6 +16,7 @@ export type ParentStatus = 'PENDING' | 'RUNNING' | 'PAUSED' | 'FINISHED';
 export type ParentAction = 'start' | 'pause' | 'resume' | 'stop' | 'amend';
 export type T0Status = 'LOADED' | 'RUNNING' | 'PAUSED' | 'FINISHED';
 export type T0Action = 'start' | 'pause' | 'resume' | 'stop';
+export type T0SignalSource = 'builtin' | 'ai' | 'hybrid';
 export type AlertLevel = 'D0' | 'D1' | 'D2' | 'D5';
 
 export interface Account {
@@ -175,7 +176,23 @@ export interface T0Instance {
   pnl: string;
   signalCount: number;
   forcedCloseAt: string;
+  params: T0Params;
   updatedAt: number;
+}
+
+export interface T0Params {
+  buySignalPpm: number;
+  sellSignalPpm: number;
+  qtyPerLevel: number;
+  maxDeviationQty: number;
+  bandStepPpm: number;
+  bandLevels: number;
+  confidenceLowPpm: number;
+  confidenceHighPpm: number;
+  signalStaleSeconds: number;
+  panicMovePpm: number;
+  forcedCloseAt: string;
+  signalSource: T0SignalSource;
 }
 
 export interface T0Signal {
@@ -254,6 +271,7 @@ export interface CreateT0Request {
   baseQty: number;
   buySignalPpm: number;
   sellSignalPpm: number;
+  params?: Partial<T0Params>;
 }
 
 /** 下行帧，字段与前端 `Envelope` 一致。 */
