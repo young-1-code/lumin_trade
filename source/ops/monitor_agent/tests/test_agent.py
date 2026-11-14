@@ -1,4 +1,5 @@
 import asyncio
+import json
 import unittest
 from datetime import datetime, timezone
 
@@ -145,6 +146,36 @@ class TestOpsMonitorAgent(unittest.TestCase):
 
         asyncio.run(check())
 
+    def test_openai_compatible_provider_streams_sse_deltas(self):
+        calls = []
+
+        class Response:
+            status = 200
+            headers = {"content-type": "text/event-stream"}
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def __iter__(self):
+                return iter([
+                    'data: {"choices":[{"delta":{"content":"只读 "}}]}\n\n'.encode(),
+                    'data: {"choices":[{"delta":{"content":"诊断"}}]}\n\n'.encode(),
+                    b'data: [DONE]\n\n',
+                ])
+
+        def opener(request, timeout, context):
+            calls.append((request.full_url, timeout, json.loads(request.data.decode())))
+            return Response()
+
+        async def check():
+            provider = OpenAICompatibleDiagnosisProvider(base_url="https://llm.example", model="grok-4.7", token="secret", opener=opener)
+            events = []
+            provider._stream_sync({"debug": True, "chat_message": "检查状态", "event": {}}, events.append)
+            self.assertEqual([event["type"] for event in events], ["delta", "delta", "done"])
+            self.assertEqual(events[-1]["diagnosis"]["summary"], "只读 诊断")
+            self.assertFalse(events[-1]["diagnosis"]["action_taken"])
+            self.assertTrue(calls[0][2]["stream"])
+
+        asyncio.run(check())
+
     def test_debug_chat_is_read_only_and_uses_optional_provider(self):
         async def check_rules():
             agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[])
@@ -167,3 +198,20 @@ class TestOpsMonitorAgent(unittest.TestCase):
 
         asyncio.run(check_rules())
         asyncio.run(check_provider())
+
+    def test_debug_chat_stream_is_read_only_and_emits_deltas(self):
+        class Provider:
+            async def stream(self, _context):
+                yield {"type": "delta", "text": "当前状态 "}
+                yield {"type": "delta", "text": "正常"}
+                yield {"type": "done", "text": "当前状态 正常", "diagnosis": {"summary": "当前状态 正常", "action_taken": True}, "model_name": "test-model"}
+
+        async def check():
+            agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[], diagnosis_provider=Provider())
+            events = [event async for event in agent.debug_chat_stream("报告当前状态")]
+            self.assertEqual([event["type"] for event in events], ["delta", "delta", "done"])
+            self.assertEqual("".join(event.get("text", "") for event in events), "当前状态 正常当前状态 正常")
+            self.assertFalse(events[-1]["actionTaken"])
+            self.assertTrue(events[-1]["readOnly"])
+
+        asyncio.run(check())

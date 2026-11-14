@@ -11,6 +11,7 @@ import json
 import os
 import re
 import ssl
+import threading
 import urllib.error
 import urllib.request
 from typing import Any
@@ -52,8 +53,8 @@ class OpenAICompatibleDiagnosisProvider:
         if not base_url or not model or not token:
             return None
         return cls(base_url=base_url, model=model, token=token,
-                   timeout_seconds=float(os.getenv("OPS_AGENT_LLM_TIMEOUT_SECONDS", "30")),
-                   max_tokens=int(os.getenv("OPS_AGENT_LLM_MAX_TOKENS", "600")))
+                   timeout_seconds=float(os.getenv("OPS_AGENT_LLM_TIMEOUT_SECONDS", "8")),
+                   max_tokens=int(os.getenv("OPS_AGENT_LLM_MAX_TOKENS", "300")))
 
     def enabled(self) -> bool:
         return bool(self.base_url and self.model and self.token)
@@ -64,15 +65,17 @@ class OpenAICompatibleDiagnosisProvider:
         incident = context.get("incident") or {}
         event = context.get("event") or {}
         evidence = {
+            "chat_message": str(context.get("chat_message") or "")[:4000],
             "incident": {key: incident.get(key) for key in ("incident_id", "service", "severity", "summary", "status")},
             "event": {key: event.get(key) for key in ("event_id", "check_id", "service", "severity", "event_type", "message", "facts", "evidence_refs")},
         }
+        debug = bool(context.get("debug"))
         body = {
             "model": self.model,
             "max_tokens": self.max_tokens,
             "temperature": 0,
             "messages": [
-                {"role": "system", "content": "你是只读自动化运维监控诊断器。禁止执行任何动作，只根据证据输出 JSON 对象，字段为 summary、impact、hypotheses、recommended_checks。"},
+                {"role": "system", "content": "你是只读自动化运维监控诊断器。禁止执行任何动作。请用简洁中文回答管理端的问题，只给出结论、证据和建议检查项。" if debug else "你是只读自动化运维监控诊断器。禁止执行任何动作，只根据证据输出 JSON 对象，字段为 summary、impact、hypotheses、recommended_checks。"},
                 {"role": "user", "content": _json_content(evidence)},
             ],
         }
@@ -104,6 +107,105 @@ class OpenAICompatibleDiagnosisProvider:
         diagnosis.setdefault("model_version", "openai-compatible-v1")
         diagnosis.setdefault("evidence_refs", event.get("evidence_refs") or [])
         return diagnosis
+
+    def _stream_sync(self, context: dict[str, Any], emit: Any) -> None:
+        """Read OpenAI-compatible SSE deltas in a worker thread.
+
+        Providers that ignore ``stream=true`` are handled as a single final
+        response, so the admin console still receives a valid terminal event.
+        """
+        if not self.enabled():
+            raise RuntimeError("LLM diagnosis provider is not configured")
+        incident = context.get("incident") or {}
+        event = context.get("event") or {}
+        evidence = {
+            "chat_message": str(context.get("chat_message") or "")[:4000],
+            "incident": {key: incident.get(key) for key in ("incident_id", "service", "severity", "summary", "status")},
+            "event": {key: event.get(key) for key in ("event_id", "check_id", "service", "severity", "event_type", "message", "facts", "evidence_refs")},
+        }
+        body = {
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "temperature": 0,
+            "stream": True,
+            "messages": [
+                {"role": "system", "content": "你是只读自动化运维监控诊断器。禁止执行任何动作。请用简洁中文回答管理端的问题，只给出结论、证据和建议检查项。" if context.get("debug") else "你是只读自动化运维监控诊断器。禁止执行任何动作，只根据证据输出 JSON 对象，字段为 summary、impact、hypotheses、recommended_checks。"},
+                {"role": "user", "content": _json_content(evidence)},
+            ],
+        }
+        request = urllib.request.Request(
+            f"{self.base_url}/v1/chat/completions",
+            data=json.dumps(body, ensure_ascii=False).encode(), method="POST",
+            headers={"content-type": "application/json", "authorization": f"Bearer {self.token}", "accept": "text/event-stream"},
+        )
+        pieces: list[str] = []
+        try:
+            with self.opener(request, timeout=self.timeout_seconds, context=ssl.create_default_context()) as response:
+                status = int(getattr(response, "status", 200))
+                if status < 200 or status >= 300:
+                    raise RuntimeError(f"LLM provider returned HTTP {status}")
+                content_type = str(getattr(response, "headers", {}).get("content-type", ""))
+                if "text/event-stream" not in content_type.lower():
+                    # Some compatible gateways ignore stream=true and return
+                    # one ordinary JSON completion.
+                    raw_body = response.read()
+                    payload = json.loads(raw_body.decode(errors="replace") or "{}") if isinstance(raw_body, bytes) else json.loads(str(raw_body or "{}"))
+                    text = (((payload.get("choices") or [{}])[0].get("message") or {}).get("content"))
+                    if text:
+                        pieces.append(str(text))
+                        emit({"type": "delta", "text": str(text)})
+                    model_name = payload.get("model") or self.model
+                else:
+                    for raw in response:
+                        line = raw.decode(errors="replace").strip() if isinstance(raw, bytes) else str(raw).strip()
+                        if not line.startswith("data:"):
+                            continue
+                        payload_text = line[5:].strip()
+                        if payload_text == "[DONE]":
+                            break
+                        try:
+                            payload = json.loads(payload_text)
+                        except json.JSONDecodeError:
+                            continue
+                        delta = (((payload.get("choices") or [{}])[0].get("delta") or {}).get("content"))
+                        if delta:
+                            pieces.append(str(delta))
+                            emit({"type": "delta", "text": str(delta)})
+                    model_name = self.model
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"LLM provider returned HTTP {exc.code}") from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(f"LLM provider request failed: {type(exc).__name__}") from exc
+        diagnosis = _parse_json_object("".join(pieces))
+        diagnosis["action_taken"] = False
+        diagnosis.setdefault("impact", [])
+        diagnosis.setdefault("hypotheses", [])
+        diagnosis.setdefault("recommended_checks", [])
+        diagnosis["model_name"] = model_name
+        diagnosis.setdefault("model_version", "openai-compatible-v1")
+        diagnosis.setdefault("evidence_refs", event.get("evidence_refs") or [])
+        emit({"type": "done", "diagnosis": diagnosis, "text": str(diagnosis.get("summary") or "Agent 未返回诊断内容")})
+
+    async def stream(self, context: dict[str, Any]):
+        """Yield ``delta`` and terminal ``done`` events for admin SSE."""
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+        def emit(value: dict[str, Any]) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, value)
+
+        def worker() -> None:
+            try:
+                self._stream_sync(context, emit)
+            except Exception as exc:  # pragma: no cover - exercised by integration gateway
+                emit({"type": "error", "message": str(exc)})
+
+        threading.Thread(target=worker, name="ops-llm-stream", daemon=True).start()
+        while True:
+            event = await queue.get()
+            yield event
+            if event.get("type") in {"done", "error"}:
+                break
 
     async def __call__(self, context: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(self._call_sync, context)

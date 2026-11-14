@@ -152,23 +152,14 @@ class OpsMonitorAgent:
             raise ValueError("消息不能为空")
         if len(prompt) > 4000:
             raise ValueError("消息长度不能超过 4000 个字符")
-        context = dict(context or {})
+        context = self._debug_provider_context(prompt, context)
         if self.diagnosis_provider:
-            health = self.health()
-            health_snapshot = {
-                "state": health.get("state"),
-                "runCount": health.get("runCount", 0),
-                "sources": {
-                    name: {key: source.get(key) for key in ("available", "stale", "latencyMs")}
-                    for name, source in (health.get("sources") or {}).items()
-                },
-            }
             try:
                 output = await _maybe(self.diagnosis_provider({
                     "debug": True,
                     "chat_message": prompt,
                     "incident": {"service": context.get("service", "ops-monitor-agent"), "severity": "P3", "summary": "管理端调试会话"},
-                    "event": {"event_type": "debug_chat", "message": prompt, "facts": {"health": health_snapshot}},
+                    "event": {"event_type": "debug_chat", "message": prompt, "facts": {"health": context.get("health")}},
                     "repository": self.repository,
                     "query": self.query,
                 }))
@@ -199,6 +190,50 @@ class OpsMonitorAgent:
             "actionTaken": False,
             "health": {"state": health.get("state"), "runCount": health.get("runCount", 0), "sources": source_count},
         }
+
+    def _debug_provider_context(self, prompt: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
+        health = self.health()
+        health_snapshot = {
+            "state": health.get("state"),
+            "runCount": health.get("runCount", 0),
+            "sources": {
+                name: {key: source.get(key) for key in ("available", "stale", "latencyMs")}
+                for name, source in (health.get("sources") or {}).items()
+            },
+        }
+        return {**dict(context or {}), "health": health_snapshot, "message": prompt}
+
+    async def debug_chat_stream(self, message: str, context: dict[str, Any] | None = None):
+        """Yield read-only diagnosis events for the admin SSE endpoint."""
+        prompt = str(message or "").strip()
+        if not prompt:
+            raise ValueError("消息不能为空")
+        if len(prompt) > 4000:
+            raise ValueError("消息长度不能超过 4000 个字符")
+        provider_context = self._debug_provider_context(prompt, context)
+        if self.diagnosis_provider and callable(getattr(self.diagnosis_provider, "stream", None)):
+            provider_input = {
+                "debug": True,
+                "chat_message": prompt,
+                "incident": {"service": provider_context.get("service", "ops-monitor-agent"), "severity": "P3", "summary": "管理端调试会话"},
+                "event": {"event_type": "debug_chat", "message": prompt, "facts": {"health": provider_context.get("health")}},
+                "repository": self.repository,
+                "query": self.query,
+            }
+            async for event in self.diagnosis_provider.stream(provider_input):
+                if event.get("type") == "done":
+                    diagnosis = dict(event.get("diagnosis") or {})
+                    diagnosis["action_taken"] = False
+                    yield {"type": "done", "text": str(diagnosis.get("summary") or event.get("text") or "Agent 未返回诊断内容"), "modelName": diagnosis.get("model_name") or diagnosis.get("modelName"), "readOnly": True, "actionTaken": False, "diagnosis": diagnosis}
+                elif event.get("type") == "error":
+                    self.last_error = f"debug_chat: {event.get('message')}"
+                    yield {"type": "error", "text": "Agent 已收到消息，但当前诊断模型不可用；规则监控仍会继续，未执行任何动作。", "readOnly": True, "actionTaken": False}
+                else:
+                    yield {"type": "delta", "text": str(event.get("text") or ""), "readOnly": True, "actionTaken": False}
+            return
+        result = await self.debug_chat(prompt, context)
+        yield {"type": "delta", "text": result.get("text", ""), "readOnly": True, "actionTaken": False}
+        yield {"type": "done", **result, "type": "done"}
 
     async def tick(self, at: datetime | None = None) -> dict[str, Any]:
         result = self.scheduler.tick(at)

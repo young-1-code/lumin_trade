@@ -55,6 +55,20 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _send_sse_headers(self) -> None:
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("cache-control", "no-cache, no-store")
+        self.send_header("connection", "keep-alive")
+        self.send_header("x-accel-buffering", "no")
+        self.end_headers()
+
+    def _send_sse(self, event: dict[str, Any]) -> None:
+        raw = f"data: {json.dumps(event, ensure_ascii=False, separators=(',', ':'), default=str)}\n\n".encode()
+        self.wfile.write(raw)
+        self.wfile.flush()
+
     def _request_id(self) -> str:
         return str(self.headers.get("x-request-id") or uuid.uuid4())
 
@@ -100,6 +114,27 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             self._authorize(path)
             params = _query_params(self.path)
             repo = self.runtime.agent.repository
+            if method == "POST" and path == "/internal/ops/debug/chat/stream":
+                body = self._body()
+                message = body.get("message", body.get("text", ""))
+                context = body.get("context")
+                self._send_sse_headers()
+                try:
+                    async def stream_events() -> None:
+                        async for event in self.runtime.agent.debug_chat_stream(message, context):
+                            self._send_sse(event)
+                    asyncio.run(stream_events())
+                except BrokenPipeError:
+                    return
+                except Exception as exc:
+                    try:
+                        self._send_sse({"type": "error", "text": "Agent 调试流暂时不可用", "detail": str(exc), "readOnly": True, "actionTaken": False})
+                    except BrokenPipeError:
+                        return
+                # This endpoint has no content-length; close after the end
+                # event so fetch/readers can observe stream completion.
+                self.close_connection = True
+                return
             if method == "POST" and path == "/internal/ops/debug/chat":
                 body = self._body()
                 result = asyncio.run(self.runtime.agent.debug_chat(body.get("message", body.get("text", "")), body.get("context")))

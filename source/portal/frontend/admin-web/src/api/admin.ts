@@ -29,6 +29,7 @@ export type TradeOrder = { id: string; parentId: string | null; fundAccountId: s
 export type TradeFill = { id: string; orderId: string; parentId?: string | null; fundAccountId: string; code: string; codeName: string; side: string; price: number; quantity: number; amount: number; tradedAt: string };
 export type T0Projection = { id: string; parentId?: string; accountId: string; fundAccountId: string; code: string; codeName: string; status: string; baseQty: number; buyQty: number; sellQty: number; netExposure: number; returnBps: number; pnl: number; signalCount: number; updatedAt: string };
 export type OpsMessage = { id: string; actor: string; direction: 'to-agent' | 'from-agent'; text: string; createdAt: string; state: string; modelName?: string; actionTaken?: boolean; requestId?: string };
+export type OpsStreamEvent = { type: 'start' | 'delta' | 'done' | 'error' | 'end'; text?: string; reply?: OpsMessage & { diagnosis?: unknown }; message?: OpsMessage; readOnly?: boolean; actionTaken?: boolean; detail?: string };
 export type EmergencyState = { global: string; accounts: Record<string, string> };
 export type EngineSnapshot = { total: number; running: number; childRate: number };
 export type PushSnapshot = { connections: number; p99Ms: number };
@@ -92,6 +93,33 @@ const command = <T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', b
   headers: { 'idempotency-key': `admin-web-${Date.now()}-${Math.random().toString(36).slice(2)}` },
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
+
+async function streamRequest(path: string, body: unknown, onEvent: (event: OpsStreamEvent) => void): Promise<void> {
+  const headers = new Headers({ 'content-type': 'application/json', 'accept': 'text/event-stream', 'idempotency-key': `admin-web-${Date.now()}-${Math.random().toString(36).slice(2)}` });
+  if (accessToken) headers.set('authorization', `Bearer ${accessToken}`);
+  const response = await fetch(`${baseUrl}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  if (!response.ok || !response.body) {
+    const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
+    throw Object.assign(new Error(payload.message || `管理端请求失败 (${response.status})`), { status: response.status, code: payload.code }) as AdminApiError;
+  }
+  const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
+  const consume = (chunk: string) => {
+    buffer += chunk;
+    let boundary;
+    while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+      const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+      const line = frame.split('\n').find((item) => item.startsWith('data:'));
+      if (!line) continue;
+      try { onEvent(JSON.parse(line.slice(5).trim()) as OpsStreamEvent); } catch { /* ignore malformed frames */ }
+    }
+  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    consume(decoder.decode(value, { stream: true }));
+  }
+  consume(decoder.decode());
+}
 
 function toQuery(values: Record<string, string | undefined>): string {
   const search = new URLSearchParams();
@@ -192,6 +220,7 @@ export const adminApi = {
   tradeFills: (query: { parentId?: string } = {}) => request<{ items: TradeFill[]; total: number }>(`/admin/trades/fills${toQuery(query)}`),
   opsMessages: () => request<{ items: OpsMessage[]; total: number }>('/admin/ops/agent/messages'),
   sendOpsMessage: (text: string) => command<{ message: OpsMessage; reply: OpsMessage }>('/admin/ops/agent/messages', 'POST', { text }),
+  sendOpsMessageStream: (text: string, onEvent: (event: OpsStreamEvent) => void) => streamRequest('/admin/ops/agent/messages/stream', { text }, onEvent),
   overview: () => request<AdminOverview>('/admin/monitor/overview'),
   brokerConnections: () => request<AdminAccount[]>('/admin/monitor/broker-connections'),
   accounts: () => request<AdminAccount[]>('/admin/accounts'),

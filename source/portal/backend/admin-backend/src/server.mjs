@@ -16,7 +16,7 @@ const CONTROL_PLANE_INTERVAL_MS = Number(process.env.CONTROL_PLANE_INTERVAL_MS |
 // Production deployments must override this with a secret delivered by the service identity layer.
 const OPS_AGENT_TOKEN = process.env.OPS_AGENT_SERVICE_TOKEN || 'ops-agent-local-dev';
 const OPS_AGENT_URL = String(process.env.OPS_AGENT_URL || 'http://127.0.0.1:19992').replace(/\/$/, '');
-const OPS_AGENT_TIMEOUT_MS = Number(process.env.OPS_AGENT_TIMEOUT_MS || 2_000);
+const OPS_AGENT_TIMEOUT_MS = Number(process.env.OPS_AGENT_TIMEOUT_MS || 10_000);
 
 const hash = (value, salt = randomBytes(16).toString('hex')) => `${salt}:${scryptSync(value, salt, 32).toString('hex')}`;
 const verify = (value, encoded) => {
@@ -158,6 +158,49 @@ async function askOpsAgent({ text, actorId, requestId, idempotencyKey }) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function relayOpsAgentStream({ text, actorId, requestId, idempotencyKey, onEvent }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1_000, OPS_AGENT_TIMEOUT_MS));
+  try {
+    const response = await fetch(`${OPS_AGENT_URL}/internal/ops/debug/chat/stream`, {
+      method: 'POST', signal: controller.signal,
+      headers: {
+        'content-type': 'application/json', 'accept': 'text/event-stream',
+        'x-ops-agent-token': OPS_AGENT_TOKEN, 'x-request-id': requestId,
+        'idempotency-key': idempotencyKey || requestId,
+      },
+      body: JSON.stringify({ text, actor: actorId || 'admin-backend', requestId }),
+    });
+    if (!response.ok || !response.body) throw new Error(`Agent 返回 ${response.status}`);
+    const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
+    const consume = (chunk) => {
+      buffer += chunk;
+      let boundary;
+      while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+        const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
+        const line = frame.split('\n').find((item) => item.startsWith('data:'));
+        if (!line) continue;
+        try { onEvent(JSON.parse(line.slice(5).trim())); } catch { /* ignore malformed provider frame */ }
+      }
+    };
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      consume(decoder.decode(value, { stream: true }));
+    }
+    consume(decoder.decode());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function beginSse(res) {
+  res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+}
+function sendSse(res, event) {
+  if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
 }
 function itemsFrom(body, key) {
   const items = Array.isArray(body) ? body : body?.[key] ?? body?.items;
@@ -455,6 +498,40 @@ async function dispatch(req, res) {
 
   const user = actor(req); const body = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? await json(req) : {};
   const q = Object.fromEntries(url.searchParams.entries());
+  if (req.method === 'POST' && path === '/admin/ops/agent/messages/stream') {
+    const text = String(body.text || '').trim();
+    if (!text) throw error(42201, '消息不能为空');
+    if (text.length > 4000) throw error(42201, '消息长度不能超过 4000 个字符');
+    const idem = idempotent(req, user);
+    if (idem.data) return send(res, 200, idem.data);
+    const message = { id: randomUUID(), actor: user.id, direction: 'to-agent', text, createdAt: now(), state: 'sent' };
+    const reply = { id: randomUUID(), actor: 'ops-agent', direction: 'from-agent', text: '', createdAt: now(), state: 'streaming', modelName: null, source: 'ops-monitor-agent', actionTaken: false };
+    state.ops.messages.unshift(reply); state.ops.messages.unshift(message);
+    beginSse(res); sendSse(res, { type: 'start', message, reply });
+    let accumulated = '';
+    try {
+      await relayOpsAgentStream({ text, actorId: user.id, requestId, idempotencyKey: req.headers['idempotency-key'], onEvent: (event) => {
+        if (event.type === 'delta') {
+          const chunk = String(event.text || ''); accumulated += chunk; reply.text = accumulated; reply.state = 'streaming';
+          sendSse(res, { type: 'delta', text: chunk, replyId: reply.id, readOnly: true, actionTaken: false });
+        } else if (event.type === 'done') {
+          reply.text = String(event.text || accumulated || 'Agent 未返回诊断内容'); reply.state = 'acknowledged'; reply.modelName = event.modelName || null; reply.diagnosis = event.diagnosis; reply.actionTaken = false;
+          sendSse(res, { type: 'done', reply, readOnly: true, actionTaken: false });
+        } else if (event.type === 'error') {
+          reply.state = 'degraded'; reply.text = String(event.text || 'Agent 当前诊断模型不可用，未执行任何动作。'); reply.actionTaken = false;
+          sendSse(res, { type: 'error', reply, readOnly: true, actionTaken: false });
+        }
+      } });
+    } catch (streamError) {
+      reply.state = 'unavailable'; reply.text = 'Agent 当前不可用，消息已记录；请确认 ops-monitor-agent 已启动并检查服务连接。'; reply.actionTaken = false;
+      sendSse(res, { type: 'error', reply, detail: streamError?.name === 'AbortError' ? 'timeout' : String(streamError?.message || streamError), readOnly: true, actionTaken: false });
+    }
+    audit(user, '发送 OPS Agent 流式消息', message.id, reply.state === 'unavailable' ? 'Agent 不可用，已记录' : '已发送', null, message);
+    finishIdempotent(idem, ok({ message, reply }, requestId));
+    sendSse(res, { type: 'end', reply });
+    res.end();
+    return;
+  }
   const get = (pattern, fn, roles = ['admin', 'risk']) => { const p = route('GET', pattern, path); if (!p || req.method !== 'GET') return null; requireRole(user, roles); return fn(p, q); };
   const write = (verb, pattern, fn, roles = ['admin', 'risk']) => { const p = route(verb, pattern, path); if (!p || req.method !== verb) return null; requireRole(user, roles); return fn(p, body, user); };
   let result;
@@ -658,4 +735,4 @@ if (IS_MAIN) {
   if (roleHasWorker(ADMIN_BACKEND_ROLE)) controlPlaneWorker.start();
   if (ADMIN_BACKEND_ROLE !== 'worker') server.listen(PORT, HOST, () => console.log(`admin-backend (${ADMIN_BACKEND_ROLE}) listening on http://${HOST}:${PORT}`));
 }
-export { server, state, users, hash, controlPlaneWorker, ADMIN_BACKEND_ROLE, askOpsAgent };
+export { server, state, users, hash, controlPlaneWorker, ADMIN_BACKEND_ROLE, askOpsAgent, relayOpsAgentStream };
