@@ -143,10 +143,10 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
       </Form.Item>
       <div className="form-row">
         <Form.Item label="开始时间" name="startTime">
-          <Input placeholder="09:30" />
+          <Input type="time" step={300} />
         </Form.Item>
         <Form.Item label="结束时间" name="endTime">
-          <Input placeholder="14:30" />
+          <Input type="time" step={300} />
         </Form.Item>
       </div>
       <Form.Item label="价格上限" name="priceLimit">

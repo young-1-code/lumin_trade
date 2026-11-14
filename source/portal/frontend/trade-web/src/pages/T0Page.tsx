@@ -1,7 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
-  AutoComplete,
   Button,
   Form,
   Input,
@@ -13,7 +12,7 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { ApiError } from '../api/client';
-import { useBoot, usePositions, useT0Instances } from '../api/hooks';
+import { usePositions, useT0Instances } from '../api/hooks';
 import T0Drawer from '../features/t0/T0Drawer';
 import T0Grid from '../features/t0/T0Grid';
 import { describeError } from '../shared/errors';
@@ -54,7 +53,6 @@ function formatLocalDate(date: Date): string {
 function CreateT0Form({ onCreated }: { onCreated(): void }) {
   const [form] = Form.useForm<CreateT0FormValues>();
   const queryClient = useQueryClient();
-  const { data: boot } = useBoot();
   const acctId = useSessionStore((state) => state.acctId);
   const accounts = useSessionStore((state) => state.accounts);
   const account = accounts.find((item) => item.acctId === acctId);
@@ -125,45 +123,39 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
       <div className="t0-create-account">
         当前资金账号：{account ? `${account.name} · ${account.acctId}` : '未选择'}
       </div>
-      <Form.Item label="从持仓选择" name="positionCode">
-        <Select
-          allowClear
-          placeholder={
-            positionOptions.length > 0 ? '选择当前账号的持仓标的' : '当前账号暂无可用持仓'
-          }
-          disabled={positionOptions.length === 0}
-          options={positionOptions}
-          onChange={(code) => {
-            const selected = positionOptions.find((option) => option.value === code)?.position;
-            if (selected) {
-              form.setFieldsValue({ code: selected.code, baseQty: selected.availableQty });
+      <Form.Item name="code" hidden rules={[{ required: true, message: '请选择持仓标的' }]}>
+        <Input />
+      </Form.Item>
+      <div className="form-row">
+        <Form.Item
+          label="持仓标的"
+          name="positionCode"
+          rules={[{ required: true, message: '请选择持仓标的' }]}
+        >
+          <Select
+            allowClear
+            placeholder={
+              positionOptions.length > 0 ? '选择当前账号的持仓标的' : '当前账号暂无可用持仓'
             }
-          }}
-        />
-      </Form.Item>
-      <Form.Item
-        label="标的"
-        name="code"
-        rules={[{ required: true, message: '请选择标的' }]}
-      >
-        <AutoComplete
-          options={(boot?.codes ?? []).map((item) => ({
-            value: item.code,
-            label: `${item.code} ${item.name}`,
-          }))}
-          filterOption={(input, option) =>
-            String(option?.label ?? '').includes(input)
-          }
-          placeholder="代码 / 名称"
-        />
-      </Form.Item>
-      <Form.Item
-        label="底仓数量"
-        name="baseQty"
-        rules={[{ required: true, message: '请输入底仓数量' }]}
-      >
-        <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-      </Form.Item>
+            disabled={positionOptions.length === 0}
+            options={positionOptions}
+            onChange={(code) => {
+              const selected = positionOptions.find((option) => option.value === code)?.position;
+              form.setFieldsValue({
+                code: selected?.code,
+                baseQty: selected?.availableQty,
+              });
+            }}
+          />
+        </Form.Item>
+        <Form.Item
+          label="底仓数量"
+          name="baseQty"
+          rules={[{ required: true, message: '请输入底仓数量' }]}
+        >
+          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </div>
       <div className="form-row">
         <Form.Item
           label="生效日期（起）"
@@ -201,7 +193,7 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
             { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式应为 HH:mm' },
           ]}
         >
-          <Input placeholder="09:30" />
+          <Input type="time" step={300} />
         </Form.Item>
         <Form.Item
           label="结束时间"
@@ -220,7 +212,7 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
             }),
           ]}
         >
-          <Input placeholder="14:30" />
+          <Input type="time" step={300} />
         </Form.Item>
       </div>
       <Form.Item
@@ -231,7 +223,7 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
           { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式应为 HH:mm' },
         ]}
       >
-        <Input placeholder="14:50" />
+        <Input type="time" step={300} />
       </Form.Item>
       <Button type="primary" htmlType="submit" loading={create.isPending}>
         提交

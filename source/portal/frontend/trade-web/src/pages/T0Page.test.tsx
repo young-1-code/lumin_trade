@@ -116,7 +116,9 @@ describe('T0Page', () => {
     await user.type(screen.getByLabelText('生效日期（起）'), '2026-11-14');
     await user.clear(screen.getByLabelText('生效日期（止）'));
     await user.type(screen.getByLabelText('生效日期（止）'), '2026-12-31');
-    await user.type(screen.getByLabelText('标的'), '600519');
+    await user.click(screen.getByLabelText('持仓标的'));
+    await user.click(await screen.findByText('600519 贵州茅台 · 可用 500'));
+    await user.clear(screen.getByLabelText('底仓数量'));
     await user.type(screen.getByLabelText('底仓数量'), '1200');
     await user.click(screen.getByRole('button', { name: /提\s*交/ }));
 
@@ -147,10 +149,10 @@ describe('T0Page', () => {
     const user = userEvent.setup();
     renderWithProviders(<T0Page />, { route: '/t0?tab=create' });
 
-    await user.click(screen.getByLabelText('从持仓选择'));
+    await user.click(screen.getByLabelText('持仓标的'));
     await user.click(await screen.findByText('600519 贵州茅台 · 可用 500'));
 
-    expect(screen.getByLabelText('标的')).toHaveValue('600519');
+    expect(screen.getByDisplayValue('600519')).toBeInTheDocument();
     expect(screen.getByLabelText('底仓数量')).toHaveValue('500');
   });
 
