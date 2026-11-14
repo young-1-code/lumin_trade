@@ -57,6 +57,8 @@ function mulFixed(price: string, qty: number): string {
 
 function resolveT0Params(input: CreateT0Request): T0Params {
   const params: T0Params = {
+    startTime: '09:30',
+    endTime: '14:30',
     buySignalPpm: input.buySignalPpm,
     sellSignalPpm: input.sellSignalPpm,
     qtyPerLevel: 100,
@@ -629,6 +631,12 @@ export class Ledger {
     }
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.forcedCloseAt)) {
       throw new ApiError(10001, '强平时间格式应为 HH:mm');
+    }
+    if (
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.startTime) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.endTime)
+    ) {
+      throw new ApiError(10001, '开始/结束时间格式应为 HH:mm');
     }
     if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
       throw new ApiError(10001, '信号源类型无效');

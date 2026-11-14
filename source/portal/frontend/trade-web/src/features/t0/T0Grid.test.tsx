@@ -21,6 +21,8 @@ function instance(overrides: Partial<T0Instance> = {}): T0Instance {
     signalCount: 0,
     forcedCloseAt: '14:50',
     params: {
+      startTime: '09:30',
+      endTime: '14:30',
       buySignalPpm: 1000,
       sellSignalPpm: 1000,
       qtyPerLevel: 100,

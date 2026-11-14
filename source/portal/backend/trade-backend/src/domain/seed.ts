@@ -12,6 +12,8 @@ import type {
 
 function makeT0Params(overrides: Partial<T0Params> = {}): T0Params {
   return {
+    startTime: '09:30',
+    endTime: '14:30',
     buySignalPpm: 1_000,
     sellSignalPpm: 1_000,
     qtyPerLevel: 100,

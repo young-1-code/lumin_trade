@@ -217,6 +217,8 @@ export interface T0Instance {
 
 /** T0 创建后随实例保存的策略参数。比例类字段统一使用 ppm。 */
 export interface T0Params {
+  startTime: string;
+  endTime: string;
   buySignalPpm: number;
   sellSignalPpm: number;
   qtyPerLevel: number;

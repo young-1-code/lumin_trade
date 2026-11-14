@@ -181,6 +181,8 @@ export interface T0Instance {
 }
 
 export interface T0Params {
+  startTime: string;
+  endTime: string;
   buySignalPpm: number;
   sellSignalPpm: number;
   qtyPerLevel: number;

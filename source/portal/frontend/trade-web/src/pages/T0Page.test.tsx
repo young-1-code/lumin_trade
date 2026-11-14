@@ -112,6 +112,10 @@ describe('T0Page', () => {
     renderWithProviders(<T0Page />);
 
     await user.click(await screen.findByRole('tab', { name: '创建母单' }));
+    await user.clear(screen.getByLabelText('开始时间'));
+    await user.type(screen.getByLabelText('开始时间'), '22:00');
+    await user.clear(screen.getByLabelText('结束时间'));
+    await user.type(screen.getByLabelText('结束时间'), '01:30');
     await user.type(screen.getByLabelText('标的'), '600519');
     await user.type(screen.getByLabelText('底仓数量'), '1200');
     await user.click(screen.getByRole('button', { name: /提\s*交/ }));
@@ -127,6 +131,8 @@ describe('T0Page', () => {
         maxDeviationQty: 1000,
         bandLevels: 3,
         signalSource: 'builtin',
+        startTime: '22:00',
+        endTime: '01:30',
       });
     });
     await waitFor(() => {

@@ -194,6 +194,13 @@ export default function T0Drawer({
 
           <h3>策略参数</h3>
           <Descriptions column={2} size="small" bordered>
+            <Descriptions.Item label="运行时段">
+              {instance.params.startTime} - {instance.params.endTime}
+              {instance.params.endTime < instance.params.startTime ? '（跨天）' : ''}
+            </Descriptions.Item>
+            <Descriptions.Item label="强平时间">
+              {instance.params.forcedCloseAt}
+            </Descriptions.Item>
             <Descriptions.Item label="单档下单量">
               {formatQty(instance.params.qtyPerLevel)}
             </Descriptions.Item>

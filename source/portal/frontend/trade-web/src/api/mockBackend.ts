@@ -74,6 +74,8 @@ const codeName = (code: string) => CODES.find((item) => item.code === code)?.nam
 
 function makeT0Params(overrides: Partial<T0Params> = {}): T0Params {
   return {
+    startTime: '09:30',
+    endTime: '14:30',
     buySignalPpm: 1_000,
     sellSignalPpm: 1_000,
     qtyPerLevel: 100,
@@ -898,6 +900,12 @@ export function createMockBackend(): MockBackend {
       }
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.forcedCloseAt)) {
         throw new ApiError(10001, '强平时间格式应为 HH:mm');
+      }
+      if (
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.startTime) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.endTime)
+      ) {
+        throw new ApiError(10001, '开始/结束时间格式应为 HH:mm');
       }
       if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
         throw new ApiError(10001, '信号源类型无效');
