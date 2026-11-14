@@ -3,3 +3,5 @@
 /product/.claude
 /source/base
 /source/test
+__pycache__/
+*.py[cod]
