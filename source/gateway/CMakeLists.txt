@@ -46,7 +46,11 @@ add_executable(lumin-query-gw query_gateway/main.cpp)
 target_link_libraries(lumin-query-gw PRIVATE lumin::gw)
 target_compile_options(lumin-query-gw PRIVATE -Wall -Wextra -Wpedantic)
 
-# trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Journal/基础风控。
+# Redis 封装由工程内 source/core/redis_cache 提供；网关状态镜像只依赖其
+# Client/RedisCache 抽象，不把 hiredis 直接带入业务层。
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../core/redis_cache lumin_redis_cache)
+
+# trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Redis 状态镜像/基础风控。
 # 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。
 add_subdirectory(trade_gateway/business)
 

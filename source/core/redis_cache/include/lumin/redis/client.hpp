@@ -135,6 +135,7 @@ class PooledClient final : public Client {
     template <typename Function, typename Result>
     Result call(Function&& function, Result fallback)
     {
+        (void)fallback;
         Client& connection = pool_.acquire();
         try {
             auto result = function(connection);

@@ -161,7 +161,7 @@ enum class RptType : uint8_t {
 
 struct ExecutionReport {       // 124B (0x0201)
     uint64_t client_order_id;  // 引擎回查 O(1)
-    uint64_t cl_ord_id;        // 网关全局委托号(§4.1), 账本/Journal/审计主键
+    uint64_t cl_ord_id;        // 网关全局委托号(§4.1), 账本/状态镜像/审计主键
     uint64_t parent_id;
     uint64_t report_seq;  // 柜台回报序号(幂等去重, 框架§2.2)
     char symbol[16];

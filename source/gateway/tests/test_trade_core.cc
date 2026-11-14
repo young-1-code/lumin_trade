@@ -1,36 +1,123 @@
 #include "trade_gateway/trade_gateway.hpp"
 
 #include <cassert>
-#include <cstdio>
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+#include "lumin/redis/redis_cache.hpp"
 
 using namespace lumin::trade_gateway;
+
+namespace {
+
+class MemoryRedis final : public lumin::redis::Client {
+ public:
+    bool get(std::string_view key, std::string& value) override
+    {
+        const auto i = values.find(std::string(key));
+        if (i == values.end()) return false;
+        value = i->second;
+        return true;
+    }
+    bool set(std::string_view key, std::string_view value) override
+    {
+        values[std::string(key)] = std::string(value);
+        return true;
+    }
+    bool del(std::string_view key) override { return values.erase(std::string(key)) != 0; }
+    bool exists(std::string_view key) override { return values.find(std::string(key)) != values.end(); }
+    bool incr(std::string_view key, std::int64_t delta, std::int64_t& value) override
+    {
+        std::int64_t old = 0;
+        const auto i = values.find(std::string(key));
+        if (i != values.end()) old = std::stoll(i->second);
+        value = old + delta;
+        values[std::string(key)] = std::to_string(value);
+        return true;
+    }
+    bool expire(std::string_view, std::int64_t) override { return true; }
+    std::int64_t ttl(std::string_view) override { return -1; }
+    std::vector<std::pair<std::string, std::string>> scan(std::string_view prefix) override
+    {
+        std::vector<std::pair<std::string, std::string>> result;
+        for (const auto& entry : values) {
+            if (entry.first.rfind(prefix, 0) == 0) result.push_back(entry);
+        }
+        return result;
+    }
+    bool hget(std::string_view, std::string_view, std::string&) override { return false; }
+    bool hset(std::string_view, std::string_view, std::string_view) override { return false; }
+    bool hdel(std::string_view, std::string_view) override { return false; }
+    bool hexists(std::string_view, std::string_view) override { return false; }
+    bool hgetall(std::string_view, std::vector<std::pair<std::string, std::string>>&) override { return false; }
+    bool hincrby(std::string_view, std::string_view, std::int64_t, std::int64_t&) override { return false; }
+
+    std::unordered_map<std::string, std::string> values;
+};
 
 static OrderRequest request(const char* key)
 {
     return OrderRequest{1, key, 7, "600000", Side::kBuy, 100000, 100};
 }
 
+void test_redis_recovery()
+{
+    MemoryRedis redis;
+    uint64_t id = 0;
+    {
+        lumin::redis::RedisCache cache(redis, "lumin:gateway:");
+        auto store = std::make_shared<RedisStateStore>(cache);
+        auto adapter = std::make_shared<MockAdapter>();
+        GatewayCore gateway(adapter, store);
+        gateway.start();
+        id = gateway.place(request("persisted"));
+        assert(id == 1);
+        assert(gateway.find(id)->status == OrderStatus::kReported);
+    }
+    {
+        lumin::redis::RedisCache cache(redis, "lumin:gateway:");
+        auto store = std::make_shared<RedisStateStore>(cache);
+        auto adapter = std::make_shared<MockAdapter>();
+        GatewayCore gateway(adapter, store);
+        assert(gateway.persistence_healthy());
+        assert(gateway.idempotent_result(7, "persisted") == id);
+        assert(gateway.find(id) != nullptr);
+        assert(gateway.find(id)->status == OrderStatus::kReported);
+        assert(gateway.place(request("persisted")) == id);
+        const auto next = gateway.place(request("next"));
+        assert(next == 2);
+    }
+}
+
+void test_corrupt_redis_state_is_read_only()
+{
+    MemoryRedis redis;
+    redis.values["lumin:gateway:state"] = "corrupt";
+    lumin::redis::RedisCache cache(redis, "lumin:gateway:");
+    auto store = std::make_shared<RedisStateStore>(cache);
+    auto adapter = std::make_shared<MockAdapter>();
+    GatewayCore gateway(adapter, store);
+    gateway.start();
+    assert(!gateway.persistence_healthy());
+    assert(gateway.place(request("blocked")) == 0);
+    assert(adapter->state() == AdapterState::kDisconnected);
+}
+
+}  // namespace
+
 int main()
 {
-    const char* journal_path = "/tmp/lumin_trade_gateway_test.wal";
-    std::remove(journal_path);
-    {
-        FileJournal journal(journal_path);
-        journal.append(Journal::Event::kAccepted, 42, OrderStatus::kUnreported);
-        assert(journal.healthy());
-    }
-    {
-        FileJournal journal(journal_path);
-        assert(journal.healthy());
-        assert(journal.records().size() == 1);
-        assert(journal.records()[0].cl_ord_id == 42);
-    }
+    test_redis_recovery();
+    test_corrupt_redis_state_is_read_only();
 
     auto adapter = std::make_shared<MockAdapter>();
-    auto journal = std::make_shared<Journal>();
+    auto state = std::make_shared<MemoryStateStore>();
     auto risk = std::make_shared<BasicRiskChecker>();
-    GatewayCore gateway(adapter, journal, risk);
+    GatewayCore gateway(adapter, state, risk);
     gateway.start();
 
     adapter->set_place_mode(MockAdapter::PlaceMode::kPartialFill);

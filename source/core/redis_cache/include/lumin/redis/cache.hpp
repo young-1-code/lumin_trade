@@ -155,6 +155,19 @@ class RedisCache {
         }
     }
 
+    // 同步写入一个值并在成功后更新本地缓存。业务状态提交需要用这个入口，
+    // 以便把 Redis 的成功响应作为状态迁移的提交点；普通缓存仍应使用 put()。
+    bool put_sync(std::string_view key, std::string_view value)
+    {
+        const std::string full_key = make_key(key);
+        if (!client_.set(full_key, value)) return false;
+        auto stored = std::make_shared<const std::string>(value);
+        auto& shard = shard_for(full_key);
+        std::unique_lock<std::shared_mutex> lock(shard.mutex);
+        shard.local[full_key] = std::move(stored);
+        return true;
+    }
+
     template <typename Key, typename Value, std::enable_if_t<!std::is_convertible_v<Key, std::string_view>, int> = 0>
     void put(const Key& key, const Value& value)
     {

@@ -35,6 +35,16 @@ std::string value;
 cache.get(42, value);
 ```
 
+需要把 Redis 成功响应作为业务状态提交点时使用 `put_sync`：它等待
+`Client::set` 返回成功后才更新本地缓存。普通缓存写入继续使用 `put`，由
+后台队列异步持久化。
+
+```cpp
+if (!cache.put_sync("state", encoded_snapshot)) {
+    // Redis 未确认，调用方不能提交对应的内存状态变更
+}
+```
+
 整数 key 会按 `std::to_string` 转换后参与本地 Map 和 Redis 命令。字符串 key 和整数 key 的规范化规则一致，建议在同一命名空间内保持 key 类型约定。
 
 ## 类型化缓存
