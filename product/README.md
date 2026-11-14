@@ -51,7 +51,7 @@ product/
 
 ### gateway
 
-[gateway/README.md](gateway/README.md) 是交易网关第一阶段的入口：普通委托闭环、MockAdapter、状态机、Journal 与恢复。它只覆盖 `trade_gateway` 的业务内核，不含双进程通道平面（通道计划在 [`docs/plans/`](../docs/plans/)）。
+[gateway/README.md](gateway/README.md) 是交易网关第一阶段的入口：普通委托闭环、MockAdapter、状态机、Redis 状态镜像与恢复。它只覆盖 `trade_gateway` 的业务内核，不含双进程通道平面（通道计划在 [`docs/plans/`](../docs/plans/)）。
 
 ### prototypes
 

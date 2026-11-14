@@ -92,15 +92,15 @@ lumin_trade/
 |---|---|---|
 | 通信契约 | `source/core/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `source/core/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
-| 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Journal、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
-| T0 策略 | `source/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。Journal 仍是顺序文本，byte_channel 传输由集成层接入 |
+| 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、基础风控）。目标架构用 Redis 主恢复；现有代码里的本地 Journal 尚未替换。子单入站尚未桥到业务内核，未接真实柜台 |
+| T0 策略 | `source/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `source/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `source/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
 | 交易 BFF | `source/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`，内存账本模拟交易核心 |
 | 管理后台 | `source/portal/frontend/admin-web` | 管控面页面（工作台、账户、急停、监控、审计） |
 | 管理 BFF | `source/portal/backend/admin-backend` | 无外部依赖的 Node 开发实现，内存仓储模拟配置中心与审计 |
 
-尚未在本仓库实现：行情与信号网关进程、真实 LDP/CTP 适配器、算法拆单执行器、配置/监控服务（框架建议 Go）、生产级 WAL 与 RESYNC 实体重放。
+尚未在本仓库实现：行情与信号网关进程、真实 LDP/CTP 适配器、算法拆单执行器、配置/监控服务（框架建议 Go）、Redis 主从状态镜像、ops-monitor-agent，以及 RESYNC 实体重放。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`source/portal/backend/README.md`、`source/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
@@ -194,7 +194,7 @@ npm run dev
 | [web交易终端设计](product/portal/web交易终端设计.md) | 交易终端页面与 `/api/v1`、`/ws` 契约 |
 | [运维管理后台系统](product/portal/运维管理后台系统.md) | 管控面信息架构与权限 |
 | [admin-backend服务设计](product/portal/admin-backend服务设计.md) | 管理 BFF 接口与状态机 |
-| [gateway/](product/gateway/README.md) | 网关第一阶段：MockAdapter、状态机、Journal |
+| [gateway/](product/gateway/README.md) | 网关第一阶段：MockAdapter、状态机、Redis 状态镜像 |
 | [prototypes/](product/prototypes/) | 总体架构图、运维后台页面原型 |
 
 工程资料（`docs/`，不定义对外行为）：

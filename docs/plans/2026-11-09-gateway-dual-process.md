@@ -4,7 +4,7 @@
 
 **Goal:** 建成 `source/gateway/{trade_gateway,query_gateway}` 双进程的**通道平面骨架**：通道创建/陈旧 shm 恢复/订阅重试、统一帧收发、心跳与 3s 静默、boot_id 变化重订阅、fanout 线级投影、RESYNC 标记、query_gateway 只读副本——《通信数据结构设计》§2.5 恢复协议与《交易系统设计框架》V1.3 双网关拓扑的可运行落点。
 
-**Architecture:** header-only 公共库 `lumin_gw_common`（include 根 = `source/`，头文件 `gateway/common/*.h`）+ 两个可执行进程（`lumin-trade-gw` / `lumin-query-gw`）。App 类持有全部逻辑、main 只做接线与信号处理，测试以 Thread 模式直接驱动 App 的 `step()`。业务逻辑（风控闸/账本/Journal/gRPC/Redis）**全部不在本计划**——骨架只交付通道协议与进程壳，业务留接口钩子。
+**Architecture:** header-only 公共库 `lumin_gw_common`（include 根 = `source/`，头文件 `gateway/common/*.h`）+ 两个可执行进程（`lumin-trade-gw` / `lumin-query-gw`）。App 类持有全部逻辑、main 只做接线与信号处理，测试以 Thread 模式直接驱动 App 的 `step()`。业务逻辑（风控闸/账本/Redis 状态镜像/gRPC）**全部不在本计划**——骨架只交付通道协议与进程壳，业务留接口钩子。
 
 **Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，只读依赖）、`source/core/comm`（已交付的 lumin::comm/lumin::wire/lumin::codec）。
 
@@ -309,7 +309,7 @@ git commit -m "feat: add dual-gateway end-to-end integration test"
 
 ## Self-Review 记录
 
-- **Spec 覆盖（锚 §2.5 全协议项）**：生产者建通道/消费者重试→T1/T3；陈旧 shm 判活+unlink 重建+双实例保护→T2；首帧 magic/version 致命→T3；心跳 1s/静默 3s/boot_id 变化重订阅→T2/T3/T4/T5；引擎重启 RESYNC 对（骨架空对，裁决 2）→T4；query_gateway 重订阅+副本重建→T5/T7。**不在本计划**（后续计划）：gRPC（§5.2）、Redis 配置（§6）、风控闸/账本/Journal/回报路由业务（框架 §2.2）、md 订阅集/位图过滤（§3.3）、RESYNC 全量补发（账本数据）、p99 压测（§9 要点 7）。
+- **Spec 覆盖（锚 §2.5 全协议项）**：生产者建通道/消费者重试→T1/T3；陈旧 shm 判活+unlink 重建+双实例保护→T2；首帧 magic/version 致命→T3；心跳 1s/静默 3s/boot_id 变化重订阅→T2/T3/T4/T5；引擎重启 RESYNC 对（骨架空对，裁决 2）→T4；query_gateway 重订阅+副本重建→T5/T7。**不在本计划**（后续计划）：gRPC（§5.2）、Redis 配置与状态镜像（§6）、风控闸/账本/回报路由业务（框架 §2.2）、md 订阅集/位图过滤（§3.3）、RESYNC 全量补发（账本数据）、p99 压测（§9 要点 7）。
 - **类型一致**：Timing 结构 T2 定义、T3/T4/T5 消费；Frame/PopMode T3 定义、T4/T5/T7 消费；App 观测口命名 T4/T5 与 T7 测试引用一致；FramePublisher 模板两实例化（Spsc/Spsc 与 Pulisher/Subscriber）与 byte_channel 实际类名/签名核验一致（channel.hpp/spsc_channel.hpp/mem_region.hpp/channel_comm.h 实读）。
 - **裁决 1 风险核验**：fanout 重编 seq 与锚文档「原帧直发」字面冲突——以 §2.2「seq 通道内单调（生产者维护）」为准（逐通道契约优先），已在裁决 1 写明理由与误判后果；终审时须复核此裁决。
 - **比例**：7 任务、每任务 3–5 步，全部只定签名/值/测试名，无函数体转写。
