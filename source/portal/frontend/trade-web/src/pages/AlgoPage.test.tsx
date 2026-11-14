@@ -15,6 +15,19 @@ function login(): void {
   });
 }
 
+function loginWithTradingAccounts(): void {
+  useSessionStore.getState().login({
+    user: { userId: 'U1', name: 'trader01', roles: ['trader'] },
+    token: 'token-1',
+    wsToken: 'ws-1',
+    accounts: [
+      { acctId: 'A1001', name: '自营现货账户', type: 'cash', bizType: 'spot' },
+      { acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' },
+      { acctId: 'A1003', name: '期货账户', type: 'future', bizType: 'future' },
+    ],
+  });
+}
+
 beforeEach(() => {
   backend.reset();
   sessionStorage.clear();
@@ -171,6 +184,29 @@ describe('AlgoPage', () => {
 
     expect(await screen.findByText('测试母单-01')).toBeInTheDocument();
     expect(screen.getAllByText('待启动').length).toBeGreaterThan(0);
+  });
+
+  test('switches the create form to margin directions and persists the selected type', async () => {
+    const user = userEvent.setup();
+    loginWithTradingAccounts();
+    useSessionStore.getState().setAcct('A1002');
+    renderWithProviders(<AlgoPage />, { route: '/algo?tab=create' });
+
+    const marginDirection = await screen.findByLabelText('两融方向');
+    await user.click(marginDirection);
+    await user.click(await screen.findByText('融资买入'));
+    await user.type(screen.getByLabelText('名称'), '融资买入拆单');
+    await user.type(screen.getByLabelText('代码'), '600519');
+    await user.type(screen.getByLabelText('目标数量'), '1000');
+    await user.click(screen.getByRole('button', { name: /提\s*交/ }));
+
+    await waitFor(async () => {
+      const parents = await backend.api.listParents({});
+      const parent = parents.find((item) => item.name === '融资买入拆单');
+      expect(parent?.bizType).toBe('margin');
+      expect(parent?.marginType).toBe('fin_buy');
+      expect(parent?.side).toBe('buy');
+    });
   });
 
   test('import wizard flags an invalid row and skips it on submit', async () => {

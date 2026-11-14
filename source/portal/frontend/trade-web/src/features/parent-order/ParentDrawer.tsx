@@ -7,6 +7,7 @@ import Chart from '../../components/Chart';
 import DataGrid from '../../components/DataGrid';
 import {
   BIZ_TEXT,
+  MARGIN_TYPE_TEXT,
   ORDER_STATUS_TEXT,
   PARENT_ACTION_TEXT,
   PARENT_STATUS_TEXT,
@@ -120,6 +121,11 @@ export default function ParentDrawer({
               {parent.code} {parent.codeName}
             </Descriptions.Item>
             <Descriptions.Item label="方向">{SIDE_TEXT[parent.side]}</Descriptions.Item>
+            {parent.bizType === 'margin' && parent.marginType && (
+              <Descriptions.Item label="两融方向">
+                {MARGIN_TYPE_TEXT[parent.marginType]}
+              </Descriptions.Item>
+            )}
             <Descriptions.Item label="业务">{BIZ_TEXT[parent.bizType]}</Descriptions.Item>
             <Descriptions.Item label="目标量">
               {formatQty(parent.targetQty)}

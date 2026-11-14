@@ -1,5 +1,6 @@
 import type {
   BizType,
+  MarginType,
   OrderStatus,
   ParentAction,
   ParentStatus,
@@ -25,6 +26,15 @@ export const BIZ_TEXT: Record<BizType, string> = {
 export const SIDE_TEXT: Record<Side, string> = {
   buy: '买入',
   sell: '卖出',
+};
+
+export const MARGIN_TYPE_TEXT: Record<MarginType, string> = {
+  collat_buy: '担保品买入',
+  collat_sell: '担保品卖出',
+  fin_buy: '融资买入',
+  sec_sell: '融券卖出',
+  buy_to_cover: '买券还券',
+  direct_repay: '直接还款',
 };
 
 export const PARENT_STATUS_TEXT: Record<ParentStatus, string> = {

@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button, Input, Modal, Steps, Tag, message } from 'antd';
 import { api } from '../../api';
 import { useBoot } from '../../api/hooks';
-import type { Side } from '../../shared/types';
+import type { BizType, Side } from '../../shared/types';
 import { useSessionStore } from '../../stores/session';
 import {
   buildErrorReport,
@@ -15,10 +15,12 @@ import {
 
 export default function ImportWizard({
   open,
+  bizType,
   onClose,
   onImported,
 }: {
   open: boolean;
+  bizType: BizType;
   onClose(): void;
   onImported(): void;
 }) {
@@ -55,9 +57,11 @@ export default function ImportWizard({
         await api.createParent({
           name: `导入-${row.code}-${index + 1}`,
           acctId,
-          bizType: 'spot',
+          bizType,
           code: row.code,
           side: row.side as Side,
+          marginType:
+            bizType === 'margin' ? (row.side === 'buy' ? 'collat_buy' : 'collat_sell') : null,
           targetQty: Number(row.qty),
           benchmark: 'TWAP',
           startTime: '09:30',
@@ -108,7 +112,10 @@ export default function ImportWizard({
 
       {step === 0 && (
         <div className="import-step">
-          <p className="muted">每行 code,side,qty，首行可为表头；方向取 buy / sell。</p>
+          <p className="muted">
+            每行 code,side,qty，首行可为表头；方向取 buy / sell。
+            {bizType === 'margin' && ' 两融批量导入按担保品买入/卖出处理，其他两融方向请在创建母单中选择。'}
+          </p>
           <Input.TextArea
             aria-label="导入 CSV"
             rows={8}

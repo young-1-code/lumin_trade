@@ -8,6 +8,7 @@ import type {
   CreateParentRequest,
   CreateT0Request,
   Fill,
+  MarginType,
   Order,
   OrderQuery,
   ParentAction,
@@ -71,6 +72,34 @@ const PRICE_BASE: Record<string, number> = {
 };
 
 const codeName = (code: string) => CODES.find((item) => item.code === code)?.name ?? code;
+
+const MARGIN_TYPE_VALUES: readonly MarginType[] = [
+  'collat_buy',
+  'collat_sell',
+  'fin_buy',
+  'sec_sell',
+  'buy_to_cover',
+  'direct_repay',
+];
+
+const MARGIN_BUY_TYPES: ReadonlySet<MarginType> = new Set([
+  'collat_buy',
+  'fin_buy',
+  'buy_to_cover',
+]);
+
+const MARGIN_TYPE_TEXT: Record<MarginType, string> = {
+  collat_buy: '担保品买入',
+  collat_sell: '担保品卖出',
+  fin_buy: '融资买入',
+  sec_sell: '融券卖出',
+  buy_to_cover: '买券还券',
+  direct_repay: '直接还款',
+};
+
+function isMarginType(value: unknown): value is MarginType {
+  return typeof value === 'string' && MARGIN_TYPE_VALUES.includes(value as MarginType);
+}
 
 function makeT0Params(overrides: Partial<T0Params> = {}): T0Params {
   return {
@@ -781,6 +810,16 @@ export function createMockBackend(): MockBackend {
       if (!CODES.some((item) => item.code === input.code)) {
         throw new ApiError(10002, '标的不存在');
       }
+      if (input.bizType === 'future') {
+        throw new ApiError(10001, '期货账号暂不支持算法拆单');
+      }
+      const marginType = input.bizType === 'margin' ? input.marginType : null;
+      if (input.bizType === 'margin' && !isMarginType(marginType)) {
+        throw new ApiError(10001, '两融母单必须选择交易方向');
+      }
+      if (marginType && input.side !== (MARGIN_BUY_TYPES.has(marginType) ? 'buy' : 'sell')) {
+        throw new ApiError(10001, '母单方向与两融交易方向不一致');
+      }
       const stamp = Date.now();
       orderCounter += 1;
       const parent: ParentOrder = {
@@ -791,6 +830,7 @@ export function createMockBackend(): MockBackend {
         code: input.code,
         codeName: codeName(input.code),
         side: input.side,
+        marginType,
         targetQty: input.targetQty,
         filledQty: 0,
         progressPpm: 0,
@@ -804,6 +844,7 @@ export function createMockBackend(): MockBackend {
           算法: input.benchmark,
           时间窗: `${input.startTime}-${input.endTime}`,
           价格上限: input.priceLimit || '未设置',
+          ...(marginType ? { 两融方向: MARGIN_TYPE_TEXT[marginType] } : {}),
         },
       };
       parents = [parent, ...parents];

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AutoComplete,
+  Alert,
   Button,
   Form,
   Input,
@@ -25,6 +26,7 @@ import { describeError } from '../shared/errors';
 import type {
   AmendParentRequest,
   CreateParentRequest,
+  MarginType,
   ParentAction,
   ParentOrder,
   Side,
@@ -35,6 +37,7 @@ interface CreateFormValues {
   name: string;
   code: string;
   side: Side;
+  marginType?: MarginType;
   targetQty: number;
   benchmark: 'TWAP' | 'VWAP';
   startTime: string;
@@ -42,12 +45,34 @@ interface CreateFormValues {
   priceLimit?: string;
 }
 
+const MARGIN_TYPE_OPTIONS: { value: MarginType; label: string }[] = [
+  { value: 'collat_buy', label: '担保品买入' },
+  { value: 'collat_sell', label: '担保品卖出' },
+  { value: 'fin_buy', label: '融资买入' },
+  { value: 'sec_sell', label: '融券卖出' },
+  { value: 'buy_to_cover', label: '买券还券' },
+  { value: 'direct_repay', label: '直接还款' },
+];
+
+const MARGIN_BUY_TYPES: ReadonlySet<MarginType> = new Set([
+  'collat_buy',
+  'fin_buy',
+  'buy_to_cover',
+]);
+
 function CreateParentForm({ onCreated }: { onCreated(): void }) {
   const [form] = Form.useForm<CreateFormValues>();
   const queryClient = useQueryClient();
   const acctId = useSessionStore((state) => state.acctId);
   const bizType = useSessionStore((state) => state.bizType);
   const { data: boot } = useBoot();
+
+  // The account selector is global. Clear direction fields whenever it changes so a
+  // spot buy/sell value can never leak into a margin form (or vice versa).
+  useEffect(() => {
+    form.setFieldsValue({ side: 'buy', marginType: undefined });
+    form.setFields([{ name: 'marginType', errors: [] }]);
+  }, [bizType, form]);
 
   const create = useMutation({
     mutationFn: (input: CreateParentRequest) => api.createParent(input),
@@ -67,15 +92,20 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
   });
 
   const onFinish = (values: CreateFormValues) => {
-    if (!acctId) {
+    if (!acctId || bizType === 'future') {
       return;
     }
+    const side =
+      bizType === 'margin'
+        ? (MARGIN_BUY_TYPES.has(values.marginType as MarginType) ? 'buy' : 'sell')
+        : values.side;
     create.mutate({
       name: values.name,
       acctId,
       bizType,
       code: values.code,
-      side: values.side,
+      side,
+      marginType: bizType === 'margin' ? (values.marginType ?? null) : null,
       targetQty: values.targetQty,
       benchmark: values.benchmark,
       startTime: values.startTime,
@@ -120,14 +150,38 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
           />
         </Form.Item>
       </div>
-      <Form.Item label="方向" name="side">
-        <Radio.Group
-          options={[
-            { value: 'buy', label: '买入' },
-            { value: 'sell', label: '卖出' },
-          ]}
+      {bizType === 'spot' && (
+        <Form.Item label="方向" name="side">
+          <Radio.Group
+            optionType="button"
+            buttonStyle="solid"
+            options={[
+              { value: 'buy', label: '买入' },
+              { value: 'sell', label: '卖出' },
+            ]}
+          />
+        </Form.Item>
+      )}
+      {bizType === 'margin' && (
+        <Form.Item
+          label="两融方向"
+          name="marginType"
+          rules={[{ required: true, message: '请选择两融交易方向' }]}
+        >
+          <Select
+            options={MARGIN_TYPE_OPTIONS}
+            placeholder="请选择担保品、融资融券方向"
+          />
+        </Form.Item>
+      )}
+      {bizType === 'future' && (
+        <Alert
+          type="info"
+          showIcon
+          message="期货账号暂不支持算法拆单"
+          description="请切换到现货或两融资金账号后创建拆单母单。"
         />
-      </Form.Item>
+      )}
       <div className="form-row">
         <Form.Item
           label="目标数量"
@@ -156,7 +210,12 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
       <Form.Item label="价格上限" name="priceLimit">
         <Input placeholder="留空则不限" />
       </Form.Item>
-      <Button type="primary" htmlType="submit" loading={create.isPending}>
+      <Button
+        type="primary"
+        htmlType="submit"
+        loading={create.isPending}
+        disabled={bizType === 'future'}
+      >
         提交
       </Button>
     </Form>
@@ -168,6 +227,7 @@ export default function AlgoPage() {
   const queryClient = useQueryClient();
   const tab = searchParams.get('tab') === 'create' ? 'create' : 'list';
   const { data: parents = [] } = useParents();
+  const bizType = useSessionStore((state) => state.bizType);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [amendParent, setAmendParent] = useState<ParentOrder | null>(null);
@@ -300,7 +360,13 @@ export default function AlgoPage() {
                           : PARENT_ACTION_TEXT[action]}
                       </Button>
                     ))}
-                    <Button onClick={() => setImportOpen(true)}>批量导入</Button>
+                    <Button
+                      onClick={() => setImportOpen(true)}
+                      disabled={bizType === 'future'}
+                      title={bizType === 'future' ? '期货账号暂不支持算法拆单' : undefined}
+                    >
+                      批量导入
+                    </Button>
                   </div>
                 </div>
                 <ParentGrid
@@ -337,6 +403,7 @@ export default function AlgoPage() {
 
       <ImportWizard
         open={importOpen}
+        bizType={bizType}
         onClose={() => setImportOpen(false)}
         onImported={() => setSearchParams({})}
       />

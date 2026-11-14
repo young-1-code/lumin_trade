@@ -3,7 +3,12 @@ import { Progress, Tag } from 'antd';
 import type { ColDef, ICellRendererParams } from 'ag-grid-community';
 import DataGrid from '../../components/DataGrid';
 import InfoHeader from '../../components/InfoHeader';
-import { BIZ_TEXT, PARENT_STATUS_TEXT, SIDE_TEXT } from '../../shared/constants';
+import {
+  BIZ_TEXT,
+  MARGIN_TYPE_TEXT,
+  PARENT_STATUS_TEXT,
+  SIDE_TEXT,
+} from '../../shared/constants';
 import { formatPpm, formatPrice, formatQty } from '../../shared/format';
 import type { ParentOrder, ParentStatus } from '../../shared/types';
 
@@ -18,7 +23,7 @@ const PARENT_COLUMN_HELP: Record<string, string> = {
   name: '母单策略名称，点击蓝色名称可查看完整详情。',
   code: '母单对应的交易标的代码。',
   codeName: '交易标的简称。',
-  side: '母单的买入或卖出方向。',
+  side: '现货母单的买入或卖出方向；两融母单显示具体交易方向。',
   bizType: '母单所属的交易业务类型。',
   targetQty: '母单计划完成的总数量。',
   filledQty: '当前已经成交的数量。',
@@ -63,8 +68,14 @@ export function createParentColumns(
   {
     headerName: '方向',
     field: 'side',
-    width: 70,
-    valueFormatter: (params) => SIDE_TEXT[params.value as keyof typeof SIDE_TEXT] ?? '',
+    width: 120,
+    valueFormatter: (params) => {
+      const parent = params.data;
+      if (parent?.bizType === 'margin' && parent.marginType) {
+        return MARGIN_TYPE_TEXT[parent.marginType];
+      }
+      return SIDE_TEXT[params.value as keyof typeof SIDE_TEXT] ?? '';
+    },
   },
   {
     headerName: '业务',

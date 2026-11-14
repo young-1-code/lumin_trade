@@ -167,6 +167,8 @@ export interface ParentOrder {
   code: string;
   codeName: string;
   side: Side;
+  /** 两融母单的具体委托方向；现货母单为空。 */
+  marginType?: MarginType | null;
   targetQty: number;
   filledQty: number;
   progressPpm: number;
@@ -319,6 +321,8 @@ export interface CreateParentRequest {
   bizType: BizType;
   code: string;
   side: Side;
+  /** 两融母单的具体委托方向；现货母单不传。 */
+  marginType?: MarginType | null;
   targetQty: number;
   benchmark: 'TWAP' | 'VWAP';
   startTime: string;
