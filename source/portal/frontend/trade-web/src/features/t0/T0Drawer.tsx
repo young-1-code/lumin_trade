@@ -194,9 +194,11 @@ export default function T0Drawer({
 
           <h3>策略参数</h3>
           <Descriptions column={2} size="small" bordered>
+            <Descriptions.Item label="生效日期">
+              {instance.params.effectiveStartDate} 至 {instance.params.effectiveEndDate}
+            </Descriptions.Item>
             <Descriptions.Item label="运行时段">
               {instance.params.startTime} - {instance.params.endTime}
-              {instance.params.endTime < instance.params.startTime ? '（跨天）' : ''}
             </Descriptions.Item>
             <Descriptions.Item label="强平时间">
               {instance.params.forcedCloseAt}

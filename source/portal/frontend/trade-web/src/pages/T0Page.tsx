@@ -37,9 +37,18 @@ interface CreateT0FormValues {
   positionCode?: string;
   code: string;
   baseQty: number;
+  effectiveStartDate: string;
+  effectiveEndDate: string;
   startTime: string;
   endTime: string;
   forcedCloseAt: string;
+}
+
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 function CreateT0Form({ onCreated }: { onCreated(): void }) {
@@ -50,6 +59,7 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
   const accounts = useSessionStore((state) => state.accounts);
   const account = accounts.find((item) => item.acctId === acctId);
   const { data: positionsData } = usePositions(acctId);
+  const today = formatLocalDate(new Date());
 
   const create = useMutation({
     mutationFn: (input: CreateT0Request) => api.createT0(input),
@@ -81,6 +91,8 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
       buySignalPpm: 1000,
       sellSignalPpm: 1000,
       params: {
+        effectiveStartDate: values.effectiveStartDate,
+        effectiveEndDate: values.effectiveEndDate,
         startTime: values.startTime,
         endTime: values.endTime,
         forcedCloseAt: values.forcedCloseAt,
@@ -102,6 +114,8 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
       layout="vertical"
       className="algo-create t0-create"
       initialValues={{
+        effectiveStartDate: today,
+        effectiveEndDate: today,
         startTime: '09:30',
         endTime: '14:30',
         forcedCloseAt: '14:50',
@@ -152,6 +166,34 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
       </Form.Item>
       <div className="form-row">
         <Form.Item
+          label="生效日期（起）"
+          name="effectiveStartDate"
+          rules={[{ required: true, message: '请选择生效开始日期' }]}
+        >
+          <Input type="date" />
+        </Form.Item>
+        <Form.Item
+          label="生效日期（止）"
+          name="effectiveEndDate"
+          dependencies={['effectiveStartDate']}
+          rules={[
+            { required: true, message: '请选择生效结束日期' },
+            ({ getFieldValue }) => ({
+              validator(_: unknown, value: string) {
+                const start = getFieldValue('effectiveStartDate');
+                if (start && value && value < start) {
+                  return Promise.reject(new Error('结束日期不能早于开始日期'));
+                }
+                return Promise.resolve();
+              },
+            }),
+          ]}
+        >
+          <Input type="date" />
+        </Form.Item>
+      </div>
+      <div className="form-row">
+        <Form.Item
           label="开始时间"
           name="startTime"
           rules={[
@@ -167,9 +209,18 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
           rules={[
             { required: true, message: '请输入结束时间' },
             { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式应为 HH:mm' },
+            ({ getFieldValue }) => ({
+              validator(_: unknown, value: string) {
+                const start = getFieldValue('startTime');
+                if (start && value && value <= start) {
+                  return Promise.reject(new Error('结束时间必须晚于开始时间，按单个交易日执行'));
+                }
+                return Promise.resolve();
+              },
+            }),
           ]}
         >
-          <Input placeholder="14:30（可跨天）" />
+          <Input placeholder="14:30" />
         </Form.Item>
       </div>
       <Form.Item

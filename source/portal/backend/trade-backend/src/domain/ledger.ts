@@ -57,6 +57,8 @@ function mulFixed(price: string, qty: number): string {
 
 function resolveT0Params(input: CreateT0Request): T0Params {
   const params: T0Params = {
+    effectiveStartDate: '2000-01-01',
+    effectiveEndDate: '2099-12-31',
     startTime: '09:30',
     endTime: '14:30',
     buySignalPpm: input.buySignalPpm,
@@ -637,6 +639,16 @@ export class Ledger {
       !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.endTime)
     ) {
       throw new ApiError(10001, '开始/结束时间格式应为 HH:mm');
+    }
+    if (params.endTime <= params.startTime) {
+      throw new ApiError(10001, '结束时间必须晚于开始时间，按单个交易日执行');
+    }
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(params.effectiveStartDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(params.effectiveEndDate) ||
+      params.effectiveEndDate < params.effectiveStartDate
+    ) {
+      throw new ApiError(10001, '生效日期区间无效');
     }
     if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
       throw new ApiError(10001, '信号源类型无效');

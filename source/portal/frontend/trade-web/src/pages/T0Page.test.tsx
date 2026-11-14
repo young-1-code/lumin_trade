@@ -112,10 +112,10 @@ describe('T0Page', () => {
     renderWithProviders(<T0Page />);
 
     await user.click(await screen.findByRole('tab', { name: '创建母单' }));
-    await user.clear(screen.getByLabelText('开始时间'));
-    await user.type(screen.getByLabelText('开始时间'), '22:00');
-    await user.clear(screen.getByLabelText('结束时间'));
-    await user.type(screen.getByLabelText('结束时间'), '01:30');
+    await user.clear(screen.getByLabelText('生效日期（起）'));
+    await user.type(screen.getByLabelText('生效日期（起）'), '2026-11-14');
+    await user.clear(screen.getByLabelText('生效日期（止）'));
+    await user.type(screen.getByLabelText('生效日期（止）'), '2026-12-31');
     await user.type(screen.getByLabelText('标的'), '600519');
     await user.type(screen.getByLabelText('底仓数量'), '1200');
     await user.click(screen.getByRole('button', { name: /提\s*交/ }));
@@ -131,8 +131,8 @@ describe('T0Page', () => {
         maxDeviationQty: 1000,
         bandLevels: 3,
         signalSource: 'builtin',
-        startTime: '22:00',
-        endTime: '01:30',
+        effectiveStartDate: '2026-11-14',
+        effectiveEndDate: '2026-12-31',
       });
     });
     await waitFor(() => {
@@ -152,5 +152,20 @@ describe('T0Page', () => {
 
     expect(screen.getByLabelText('标的')).toHaveValue('600519');
     expect(screen.getByLabelText('底仓数量')).toHaveValue('500');
+  });
+
+  test('rejects an overnight intraday window', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<T0Page />, { route: '/t0?tab=create' });
+
+    await user.clear(screen.getByLabelText('开始时间'));
+    await user.type(screen.getByLabelText('开始时间'), '22:00');
+    await user.clear(screen.getByLabelText('结束时间'));
+    await user.type(screen.getByLabelText('结束时间'), '01:30');
+    await user.click(screen.getByRole('button', { name: /提\s*交/ }));
+
+    expect(
+      await screen.findByText('结束时间必须晚于开始时间，按单个交易日执行'),
+    ).toBeInTheDocument();
   });
 });

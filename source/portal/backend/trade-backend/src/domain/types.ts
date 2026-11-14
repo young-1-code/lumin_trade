@@ -181,6 +181,8 @@ export interface T0Instance {
 }
 
 export interface T0Params {
+  effectiveStartDate: string;
+  effectiveEndDate: string;
   startTime: string;
   endTime: string;
   buySignalPpm: number;
