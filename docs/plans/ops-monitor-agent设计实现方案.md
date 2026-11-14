@@ -7,7 +7,7 @@
 | 文档类型 | 工程设计与实现计划 |
 | 目标部署面 | 管控面 / 内网 |
 | 文档状态 | 初稿，待评审 |
-| 关联系统 | `trade_gateway`、`query_gateway`、策略引擎、行情与信号网关、交易/管理 BFF、配置/监控服务 |
+| 关联系统 | `trade_gateway`、`query_gateway`、策略引擎、行情与信号网关、交易/管理 BFF、`admin-backend` 配置/监控模块 |
 
 ## 1. 目标与边界
 
@@ -75,7 +75,7 @@ flowchart LR
     AG[AI 诊断编排器]
     KB[Runbook 与架构知识库]
     OPS[(ops 监控库)]
-    BFF[Admin-BFF]
+    BFF[admin-backend]
     WEB[admin-web 告警中心]
 
     CAL --> SCH --> CHK
@@ -90,31 +90,34 @@ flowchart LR
     EVT --> OPS
     INC --> OPS
     AG --> OPS
-    BFF --> OPS
+    AG -- 内部 mTLS API / 事件推送 --> BFF
+    BFF -- 内部查询 / ACK 回写 --> AG
     BFF --> WEB
 ```
 
 ### 3.1 进程和模块
 
-第一版以一个 Go 服务部署，进程名为 `lumin-ops-monitor-agent`。数据源连接器通过接口隔离，后续可在不改规则和 Agent 编排的情况下拆为独立的 `ops-query-gateway`。
+第一版以 Python 服务部署，进程名为 `lumin-ops-monitor-agent`。它位于管控面，不进入交易热路径，重点是交易日调度、只读查询、规则编排、证据处理和管理端通信。数据源连接器通过接口隔离，后续可在不改规则和 Agent 编排的情况下拆为独立的 `ops-query-gateway`。
 
 ```text
 source/ops/monitor_agent/
-├── cmd/agent/                 # 进程入口、信号处理、配置加载
-├── scheduler/                 # 交易日历、时段和检查调度
-├── checks/                    # 确定性检查规则
-├── query/                     # MySQL/Redis/日志/指标只读适配器
-├── normalize/                 # OpsEvent 归一化和指纹
-├── incident/                  # 去重、关联、状态机、升级
-├── diagnosis/                 # AI 调用、上下文裁剪、JSON Schema 校验
-├── runbook/                   # Runbook 加载和版本管理
-├── repository/                # ops 库读写
-├── notify/                    # Admin-BFF/SSE/邮件或 IM 适配
-├── contracts/                 # OpsEvent/Incident/Diagnosis 契约
+├── ops_monitor_agent/server.py       # HTTP 入口、健康检查、内部只读 API
+├── ops_monitor_agent/agent.py        # 检查编排、outbox、诊断钩子
+├── ops_monitor_agent/scheduler.py    # 交易日历、时段和检查调度
+├── ops_monitor_agent/checks.py       # 12 条确定性检查规则
+├── ops_monitor_agent/query.py        # MySQL/Redis/日志备库只读适配器
+├── ops_monitor_agent/incident.py     # 去重、关联、状态机
+├── ops_monitor_agent/repository.py   # 本地投影和有界 outbox
+├── ops_monitor_agent/notifier.py     # admin-backend 固定内部接口推送
+├── ops_monitor_agent/contracts.py    # OpsEvent/CheckRun/Incident/Diagnosis 契约
 └── tests/
 ```
 
-推荐技术栈：Go 1.22+、MySQL 8、Redis 只读副本、Prometheus/VictoriaMetrics 查询 API、结构化日志备库、OpenAI-compatible LLM HTTP 客户端。LLM 供应商通过 `diagnosis.Provider` 接口隔离，模型不可用时不影响规则检查。
+推荐技术栈：Python 3.11+、`asyncio`、`httpx`、`redis-py`、`SQLAlchemy/asyncmy`、Pydantic、MySQL 只读副本、Redis 只读副本、Prometheus/VictoriaMetrics 查询 API、结构化日志备库和 OpenAI-compatible LLM HTTP 客户端。当前实现的 HTTP 层使用 Python 标准库，生产可替换为 FastAPI/Uvicorn；数据源通过适配器注入。LLM 供应商通过诊断 Provider 接口隔离，模型不可用时不影响规则检查。
+
+当前 LLM 接入使用 OpenAI 兼容的 `POST /v1/chat/completions`，由 `ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`、`ANTHROPIC_AUTH_TOKEN` 配置，`OPS_AGENT_ENABLE_AI=true` 才启用。Provider 只提交脱敏后的 Incident 和事件证据，固定 `Bearer` 鉴权，并将 `action_taken` 强制为 `false`。
+
+生产实现和后续功能统一使用 `source/ops/monitor_agent`。它直接复用 `admin-backend` 的 `/internal/ops/*` 协议，管理端前后端不需要感知 Agent 的语言实现。
 
 ### 3.2 调度和诊断分成两个循环
 
@@ -130,8 +133,22 @@ source/ops/monitor_agent/
         → 指纹去重与 Incident 关联
         → 采集证据快照
         → AI 诊断（可选）
-        → 通知 Admin-BFF / admin-web
+        → 通过内部 API 推送 admin-backend
+        → admin-web 查询或接收 admin-backend 推送
 ```
+
+### 3.3 与管理端后台的直接通信
+
+`ops-monitor-agent` 可以与 `admin-backend` 直接通信，但通信只发生在内网服务之间。浏览器不直接访问 Agent，`admin-web` 仍然只访问 `admin-backend`，以保留现有登录、RBAC、审计和会话边界。
+
+通信采用两条路径：
+
+1. **Agent → admin-backend 事件推送**：新建或更新 `OpsEvent`、`Incident`、`Diagnosis` 时，Agent 通过内部 mTLS HTTP API 批量推送通知。推送带 `event_id`、`incident_id`、`version` 和 `idempotency_key`，admin-backend 重复收到时不得重复写入或重复通知。
+2. **admin-backend → Agent 查询/确认**：管理端需要查询 Incident 详情、时间线、诊断版本和检查运行记录时，由 admin-backend 调用 Agent 的只读内部 API；人工认领和关闭由 admin-backend 先鉴权、审计，再调用 Agent 的限定接口更新 Agent 自有监控库。
+
+Agent 的 `ops_monitor` 数据库仍是监控事实和诊断历史的权威存储。admin-backend 可以维护短期读缓存或页面聚合缓存，但不能把缓存当作事实源。Agent 推送失败时，admin-backend 通过游标或版本号从 Agent 补偿拉取，避免页面漏告警。
+
+第一阶段使用 HTTPS/JSON 的内部接口即可；接口稳定后可替换为 gRPC，而不改变浏览器侧 API。Agent 到 admin-backend 的连接必须使用服务身份、mTLS、请求签名和超时/重试策略，不能复用管理员或风控岗 Token。
 
 ## 4. 数据源与只读访问
 
@@ -277,7 +294,7 @@ enabled
 
 ### 6.6 BFF 和推送
 
-- Admin-BFF/Trade-BFF API 错误率和 P99 超阈值；
+- admin-backend API/Trade-BFF API 错误率和 P99 超阈值；
 - WebSocket 连接数异常增长；
 - ReportStream 推送 P99 超过现有 300ms 示意告警线；
 - 推送缓冲区积压或断线重连异常；
@@ -381,9 +398,40 @@ DETECTED → CORRELATED → DIAGNOSED → NOTIFIED → ACKED → RESOLVED
 
 原始日志和完整查询结果保留在原系统；表中只保存摘要、哈希、查询参数脱敏版本和引用 URI，避免复制敏感数据。
 
-### 8.2 Admin-BFF 只读接口
+### 8.2 管理端接口分层
 
-管理端继续由 `admin-BFF` 对外提供接口，`ops-monitor-agent` 不直接暴露数据库。
+管理端继续由 `admin-backend` API 对浏览器提供接口，`admin-web` 不直接访问 Agent、MySQL、Redis 或日志备库。`ops-monitor-agent` 对 `admin-backend` 提供内网服务接口；Agent 不直接暴露数据库。
+
+#### 8.2.1 Agent → admin-backend 内部推送接口
+
+以下接口只允许 Agent 服务身份调用，路径只在内网开放：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/internal/ops/events:batch` | 批量推送规则事件，按 `event_id` 幂等 |
+| POST | `/internal/ops/incidents:upsert` | 推送 Incident 创建或版本更新 |
+| POST | `/internal/ops/diagnoses:upsert` | 推送 AI 诊断版本和证据引用 |
+| POST | `/internal/ops/sync-heartbeat` | 上报 Agent 运行状态、检查水位和同步游标 |
+
+推送失败时 Agent 将消息写入本地 outbox，按指数退避重试；重试不改变事件 ID 和版本号。`admin-backend` 只负责接收、鉴权、幂等落库/缓存和向前端发布，不重新解释规则或诊断。
+
+#### 8.2.2 admin-backend → Agent 内部查询接口
+
+管理端详情页需要的数据由 `admin-backend` 通过以下接口向 Agent 查询：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/internal/ops/incidents` | 按交易日、等级、服务和状态分页查询 |
+| GET | `/internal/ops/incidents/:id` | Incident 详情和当前版本 |
+| GET | `/internal/ops/incidents/:id/timeline` | 事件、指标和日志证据时间线 |
+| GET | `/internal/ops/incidents/:id/diagnoses` | 当前和历史诊断版本 |
+| GET | `/internal/ops/check-runs` | 检查运行记录和数据源状态 |
+| POST | `/internal/ops/incidents/:id/ack` | 更新 Agent 自有 Incident 的认领状态 |
+| POST | `/internal/ops/incidents/:id/resolve` | 写入人工处理说明并关闭 Incident |
+
+`ack/resolve` 只允许 admin-backend 调用，Agent 仍不得执行任何交易或基础设施动作。admin-backend 必须在调用前完成用户鉴权、RBAC、对象权限和审计；Agent 只校验服务身份、请求签名、状态迁移和幂等键。
+
+#### 8.2.3 浏览器侧接口
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -396,6 +444,8 @@ DETECTED → CORRELATED → DIAGNOSED → NOTIFIED → ACKED → RESOLVED
 | POST | `/admin/incidents/:id/resolve` | 人工填写处理说明并关闭，只写 ops 库并审计 |
 
 上述接口没有交易控制语义。`ack/resolve` 不是自动修复，也不能传入动作命令。
+
+`admin-web` 第一阶段通过上述 REST 接口轮询，默认 5～10 秒刷新一次；页面需要实时提示时，由 `admin-backend` 使用现有内网 SSE/WebSocket 能力向浏览器推送 `incident.created`、`incident.updated`、`diagnosis.updated` 和 `agent.health` 事件。Agent 不直接维护浏览器连接，也不向浏览器暴露凭证或内部查询接口。
 
 ### 8.3 Agent 内部健康接口
 
@@ -412,11 +462,19 @@ Agent 自身至少暴露：检查执行延迟、检查失败数、数据源超�
 ### 9.1 网络和账号
 
 ```text
-允许：MySQL 只读副本、Redis 只读副本、日志备库、指标查询 API、LLM API、ops 库、Admin-BFF 内部接口
+允许：MySQL 只读副本、Redis 只读副本、日志备库、指标查询 API、LLM API、ops 库、admin-backend 内部接口；admin-backend 只允许访问 Agent 的登记接口
 禁止：trade_gateway 控制端点、柜台、Redis 主写端口、配置发布写端口、任意 Shell 执行器
 ```
 
 MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证放入密钥管理系统；日志和诊断中不得输出凭证。
+
+服务间通信要求：
+
+- Agent → admin-backend：仅允许事件批量推送和 Agent 健康同步；
+- admin-backend → Agent：仅允许登记的查询、人工认领和关闭接口；
+- 两个方向均使用 mTLS、服务身份、请求签名、超时、限流和幂等键；
+- admin-backend 的浏览器 Token 不得转发给 Agent，Agent 也不能伪造管理员或风控岗身份；
+- Agent 的任何写请求只允许写入自身 `ops_monitor` 库，不得调用交易、配置、柜台或 Redis 主写接口。
 
 ### 9.2 故障降级
 
@@ -428,7 +486,9 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 | 日志备库不可用 | 只用指标和结构化快照，诊断标记证据不完整 |
 | ops 库不可用 | 本地有限队列缓冲，恢复后按事件 ID 幂等补写 |
 | 调度器异常 | `/readyz` 失败并告警，不影响交易核心 |
-| Agent 进程停止 | Admin-BFF 展示监控组件失联，交易系统继续运行 |
+| Agent 进程停止 | admin-backend 展示监控组件失联；页面保留最后快照并标记 `stale`，交易系统继续运行 |
+| Agent→admin-backend 推送失败 | Agent outbox 重试；admin-backend 按游标从 Agent 补偿拉取，页面标记同步延迟 |
+| admin-backend→Agent 查询失败 | admin-backend 返回最近缓存并标记 `stale`，禁止把缓存状态显示为实时状态 |
 
 ### 9.3 幂等与去重
 
@@ -455,7 +515,8 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 - 实现交易日历和阶段调度；
 - 实现进程、通道、柜台、行情、策略、BFF、数据库和 Redis 检查；
 - 实现 `check_run`、`OpsEvent`、指纹去重和 Incident 状态机；
-- 接入 Admin-BFF 告警中心；
+- 实现 Agent → admin-backend 内部事件推送、outbox 重试和游标补偿；
+- 接入 admin-backend 告警中心，第一阶段使用轮询展示并保留 `stale` 标志；
 - 不调用 LLM。
 
 验收：模拟 heartbeat 超时、boot_id 变化、seq gap、Redis 积压、MySQL 对账不一致，均能在预期窗口内形成 Incident。
@@ -466,7 +527,8 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 - 实现上下文裁剪、敏感信息脱敏和 Runbook 检索；
 - 接入 LLM Provider；
 - 实现诊断 JSON Schema 校验、证据引用和模型失败降级；
-- 在 `admin-web` 展示诊断和时间线。
+- 通过 Agent → admin-backend 内部推送同步诊断版本；
+- 在 `admin-web` 展示诊断和时间线，必要时由 admin-backend 增加 SSE/WebSocket 推送。
 
 验收：诊断内容能回溯到具体指标、日志、MySQL/Redis 查询和规则版本；模型不可用时规则告警不受影响。
 
@@ -496,7 +558,7 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 - 使用 MySQL、Redis、日志备库测试容器验证只读权限；
 - 模拟 trade_gateway/query_gateway 的 heartbeat、boot_id、seq gap 和 RESYNC；
 - 模拟柜台断链、行情静止、信号过期、Redis 写入失败和账本滞后；
-- 验证 Admin-BFF 查询和告警中心展示；
+- 验证 admin-backend 查询和告警中心展示；
 - 验证 Agent、LLM、日志备库任一不可用时的降级行为。
 
 ### 11.3 必须通过的安全验收
@@ -510,10 +572,11 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 
 ## 12. 与现有文档和代码的衔接
 
-- `product/architecture/交易系统设计框架.md` 中的配置/监控服务是本组件的宿主边界；本方案不改变交易核心进程划分。
+- `product/architecture/交易系统设计框架.md` 中 `admin-backend` 的配置/监控模块是本组件的宿主边界；本方案不改变交易核心进程划分。
 - `product/architecture/通信数据结构设计.md` 中的 heartbeat、seq、boot_id、RESYNC、`MdStatus`、`MdSignal` 是监控规则的事实来源；不新增热路径消息类型。
-- `product/portal/运维管理后台系统.md` 的运行监控、告警中心和审计查询由 `admin-BFF` 对接本组件。
-- `source/portal/backend/admin-backend` 当前的监控数据和告警是内存实现，接入本组件时改为读取 `ops` 监控库，并保留现有权限和审计边界。
+- `product/portal/运维管理后台系统.md` 的运行监控、告警中心和审计查询由 `admin-backend` 对接本组件；浏览器不直接访问 Agent。
+- `admin-backend` 与 Agent 通过内网 mTLS API 双向通信：Agent 推送事件/诊断，admin-backend API 查询详情并转发人工认领/关闭请求。
+- `source/portal/backend/admin-backend` 当前的监控数据和告警是内存实现，接入本组件时改为通过 Agent 内部 API 获取监控数据，并保留现有权限和审计边界；不直接连接 Agent 的数据源。
 - `source/ai_signal/*/health.py` 的模型 smoke check 可作为模型健康数据源，但需要补充运行时推理延迟、信号新鲜度和断供指标。
 - `source/gateway` 的查询网关只读副本、fanout 和 RESYNC 状态应通过异步观测或监控视图暴露给本组件，不改变通道消费关系。
 
@@ -521,7 +584,7 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 
 1. 生产指标库选择 Prometheus、VictoriaMetrics 还是现有 Redis 时序结构。
 2. 日志备库的查询接口和结构化字段是否能在第一阶段落地。
-3. MySQL 监控视图由监控服务维护，还是由各业务模块提供只读视图。
+3. MySQL 监控视图由 `admin-backend` 监控模块维护，还是由各业务模块提供只读视图。
 4. LLM 部署位置、模型版本白名单和敏感数据脱敏规则。
 5. Incident 通知渠道：仅 `admin-web`，还是增加企业 IM/邮件。
 6. 第一阶段交易日监控覆盖的账户、策略和行情源范围。

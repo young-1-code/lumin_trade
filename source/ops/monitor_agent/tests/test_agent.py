@@ -1,0 +1,146 @@
+import asyncio
+import unittest
+from datetime import datetime, timezone
+
+from ops_monitor_agent.agent import OpsMonitorAgent, create_default_agent
+from ops_monitor_agent.checks import create_default_checks, evaluate_check
+from ops_monitor_agent.contracts import create_event
+from ops_monitor_agent.incident import IncidentManager
+from ops_monitor_agent.query import ReadOnlyQueryClient
+from ops_monitor_agent.repository import InMemoryOpsRepository
+from ops_monitor_agent.scheduler import TradingDayScheduler, WeekdayTradingCalendar
+from ops_monitor_agent.notifier import AdminBackendNotifier
+from ops_monitor_agent.llm import OpenAICompatibleDiagnosisProvider
+
+
+class TestOpsMonitorAgent(unittest.TestCase):
+    def test_incident_dedup_and_version(self):
+        repo = InMemoryOpsRepository()
+        manager = IncidentManager(repo)
+        event = create_event({"event_id": "e1", "check_id": "heartbeat", "service": "gateway", "severity": "P1", "facts": {"silent": 4}})
+        first = manager.ingest(event)
+        second = manager.ingest(event)
+        self.assertFalse(first["duplicate"])
+        self.assertTrue(second["duplicate"])
+        self.assertEqual(len(repo.incidents), 1)
+
+    def test_scheduler_only_runs_once_for_once_per_day(self):
+        calls = []
+        scheduler = TradingDayScheduler(
+            calendar=WeekdayTradingCalendar(),
+            schedules=[{"id": "pre", "oncePerTradeDate": True, "phases": ["PRE_OPEN"], "checkIds": ["check"]}],
+            on_due=lambda **item: calls.append(item),
+        )
+        monday = datetime(2026, 11, 16, 1, 26, tzinfo=timezone.utc)
+        self.assertEqual(scheduler.tick(monday)["session"]["phase"], "PRE_OPEN")
+        self.assertEqual(scheduler.tick(monday.replace(second=30))["due"], [])
+        self.assertEqual(len(calls), 1)
+
+    def test_default_check_produces_violation_and_degraded_events(self):
+        definition = next(item for item in create_default_checks() if item["check_id"] == "gateway.heartbeat_timeout")
+        result = evaluate_check(definition, {"heartbeat_silent_seconds": 4.5, "observed_at": "2026-11-14T01:01:00Z"})
+        self.assertTrue(result["violated"])
+        self.assertEqual(result["event"]["severity"], "P1")
+        degraded = evaluate_check(definition, {"available": False, "source_status": {"mysql": {"available": False}}})
+        self.assertTrue(degraded["degraded"])
+        self.assertEqual(degraded["event"]["event_type"], "monitoring_degraded")
+
+    def test_agent_creates_check_event_incident_and_outbox(self):
+        async def run(_context):
+            return {"state": "FAILED", "findings": [{"message": "heartbeat timeout", "service": "gateway", "severity": "P1"}]}
+
+        repo = InMemoryOpsRepository()
+        agent = OpsMonitorAgent(repository=repo, checks=[{"id": "heartbeat", "run": run}], scheduler_options={"schedules": []})
+        asyncio.run(agent.run_check("heartbeat"))
+        self.assertEqual(len(repo.check_runs), 1)
+        self.assertEqual(len(repo.events), 1)
+        self.assertEqual(len(repo.incidents), 1)
+        self.assertEqual(repo.pending_outbox_count(), 3)
+        self.assertEqual(agent.health()["state"], "READY")
+
+    def test_query_client_enforces_read_only_and_redacts(self):
+        class Mysql:
+            def execute(self, sql, args):
+                self.called = (sql, args)
+                return [{"lag_ms": 12}]
+
+        class Logs:
+            def search(self, _request):
+                return [{"message": "token=abc123", "password": "secret"}]
+
+        async def check():
+            mysql, logs = Mysql(), Logs()
+            client = ReadOnlyQueryClient(mysql=mysql, redis={"keyPrefixes": ["lumin:"]}, logs=logs)
+            result = await client.query_mysql("order_freshness", {"from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
+            self.assertEqual(result["rows"][0]["lag_ms"], 12)
+            self.assertIn("monitor_order_freshness", mysql.called[0])
+            with self.assertRaises(RuntimeError):
+                await client.query_mysql("unknown", {"from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
+            with self.assertRaises(RuntimeError):
+                await client.read_redis("SET", "lumin:x")
+            output = await client.search_logs({"service": "gateway", "from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
+            self.assertEqual(output["rows"][0]["password"], "[REDACTED]")
+            self.assertEqual(output["rows"][0]["message"], "token=[REDACTED]")
+
+        asyncio.run(check())
+
+    def test_default_agent_uses_query_bridge_without_cross_source_false_degrade(self):
+        class Mysql:
+            async def execute(self, _sql, _args):
+                return [{"heartbeat_silent_seconds": 4.5}]
+
+        async def check():
+            query = ReadOnlyQueryClient(mysql=Mysql())
+            agent = create_default_agent(query=query, scheduler_options={"schedules": [{"id": "pre", "oncePerTradeDate": True, "phases": ["PRE_OPEN"], "checkIds": ["gateway.heartbeat_timeout"]}]})
+            await agent.tick(datetime(2026, 11, 16, 1, 26, tzinfo=timezone.utc))
+            self.assertEqual(next(iter(agent.repository.events.values()))["event_type"], "rule_violation")
+
+        asyncio.run(check())
+
+    def test_notifier_uses_fixed_endpoint_and_service_token(self):
+        calls = []
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self): return b'{"code":0,"data":{}}'
+
+        def opener(request, timeout):
+            calls.append((request.full_url, dict(request.headers), timeout))
+            return Response()
+
+        async def check():
+            repo = InMemoryOpsRepository()
+            repo.enqueue("event", {"event_id": "e1"}, "event:e1")
+            notifier = AdminBackendNotifier(base_url="http://admin", token="secret", opener=opener)
+            result = await notifier.flush(repo)
+            self.assertTrue(result[0]["delivered"])
+            self.assertEqual(calls[0][0], "http://admin/internal/ops/events:batch")
+            self.assertEqual(calls[0][1]["X-ops-agent-token"], "secret")
+
+        asyncio.run(check())
+
+    def test_openai_compatible_diagnosis_provider_is_read_only(self):
+        calls = []
+
+        class Response:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *_args): return False
+            def read(self):
+                return b'{"model":"grok-4.7-build","choices":[{"message":{"content":"{\\"summary\\":\\"heartbeat timeout\\",\\"impact\\":[],\\"hypotheses\\":[],\\"recommended_checks\\":[]}"}}]}'
+
+        def opener(request, timeout, context):
+            calls.append((request.full_url, request.headers.get("Authorization"), timeout))
+            return Response()
+
+        async def check():
+            provider = OpenAICompatibleDiagnosisProvider(base_url="https://llm.example", model="grok-4.7", token="secret", opener=opener)
+            result = await provider({"incident": {"incident_id": "i1", "service": "gateway", "severity": "P1"}, "event": {"check_id": "heartbeat"}})
+            self.assertEqual(result["summary"], "heartbeat timeout")
+            self.assertFalse(result["action_taken"])
+            self.assertEqual(calls[0][0], "https://llm.example/v1/chat/completions")
+            self.assertTrue(calls[0][1].startswith("Bearer "))
+
+        asyncio.run(check())

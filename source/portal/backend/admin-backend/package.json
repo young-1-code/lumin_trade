@@ -3,9 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "lumin admin BFF, dependency-free development implementation",
+  "description": "lumin admin backend with API and control-plane worker roles",
   "scripts": {
     "start": "node src/server.mjs",
+    "start:api": "ADMIN_BACKEND_ROLE=api node src/server.mjs",
+    "start:worker": "ADMIN_BACKEND_ROLE=worker node src/server.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "engines": { "node": ">=20" }

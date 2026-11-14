@@ -101,7 +101,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <header>
   <div class="eyebrow">lumin · A 股量化交易系统 · 现货 / 两融 / 期货</div>
   <h1>总体架构</h1>
-  <p class="lead">一套面向机构投资者的量化交易终端：核心单体为四个 C++ 进程（trade_gateway、query_gateway、策略引擎、行情与信号网关——交易网关拆分为交易路径与查询/推送双进程），以 byte_channel 共享内存 IPC 承载微秒级热路径；Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与 Go 配置/监控服务构成接入与管控外围。</p>
+  <p class="lead">一套面向机构投资者的量化交易终端：核心单体为四个 C++ 进程（trade_gateway、query_gateway、策略引擎、行情与信号网关——交易网关拆分为交易路径与查询/推送双进程），以 byte_channel 共享内存 IPC 承载微秒级热路径；Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与集成配置中心、监控聚合和审计能力的 admin-backend 构成接入与管控外围。</p>
   <div class="meta">
     <span><b>架构形态</b> 核心单体 + 周边服务</span>
     <span><b>中间件</b> byte_channel · Redis · MySQL · gRPC</span>
@@ -145,13 +145,13 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <text class="tst" x="162" y="283">REST + WS 推送网关 · 鉴权 / 限流 / 首屏聚合</text>
 <text class="tst" x="162" y="300">topic 订阅 · seq 单调去重 · 断线差量补推</text>
 <rect class="bd" x="890" y="232" width="180" height="88" rx="10"/>
-<text class="tt" x="908" y="262">Admin-BFF</text>
+<text class="tt" x="908" y="262">admin-backend</text>
 <rect class="cp" x="1004" y="244" width="52" height="20" rx="10"/><text class="cpt" x="1030" y="258" text-anchor="middle">Node.js</text>
 <text class="tst" x="908" y="283">管控面 API</text>
 <text class="tst" x="908" y="300">双人复核 · 审计留痕</text>
 <rect class="bd" x="1090" y="232" width="290" height="88" rx="10"/>
-<text class="tt" x="1108" y="262">配置 / 监控服务</text>
-<rect class="cp" x="1336" y="244" width="30" height="20" rx="10"/><text class="cpt" x="1351" y="258" text-anchor="middle">Go</text>
+<text class="tt" x="1108" y="262">Admin-backend</text>
+<rect class="cp" x="1320" y="244" width="46" height="20" rx="10"/><text class="cpt" x="1343" y="258" text-anchor="middle">Node.js</text>
 <text class="tst" x="1108" y="283">配置中心 · 审批 · 监控聚合 · 审计入库</text>
 <text class="tst" x="1108" y="300">Redis pub/sub + 版本 KV · MySQL 审计（只增）</text>
 
@@ -351,8 +351,8 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
         <tr><td>策略引擎</td><td>C++</td><td>母单执行器、拆单算法、T0 信号策略、母单状态机</td></tr>
         <tr><td>行情与信号网关</td><td>C++</td><td>行情接入、L1 + 五档聚合、AI 信号校验接入、订阅扇出</td></tr>
         <tr><td>AI 模型服务</td><td>Python</td><td>双模型推理（LightGBM 截面 / TCN 时序）、盘后训练与模型治理</td></tr>
-        <tr><td>交易 BFF / Admin-BFF</td><td>Node.js</td><td>鉴权、REST / WS 推送网关、首屏聚合、管控面 API</td></tr>
-        <tr><td>配置 / 监控服务</td><td>Go</td><td>配置中心（阈值 / 急停下发）、审批、监控聚合、审计入库</td></tr>
+        <tr><td>交易 BFF</td><td>Node.js</td><td>交易面鉴权、REST / WS 推送网关、首屏聚合</td></tr>
+        <tr><td>Admin-backend</td><td>Node.js</td><td>管控面 API、配置中心（阈值 / 急停下发）、审批、监控聚合、审计入库；API 与 worker 共用代码库</td></tr>
       </table>
     </div>
     <div>

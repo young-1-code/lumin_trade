@@ -333,7 +333,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
                      │  写路径(下单/撤单/母单与实例动作) → trade_gateway
                      │  读路径(查询类 rpc) + ReportStream → query_gateway
                      │                  ──gRPC──▶ 行情服务
-                     │                  ──gRPC──▶ 配置/监控服务 (T0 实例清单版本提交, §7.2)
+                     │                  ──gRPC──▶ admin-backend 配置模块 (T0 实例清单版本提交, §7.2)
                      ├─ 鉴权: 登录/会话/token 校验, RBAC (三角色)
                      ├─ REST: 下单/撤单/母单 CRUD 转发 (无状态)
                      ├─ 推送网关: 订阅管理 + topic 鉴权 + seq 分配 + 环形缓冲

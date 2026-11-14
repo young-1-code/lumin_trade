@@ -7,12 +7,12 @@
 | 上游文档 | 《运维管理后台系统设计》V1.1、《交易系统设计框架》V1.3、《通信数据结构设计》V0.9、《风控设计规则》V1.1 |
 | 页面依据 | `product/prototypes/lumin-ops-console.html` |
 | 服务对象 | `source/portal/frontend/admin-web` |
-| 实现建议 | Node.js + TypeScript admin-BFF；配置/监控服务可独立部署 |
+| 实现建议 | Node.js + TypeScript `admin-backend`；Admin API、配置中心、监控聚合和审计模块同仓实现，API/worker 可按角色部署 |
 | 文档状态 | 待评审 |
 
 ## 1. 设计目标与边界
 
-管理端是 lumin 的管控面，负责身份认证、配置读写、风控审批、运行监控、紧急管控和审计查询。它不承接普通委托、撤单或母单交易写请求，也不在 BFF 内实现交易风控；交易核心仍由 `trade_gateway` 执行，页面查询和推送由 `query_gateway`/监控服务提供。
+管理端是 lumin 的管控面，负责身份认证、配置读写、风控审批、运行监控、紧急管控和审计查询。配置中心、监控聚合、审批流和审计投影与 Admin API 共用 `admin-backend` 代码库，并通过 API/worker 角色隔离运行。它不承接普通委托、撤单或母单交易写请求，也不在管理端实现交易风控；交易核心仍由 `trade_gateway` 执行，页面查询和推送由 `query_gateway` 与管理端监控模块提供。
 
 页面中的导航对应以下后端能力：工作台聚合快照；产品与账户及柜台模板；用户与权限；系统参数和代码表；风控阈值、禁买名单、两融标的池、审批流；全局急停和账户冻结；柜台连接、策略引擎、交易流水、推送通道、告警中心、服务与主机、行情源、配置下发；审计查询。
 
@@ -22,10 +22,10 @@
 admin-web (React SPA, 内网独立域名)
         │ HTTPS/REST + SSE/WS(可选)
         ▼
-admin-BFF (Node.js, 无状态)
+admin-backend (Node.js；API + worker 角色)
  ┌──────┼─────────┬──────────┬────────────┐
  │      │         │          │            │
-认证/权限  配置服务  监控聚合   审计服务     控制适配器
+认证/权限  配置模块  监控聚合   审计模块     控制适配器
  │      │         │          │            │
 Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 会话    配置版本   + metrics  append-only  + gRPC 兜底
@@ -37,9 +37,9 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 
 | 组件 | 职责 | 关键约束 |
 |---|---|---|
-| admin-BFF | REST 鉴权、参数校验、聚合页面数据、幂等、审计上下文注入 | 不直连下单链路；不保存明文密码/柜台密钥 |
+| Admin API | REST 鉴权、参数校验、聚合页面数据、幂等、审计上下文注入 | 不直连下单链路；不保存明文密码/柜台密钥 |
 | IAM/会话模块 | 账密+TOTP、IP 白名单、角色和会话、强制下线 | 空闲 15 分钟锁定；会话版本递增使旧 Token 失效 |
-| 配置服务 | 产品/账户/模板/系统参数/风控版本/代码表持久化、版本发布 | 写入草稿后再发布；配置带 schema_version |
+| 配置模块 | 产品/账户/模板/系统参数/风控版本/代码表持久化、版本发布 | 写入草稿后再发布；配置带 schema_version |
 | 监控采集与聚合 | 采集进程、柜台、引擎、推送、行情和账本新鲜度指标 | 查询超时返回最近快照并标记 stale |
 | 审计服务 | 所有写操作、复核、导出、控制命令不可变留痕 | 至少保存 3 年；禁止 UPDATE/DELETE |
 | 控制适配器 | 全局急停、账户冻结、执行器暂停等命令 | Redis 高频通道+gRPC 兜底；必须等待受理回执 |
@@ -145,7 +145,7 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 | POST | `/risk/margin-pool/sync` | risk | 拉取外部池、校验后发布 |
 | GET/PUT | `/approval/config` | risk | 母单审批开关和审批人映射 |
 
-`PUT /settings` 的交易日必须存在于日历；休市日只能查询。风控发布顺序为：保存版本 → `pending_review` → 复核 → 配置服务发布 → 核心 ACK；发布失败保持旧版本 active，并生成告警和审计。
+`PUT /settings` 的交易日必须存在于日历；休市日只能查询。风控发布顺序为：保存版本 → `pending_review` → 复核 → 配置模块发布 → 核心 ACK；发布失败保持旧版本 active，并生成告警和审计。
 
 ### 5.4 紧急管控与监控
 
@@ -221,7 +221,7 @@ risk 发起 → admin 复核 → BFF 生成 commandId
 
 ## 8. 可靠性与可观测性
 
-- admin-BFF 至少双实例、无状态；Redis/MySQL 使用高可用部署。下游查询设置 1 秒超时、熔断和最近快照降级。
+- admin-backend API 至少双实例、无状态；配置/监控 worker 按任务幂等运行；Redis/MySQL 使用高可用部署。下游查询设置 1 秒超时、熔断和最近快照降级。
 - 配置发布使用 outbox：数据库事务写版本和 `config_outbox`，发布器重试并以版本号幂等；不得因 BFF 重启丢发布。
 - 控制命令有超时、重试上限和 ACK 对账；禁止对急停做无界重试。
 - 监控指标：请求 QPS/错误率/P95、下游耗时、登录失败、复核失败、配置发布耗时、控制命令耗时、审计写入延迟、快照新鲜度。
@@ -246,7 +246,7 @@ source/portal/backend/admin-backend/
 └── README.md
 ```
 
-admin-BFF 仅暴露内网 HTTPS，前端与交易终端不共享 Cookie 域；健康检查分为 liveness/readiness，readiness 必须检查数据库、Redis、配置服务和监控服务。生产环境禁止通过管理接口回显柜台密码、TOTP 秘钥和复核密码。
+admin-backend 仅暴露内网 HTTPS，前端与交易终端不共享 Cookie 域；健康检查分为 liveness/readiness，readiness 必须检查数据库、Redis、`query_gateway`、`trade_gateway` 控制适配器和监控 worker。生产环境禁止通过管理接口回显柜台密码、TOTP 秘钥和复核密码。
 
 ## 10. 验收与测试
 

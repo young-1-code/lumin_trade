@@ -1,0 +1,260 @@
+from __future__ import annotations
+
+import asyncio
+import inspect
+import threading
+from datetime import datetime
+from typing import Any, Awaitable, Callable
+
+from .checks import create_default_check_runners
+from .contracts import create_check_run, create_event, iso_now
+from .incident import IncidentManager
+from .repository import InMemoryOpsRepository
+from .scheduler import TradingDayScheduler
+
+
+async def _maybe(value: Any) -> Any:
+    return await value if inspect.isawaitable(value) else value
+
+
+class OpsMonitorAgent:
+    """交易日只读监控运行时。
+
+    The runtime has no control-plane tools.  ``acknowledge`` and ``resolve``
+    only update monitoring state through :class:`IncidentManager`.
+    """
+
+    def __init__(self, *, repository: Any = None, checks: list[dict[str, Any]] | None = None,
+                 query: Any = None, notifier: Any = None, diagnosis_provider: Callable[..., Any] | None = None,
+                 calendar: Any = None, scheduler_options: dict[str, Any] | None = None,
+                 check_timeout_seconds: float = 2.0):
+        self.repository = repository or InMemoryOpsRepository()
+        self.query = query
+        self.notifier = notifier
+        self.diagnosis_provider = diagnosis_provider
+        self.check_timeout_seconds = check_timeout_seconds
+        self.checks: dict[str, dict[str, Any]] = {}
+        for check in checks or []:
+            self.register_check(check)
+        self.incidents = IncidentManager(self.repository)
+        self.status = "STARTING"
+        self.last_error: str | None = None
+        self.last_check_at: str | None = None
+        self.run_count = 0
+        self._stop = threading.Event()
+        options = dict(scheduler_options or {})
+        options.pop("on_due", None)
+        options.setdefault("calendar", calendar)
+        self.scheduler = TradingDayScheduler(**{key: value for key, value in options.items() if value is not None})
+        self._thread: threading.Thread | None = None
+
+    def register_check(self, check: dict[str, Any]) -> dict[str, Any]:
+        check_id = check.get("id") or check.get("check_id") or check.get("checkId")
+        runner = check.get("run")
+        if not check_id or not callable(runner):
+            raise TypeError("check requires id and run")
+        item = dict(check)
+        item["id"] = check_id
+        self.checks[check_id] = item
+        return item
+
+    def _context(self, check: dict[str, Any], extra: dict[str, Any]) -> dict[str, Any]:
+        return {"agent": self, "check": check, "query": self.query, "read": self.query, **extra}
+
+    def _enqueue(self, kind: str, payload: Any, dedupe_key: str) -> None:
+        self.repository.enqueue(kind, payload, dedupe_key)
+
+    async def run_check(self, check_id: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        check = self.checks.get(check_id)
+        if not check:
+            raise KeyError(f"检查未登记: {check_id}")
+        extra = extra or {}
+        started = iso_now()
+        error: Exception | None = None
+        try:
+            timeout = float(check.get("timeout_seconds", check.get("timeout_ms", self.check_timeout_seconds * 1000)) or self.check_timeout_seconds * 1000)
+            if timeout > 10:
+                timeout /= 1000
+            result = await asyncio.wait_for(_maybe(check["run"](self._context(check, extra))), max(0.001, timeout))
+        except Exception as exc:
+            error = exc
+            result = {"state": "FAILED", "findings": [{"severity": check.get("severity", "P2"),
+                "service": check.get("service", "ops-monitor-agent"), "message": f"检查失败: {exc}",
+                "facts": {"monitoring_degraded": True}}], "data_sources": {check.get("source", "query"): "unavailable"}}
+        result = result or {}
+        findings = result.get("findings") if isinstance(result, dict) else result if isinstance(result, list) else []
+        if not isinstance(findings, list):
+            findings = [findings]
+        finished = iso_now()
+        supplied_run = result.get("check_run") or result.get("checkRun") if isinstance(result, dict) else None
+        if supplied_run:
+            run_input = {**supplied_run, "check_id": supplied_run.get("check_id", check_id),
+                         "started_at": supplied_run.get("started_at", started), "finished_at": supplied_run.get("finished_at", finished),
+                         "error": supplied_run.get("error") or (str(error) if error else None)}
+        else:
+            state = "FAILED" if error else (result.get("state") or ("FAILED" if findings else "PASSED"))
+            run_input = {"check_id": check_id, "state": state, "result": result.get("result") or ("violations" if findings else "ok"),
+                         "started_at": started, "finished_at": finished,
+                         "duration_ms": max(0, _parse_millis(finished) - _parse_millis(started)),
+                         "error": str(error) if error else None,
+                         "data_sources": result.get("data_sources") or result.get("dataSources") or {}}
+        run = create_check_run(run_input)
+        self.repository.save_check_run(run)
+        self._enqueue("check_run", run, f"check_run:{run['check_run_id']}")
+        for finding in findings:
+            if not isinstance(finding, dict):
+                continue
+            event = finding if finding.get("event_id") else create_event({
+                **finding, "check_id": check_id, "source": finding.get("source") or check.get("source", "ops-monitor-agent"),
+                "service": finding.get("service") or check.get("service"), "severity": finding.get("severity") or check.get("severity"),
+                "occurred_at": finding.get("occurred_at") or finished,
+                "rule_version": finding.get("rule_version") or finding.get("ruleVersion") or check.get("rule_version", "checks-v1"),
+            })
+            outcome = self.incidents.ingest(event)
+            if outcome.get("duplicate"):
+                continue
+            self._enqueue("event", outcome["event"], f"event:{outcome['event']['event_id']}")
+            if outcome.get("incident"):
+                incident = outcome["incident"]
+                self._enqueue("incident", incident, f"incident:{incident['incident_id']}:v{incident['version']}")
+                await self.try_diagnose(incident, outcome["event"])
+        self.last_check_at = finished
+        self.run_count += 1
+        self.status = "READY"
+        self.last_error = str(error) if error else None
+        return run
+
+    async def try_diagnose(self, incident: dict[str, Any], event: dict[str, Any]) -> dict[str, Any] | None:
+        if not self.diagnosis_provider:
+            return None
+        try:
+            output = await _maybe(self.diagnosis_provider({"incident": incident, "event": event, "repository": self.repository, "query": self.query}))
+            if not output:
+                return None
+            evidence = output.get("evidence_refs") or output.get("evidenceRefs") or event.get("evidence_refs", [])
+            diagnosis = self.incidents.attach_diagnosis({**output, "incident_id": incident["incident_id"], "evidence_refs": evidence})
+            self._enqueue("diagnosis", diagnosis, f"diagnosis:{diagnosis['diagnosis_id']}:v{diagnosis['version']}")
+            return diagnosis
+        except Exception as exc:
+            self.last_error = f"diagnosis: {exc}"
+            return None
+
+    async def tick(self, at: datetime | None = None) -> dict[str, Any]:
+        result = self.scheduler.tick(at)
+        for item in result["due"]:
+            for check_id in item["schedule"].get("check_ids", item["schedule"].get("checkIds", [])):
+                await self.run_check(check_id, {"session": item["session"], "scheduled_at": item["at"]})
+        return result
+
+    async def flush_outbox(self) -> list[dict[str, Any]]:
+        return await self.notifier.flush(self.repository) if self.notifier else []
+
+    async def heartbeat(self) -> Any:
+        if not self.notifier:
+            return {"skipped": True}
+        return await self.notifier.heartbeat({"state": self.status, "checks": self.run_count,
+                                              "cursor": self.repository.next_cursor(), "lastCheckAt": self.last_check_at})
+
+    async def _run_loop(self) -> None:
+        flush_at = heartbeat_at = 0.0
+        loop = asyncio.get_running_loop()
+        self.status = "RUNNING"
+        while not self._stop.is_set():
+            now = loop.time()
+            try:
+                await self.tick()
+                if now >= flush_at:
+                    await self.flush_outbox(); flush_at = now + 1
+                if now >= heartbeat_at:
+                    await self.heartbeat(); heartbeat_at = now + 15
+            except Exception as exc:
+                self.last_error = str(exc); self.status = "ERROR"
+            await asyncio.sleep(1)
+
+    def start(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=lambda: asyncio.run(self._run_loop()), name="ops-monitor-agent", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2)
+        self._thread = None
+        self.status = "STOPPED"
+
+    def health(self) -> dict[str, Any]:
+        sources = self.query.source_status() if self.query and hasattr(self.query, "source_status") else None
+        return {"state": self.status, "lastError": self.last_error, "lastCheckAt": self.last_check_at,
+                "runCount": self.run_count, "scheduler": self.scheduler.health(),
+                "repository": self.repository.health(), "sources": sources}
+
+
+def _parse_millis(value: str) -> int:
+    try:
+        return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return 0
+
+
+def create_default_agent(*, observe: Callable[..., Any] | None = None, checks: list[dict[str, Any]] | None = None, **options: Any) -> OpsMonitorAgent:
+    if observe is None and options.get("query") is not None:
+        configured_query = options["query"]
+        if isinstance(configured_query, dict) and callable(configured_query.get("observe")):
+            observe = configured_query["observe"]
+        elif callable(getattr(configured_query, "observe", None)):
+            observe = configured_query.observe
+        else:
+            observe = _query_observer(configured_query)
+    runners = checks if checks is not None else create_default_check_runners(observe=observe)
+    return OpsMonitorAgent(checks=runners, **options)
+
+
+def _query_observer(query: Any) -> Callable[..., Awaitable[dict[str, Any]]]:
+    """Build the default read-only observation bridge.
+
+    Deployments can inject a richer observer when their monitor views expose
+    additional fields.  The built-in bridge only calls the allowlisted query
+    methods and maps the first row into the metric expected by a rule.
+    """
+    mysql_templates = {
+        "replica.mysql_lag": "audit_lag", "gateway.heartbeat_timeout": "order_freshness",
+        "gateway.boot_id_changed": "order_freshness", "gateway.seq_gap": "order_freshness",
+        "trade.order_ack_latency": "order_freshness", "trade.unsettled_orders": "order_freshness",
+        "account.heartbeat": "account_snapshot", "market.quote_stale": "strategy_snapshot",
+        "model.signal_stale": "model_health", "bff.push_latency": "config_dispatch",
+        "reconciliation.mismatch": "fill_reconciliation",
+    }
+
+    async def observe(check: dict[str, Any], context: dict[str, Any] | None = None) -> dict[str, Any]:
+        import datetime as dt
+        check_id = check.get("id") or check.get("check_id")
+        metric = check.get("metric")
+        now = dt.datetime.now(dt.timezone.utc)
+        query_window = {"from": (now - dt.timedelta(minutes=2)).isoformat().replace("+00:00", "Z"),
+                        "to": now.isoformat().replace("+00:00", "Z"), "limit": 100}
+        try:
+            source_name = "redis" if check_id == "replica.redis_lag" else "mysql"
+            all_status = query.source_status() if hasattr(query, "source_status") else {}
+            relevant_status = {source_name: all_status.get(source_name)} if source_name in all_status else all_status
+            if check_id == "replica.redis_lag":
+                value = await query.read_redis("GET", "monitor:redis_replica_lag_ms")
+                metrics = {metric: float(value)}
+            elif check_id in mysql_templates and hasattr(query, "query_mysql"):
+                result = await query.query_mysql(mysql_templates[check_id], query_window)
+                row = result.get("rows", [])[0] if result.get("rows") else {}
+                metrics = {metric: row.get(metric) if isinstance(row, dict) else None}
+                if isinstance(row, dict):
+                    metrics.update(row)
+            else:
+                return {"available": False, "stale": True, "source_status": relevant_status}
+            return {"available": True, "stale": False, "metrics": metrics,
+                    "observed_at": now.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                    "source_status": relevant_status}
+        except Exception:
+            return {"available": False, "stale": True,
+                    "source_status": relevant_status if "relevant_status" in locals() else {}}
+    return observe
+

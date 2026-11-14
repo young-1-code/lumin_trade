@@ -11,3 +11,22 @@ async function login(username = 'admin', password = 'admin123') { const r = awai
 test('login and role-protected overview', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/monitor/overview', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 200); assert.equal(r.body.code, 0); assert.equal(r.body.data.metrics.engines.running, 8); });
 test('risk endpoint rejects administrator', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/risk/thresholds', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 403); assert.equal(r.body.code, 40301); });
 test('global stop requires another role reviewer', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login('risk', 'risk123'); const r = await request('/admin/emergency/global-stop', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'stop-1' }, body: JSON.stringify({ action: 'stop', reviewerId: 'admin', reviewerPassword: 'admin123' }) }); assert.equal(r.body.code, 0); assert.equal(r.body.data.state, 'STOPPED'); });
+
+test('ops agent projection is visible through admin APIs and remains service-authenticated', async (t) => {
+  if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners');
+  const internal = { 'x-ops-agent-token': 'ops-agent-local-dev' };
+  const incident = { incident_id: 'inc-test-1', version: 1, status: 'OPEN', severity: 'P2', service: 'query_gateway', summary: '副本延迟', occurred_at: new Date().toISOString() };
+  const pushed = await request('/internal/ops/incidents:upsert', { method: 'POST', headers: internal, body: JSON.stringify({ incidents: [incident] }) });
+  assert.equal(pushed.body.code, 0);
+  const event = await request('/internal/ops/events:batch', { method: 'POST', headers: internal, body: JSON.stringify({ events: [{ event_id: 'evt-test-1', incident_id: incident.incident_id, check_id: 'query.lag', severity: 'P2', facts: { lag: 12 } }] }) });
+  assert.equal(event.body.data.accepted, 1);
+  const token = await login();
+  const listed = await request('/admin/incidents', { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(listed.body.code, 0);
+  assert.equal(listed.body.data.items.some((item) => item.incidentId === incident.incident_id), true);
+  const denied = await request('/internal/ops/incidents', { headers: { 'x-ops-agent-token': 'wrong' } });
+  assert.equal(denied.status, 401);
+  const ack = await request(`/admin/incidents/${incident.incident_id}/ack`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'incident-ack-test-1' }, body: '{}' });
+  assert.equal(ack.body.code, 0);
+  assert.equal(ack.body.data.state, 'ACKED');
+});

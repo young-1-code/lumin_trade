@@ -7,7 +7,7 @@
 | 项 | 内容 |
 |---|---|
 | 产品基线 | [`product/产品说明文档.md`](product/产品说明文档.md) |
-| 软件架构 | [`product/architecture/交易系统设计框架.md`](product/architecture/交易系统设计框架.md)（V1.3，网关双进程） |
+| 软件架构 | [`product/architecture/交易系统设计框架.md`](product/architecture/交易系统设计框架.md)（V1.4，网关双进程） |
 | 读者 | 产品、交易核心、门户前后端、测试、风控合规 |
 
 ## 产品范围
@@ -35,7 +35,7 @@
   trade-web (React)                 admin-web (React, 内网独立域名)
         │ REST + WS                         │ REST
         ▼                                   ▼
-  trade-backend (Node BFF)            admin-backend (Node BFF)
+        trade-backend (Node BFF)            admin-backend (Node.js)
         │ gRPC 写→trade_gw / 读→query_gw    │ 配置中心 / 监控 / 审计（不碰下单链路）
         ▼
   ┌─ trade_gateway ── byte_channel ── 策略引擎（拆单 + T0）
@@ -92,15 +92,16 @@ lumin_trade/
 |---|---|---|
 | 通信契约 | `source/core/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `source/core/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
-| 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、基础风控）。目标架构用 Redis 主恢复；现有代码里的本地 Journal 尚未替换。子单入站尚未桥到业务内核，未接真实柜台 |
+| 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Redis 状态快照、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
 | T0 策略 | `source/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `source/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `source/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
 | 交易 BFF | `source/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`，内存账本模拟交易核心 |
-| 管理后台 | `source/portal/frontend/admin-web` | 管控面页面（工作台、账户、急停、监控、审计） |
-| 管理 BFF | `source/portal/backend/admin-backend` | 无外部依赖的 Node 开发实现，内存仓储模拟配置中心与审计 |
+| 管理后台 | `source/portal/frontend/admin-web` | 9991 管理端：管理账号、交易账号与资金账户、交易管理、OPS 运维监控 |
+| 管理后台服务 | `source/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
+| 自动化运维监控 Agent | `source/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
-尚未在本仓库实现：行情与信号网关进程、真实 LDP/CTP 适配器、算法拆单执行器、配置/监控服务（框架建议 Go）、Redis 主从状态镜像、ops-monitor-agent，以及 RESYNC 实体重放。
+尚未在本仓库实现：行情与信号网关进程、真实 LDP/CTP 适配器、算法拆单执行器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`source/portal/backend/README.md`、`source/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
@@ -148,12 +149,14 @@ pnpm test
 pnpm dev    # 默认 0.0.0.0:19990，可用 PORT / HOST 覆盖
 ```
 
-管理 BFF：
+管理后台服务（API + 控制面 worker）：
 
 ```bash
 cd source/portal/backend/admin-backend
 npm test
-npm start   # 健康检查 http://127.0.0.1:19991/healthz
+npm start             # API + worker；健康检查 http://127.0.0.1:19991/healthz
+npm run start:api     # 只启动 API 角色
+npm run start:worker  # 只启动控制面 worker
 ```
 
 交易终端与管理后台（各自目录内 `npm install` 后）：
