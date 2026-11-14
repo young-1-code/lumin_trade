@@ -61,7 +61,7 @@ export default function ImportWizard({
           targetQty: Number(row.qty),
           benchmark: 'TWAP',
           startTime: '09:30',
-          endTime: '14:30',
+          endTime: '14:57',
           priceLimit: '',
         });
       } catch {

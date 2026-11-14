@@ -135,6 +135,7 @@ describe('T0Page', () => {
         signalSource: 'builtin',
         effectiveStartDate: '2026-11-14',
         effectiveEndDate: '2026-12-31',
+        endTime: '14:50',
       });
     });
     await waitFor(() => {

@@ -60,7 +60,7 @@ function resolveT0Params(input: CreateT0Request): T0Params {
     effectiveStartDate: '2000-01-01',
     effectiveEndDate: '2099-12-31',
     startTime: '09:30',
-    endTime: '14:30',
+    endTime: '14:50',
     buySignalPpm: input.buySignalPpm,
     sellSignalPpm: input.sellSignalPpm,
     qtyPerLevel: 100,

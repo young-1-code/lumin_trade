@@ -24,7 +24,7 @@ function instance(overrides: Partial<T0Instance> = {}): T0Instance {
       effectiveStartDate: '2026-01-01',
       effectiveEndDate: '2026-12-31',
       startTime: '09:30',
-      endTime: '14:30',
+      endTime: '14:50',
       buySignalPpm: 1000,
       sellSignalPpm: 1000,
       qtyPerLevel: 100,

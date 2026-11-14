@@ -115,7 +115,7 @@ function CreateT0Form({ onCreated }: { onCreated(): void }) {
         effectiveStartDate: today,
         effectiveEndDate: today,
         startTime: '09:30',
-        endTime: '14:30',
+        endTime: '14:50',
         forcedCloseAt: '14:50',
       }}
       onFinish={submit}

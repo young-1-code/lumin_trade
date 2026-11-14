@@ -93,7 +93,7 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
         side: 'buy',
         benchmark: 'TWAP',
         startTime: '09:30',
-        endTime: '14:30',
+        endTime: '14:57',
       }}
       onFinish={onFinish}
     >
