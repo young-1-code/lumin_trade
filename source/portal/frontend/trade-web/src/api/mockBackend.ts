@@ -21,6 +21,7 @@ import type {
   T0Action,
   T0Detail,
   T0Instance,
+  T0Params,
   T0Signal,
 } from '../shared/types';
 import { ApiError, type EventListener, type EventSource, type RestApi } from './client';
@@ -70,6 +71,24 @@ const PRICE_BASE: Record<string, number> = {
 };
 
 const codeName = (code: string) => CODES.find((item) => item.code === code)?.name ?? code;
+
+function makeT0Params(overrides: Partial<T0Params> = {}): T0Params {
+  return {
+    buySignalPpm: 1_000,
+    sellSignalPpm: 1_000,
+    qtyPerLevel: 100,
+    maxDeviationQty: 1_000,
+    bandStepPpm: 10_000,
+    bandLevels: 3,
+    confidenceLowPpm: 600_000,
+    confidenceHighPpm: 750_000,
+    signalStaleSeconds: 180,
+    panicMovePpm: 20_000,
+    forcedCloseAt: '14:50',
+    signalSource: 'builtin',
+    ...overrides,
+  };
+}
 
 function makeEvents() {
   const listeners = new Set<EventListener>();
@@ -363,6 +382,7 @@ function seedInstances(base: number): T0Instance[] {
       pnl: '0',
       signalCount: 0,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 1_000 }),
       updatedAt: base - 60_000,
     },
     {
@@ -380,6 +400,7 @@ function seedInstances(base: number): T0Instance[] {
       pnl: '128000000',
       signalCount: 17,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 20_000 }),
       updatedAt: base - 5_000,
     },
     {
@@ -397,6 +418,7 @@ function seedInstances(base: number): T0Instance[] {
       pnl: '-25600000',
       signalCount: 9,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 5_000 }),
       updatedAt: base - 30_000,
     },
     {
@@ -414,6 +436,7 @@ function seedInstances(base: number): T0Instance[] {
       pnl: '480000000',
       signalCount: 24,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 10_000 }),
       updatedAt: base - 900_000,
     },
   ];
@@ -844,8 +867,41 @@ export function createMockBackend(): MockBackend {
       if (!Number.isInteger(input.sellSignalPpm) || input.sellSignalPpm < 0) {
         throw new ApiError(10001, '卖出信号阈值必须为非负整数');
       }
-      void input.buySignalPpm;
-      void input.sellSignalPpm;
+      const params = makeT0Params({
+        ...input.params,
+        buySignalPpm: input.buySignalPpm,
+        sellSignalPpm: input.sellSignalPpm,
+      });
+      if (!Number.isInteger(params.qtyPerLevel) || params.qtyPerLevel <= 0) {
+        throw new ApiError(10001, '单档下单量必须为正整数');
+      }
+      if (!Number.isInteger(params.maxDeviationQty) || params.maxDeviationQty < 0) {
+        throw new ApiError(10001, '日内敞口上限必须为非负整数');
+      }
+      if (!Number.isInteger(params.bandStepPpm) || params.bandStepPpm <= 0) {
+        throw new ApiError(10001, '价格保护带必须为正整数');
+      }
+      if (!Number.isInteger(params.bandLevels) || params.bandLevels < 1 || params.bandLevels > 20) {
+        throw new ApiError(10001, '网格档位必须为 1 到 20');
+      }
+      if (
+        !Number.isInteger(params.confidenceLowPpm) ||
+        !Number.isInteger(params.confidenceHighPpm) ||
+        params.confidenceLowPpm < 0 ||
+        params.confidenceHighPpm > 1_000_000 ||
+        params.confidenceLowPpm > params.confidenceHighPpm
+      ) {
+        throw new ApiError(10001, '信号置信度区间无效');
+      }
+      if (!Number.isInteger(params.signalStaleSeconds) || params.signalStaleSeconds <= 0) {
+        throw new ApiError(10001, '信号有效期必须为正整数');
+      }
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.forcedCloseAt)) {
+        throw new ApiError(10001, '强平时间格式应为 HH:mm');
+      }
+      if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
+        throw new ApiError(10001, '信号源类型无效');
+      }
       const stamp = Date.now();
       orderCounter += 1;
       const instance: T0Instance = {
@@ -858,11 +914,12 @@ export function createMockBackend(): MockBackend {
         buyQty: 0,
         sellQty: 0,
         netExposure: input.baseQty,
-        exposureLimit: Math.max(input.baseQty * 5, 1),
+        exposureLimit: params.maxDeviationQty,
         tReturnPpm: 0,
         pnl: '0',
         signalCount: 0,
-        forcedCloseAt: '14:50',
+        forcedCloseAt: params.forcedCloseAt,
+        params,
         updatedAt: stamp,
       };
       instances = [instance, ...instances];
