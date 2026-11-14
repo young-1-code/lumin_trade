@@ -97,27 +97,29 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
       }}
       onFinish={onFinish}
     >
-      <Form.Item
-        label="名称"
-        name="name"
-        rules={[{ required: true, message: '请输入名称' }]}
-      >
-        <Input placeholder="例如：茅台建仓-1120" />
-      </Form.Item>
-      <Form.Item
-        label="代码"
-        name="code"
-        rules={[{ required: true, message: '请选择代码' }]}
-      >
-        <AutoComplete
-          options={(boot?.codes ?? []).map((item) => ({
-            value: item.code,
-            label: `${item.code} ${item.name}`,
-          }))}
-          filterOption={(input, option) => String(option?.label ?? '').includes(input)}
-          placeholder="代码 / 名称"
-        />
-      </Form.Item>
+      <div className="form-row">
+        <Form.Item
+          label="名称"
+          name="name"
+          rules={[{ required: true, message: '请输入名称' }]}
+        >
+          <Input placeholder="例如：茅台建仓-1120" />
+        </Form.Item>
+        <Form.Item
+          label="代码"
+          name="code"
+          rules={[{ required: true, message: '请选择代码' }]}
+        >
+          <AutoComplete
+            options={(boot?.codes ?? []).map((item) => ({
+              value: item.code,
+              label: `${item.code} ${item.name}`,
+            }))}
+            filterOption={(input, option) => String(option?.label ?? '').includes(input)}
+            placeholder="代码 / 名称"
+          />
+        </Form.Item>
+      </div>
       <Form.Item label="方向" name="side">
         <Radio.Group
           options={[
@@ -126,21 +128,23 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
           ]}
         />
       </Form.Item>
-      <Form.Item
-        label="目标数量"
-        name="targetQty"
-        rules={[{ required: true, message: '请输入目标数量' }]}
-      >
-        <InputNumber min={1} precision={0} style={{ width: '100%' }} />
-      </Form.Item>
-      <Form.Item label="成交基准" name="benchmark">
-        <Select
-          options={[
-            { value: 'TWAP', label: 'TWAP 时间加权' },
-            { value: 'VWAP', label: 'VWAP 成交量加权' },
-          ]}
-        />
-      </Form.Item>
+      <div className="form-row">
+        <Form.Item
+          label="目标数量"
+          name="targetQty"
+          rules={[{ required: true, message: '请输入目标数量' }]}
+        >
+          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+        <Form.Item label="成交基准" name="benchmark">
+          <Select
+            options={[
+              { value: 'TWAP', label: 'TWAP 时间加权' },
+              { value: 'VWAP', label: 'VWAP 成交量加权' },
+            ]}
+          />
+        </Form.Item>
+      </div>
       <div className="form-row">
         <Form.Item label="开始时间" name="startTime">
           <Input type="time" step={300} />
