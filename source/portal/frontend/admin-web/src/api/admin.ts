@@ -35,6 +35,7 @@ export type EngineSnapshot = { total: number; running: number; childRate: number
 export type PushSnapshot = { connections: number; p99Ms: number };
 export type QuoteSnapshot = { name: string; state: string; lagMs: number };
 export type DispatchRecord = { id: string; type: string; version: string; target: string; state: string; time: string };
+export type AdminServiceStatus = { name: string; role?: string; state?: string; worker?: { state?: string; runCount?: number; lastRunAt?: string | null; lastError?: string | null } };
 export type AdminOverview = {
   snapshotAt: string;
   stale: boolean;
@@ -278,7 +279,7 @@ export const adminApi = {
   engine: () => request<EngineSnapshot>('/admin/monitor/engine'),
   flowParents: () => request<unknown[]>('/admin/monitor/flow/parents'),
   push: () => request<PushSnapshot>('/admin/monitor/push'),
-  services: () => request<unknown[]>('/admin/monitor/services'),
+  services: () => request<AdminServiceStatus[]>('/admin/monitor/services'),
   hosts: () => request<unknown[]>('/admin/monitor/hosts'),
   quotes: () => request<QuoteSnapshot[]>('/admin/monitor/quotes'),
   dispatches: () => request<DispatchRecord[]>('/admin/config/dispatches'),
