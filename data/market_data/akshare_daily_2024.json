@@ -1,0 +1,44 @@
+{
+  "source": "AkShare stock_zh_a_hist_sina",
+  "provider": "Sina Finance via AkShare",
+  "adjust": "qfq",
+  "period": "daily",
+  "requested_range": [
+    "20240101",
+    "20241231"
+  ],
+  "symbols": {
+    "000001": {
+      "rows": 242,
+      "first_date": "2024-01-02",
+      "last_date": "2024-12-31"
+    },
+    "000858": {
+      "rows": 242,
+      "first_date": "2024-01-02",
+      "last_date": "2024-12-31"
+    },
+    "300750": {
+      "rows": 242,
+      "first_date": "2024-01-02",
+      "last_date": "2024-12-31"
+    },
+    "600036": {
+      "rows": 242,
+      "first_date": "2024-01-02",
+      "last_date": "2024-12-31"
+    },
+    "600519": {
+      "rows": 242,
+      "first_date": "2024-01-02",
+      "last_date": "2024-12-31"
+    },
+    "601318": {
+      "rows": 242,
+      "first_date": "2024-01-02",
+      "last_date": "2024-12-31"
+    }
+  },
+  "total_rows": 1452,
+  "sha256": "dc2f37a0f753fddaa75468a1ff757b2f59d18771480d20e596d45e22316607b9"
+}

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-from datetime import datetime, time
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Iterable
 from zoneinfo import ZoneInfo
@@ -34,10 +34,11 @@ BOOK_FIELDS = tuple(
 FIELDS = BASE_FIELDS + ("upper_limit", "lower_limit", "total_volume", "total_amount") + BOOK_FIELDS + ("status_flags",)
 
 
-def _number(row: object, key: str) -> float:
-    value = row[key]  # type: ignore[index]
+def _number(row: object, *keys: str) -> float:
+    record = row  # type: ignore[assignment]
+    value = next((record[key] for key in keys if key in record), None)  # type: ignore[index]
     if value is None:
-        raise ValueError(f"missing AkShare field: {key}")
+        raise ValueError(f"missing AkShare field: {'/'.join(keys)}")
     return float(value)
 
 
@@ -49,21 +50,25 @@ def normalize(symbol: str, frame: object) -> Iterable[dict[str, object]]:
     previous_close: float | None = None
     shanghai = ZoneInfo("Asia/Shanghai")
     for row in rows:
-        date_text = str(row["日期"])
+        raw_date = row.get("日期", row.get("date"))
+        if isinstance(raw_date, (datetime, date)):
+            trading_date = raw_date
+        else:
+            trading_date = datetime.strptime(str(raw_date)[:10], "%Y-%m-%d").date()
         session_close = datetime.combine(
-            datetime.strptime(date_text, "%Y-%m-%d").date(), time(15, 0), tzinfo=shanghai
+            trading_date, time(15, 0), tzinfo=shanghai
         )
-        close = _number(row, "收盘")
+        close = _number(row, "收盘", "close")
         row = {
             "symbol": symbol,
             "ts_ns": int(session_close.timestamp() * 1_000_000_000),
-            "open": _number(row, "开盘"),
-            "high": _number(row, "最高"),
-            "low": _number(row, "最低"),
+            "open": _number(row, "开盘", "open"),
+            "high": _number(row, "最高", "high"),
+            "low": _number(row, "最低", "low"),
             "last": close,
             "pre_close": "" if previous_close is None else previous_close,
-            "total_volume": int(round(_number(row, "成交量"))),
-            "total_amount": int(round(_number(row, "成交额"))),
+            "total_volume": int(round(_number(row, "成交量", "volume"))),
+            "total_amount": int(round(_number(row, "成交额", "amount"))),
         }
         # Daily AkShare bars do not contain a live order book. Keep the
         # extended columns explicit and zero-valued so the generated file can
@@ -80,15 +85,51 @@ def fetch(codes: Iterable[str], start_date: str, end_date: str, adjust: str) -> 
     except ImportError as exc:  # pragma: no cover - depends on local environment
         raise SystemExit("AkShare is required for downloading data; install with `pip install akshare`") from exc
 
+    # Prefer Sina because Eastmoney's push2 endpoint frequently rate-limits
+    # unattended CI runners. Both providers are exposed through AkShare and
+    # are normalized to the same replay contract below.
+    providers = [
+        ("sina", getattr(ak, "stock_zh_a_hist_sina", None)),
+        ("tx", getattr(ak, "stock_zh_a_hist_tx", None)),
+        ("em", getattr(ak, "stock_zh_a_hist_em", None) or getattr(ak, "stock_zh_a_hist", None)),
+    ]
+    providers = [(name, endpoint) for name, endpoint in providers if endpoint is not None]
+    if not providers:  # pragma: no cover - depends on installed AkShare
+        raise SystemExit("installed AkShare does not provide an A-share history endpoint")
+
     output: list[dict[str, object]] = []
     for symbol in codes:
-        frame = ak.stock_zh_a_hist(
-            symbol=symbol,
-            period="daily",
-            start_date=start_date,
-            end_date=end_date,
-            adjust=adjust,
-        )
+        frame = None
+        last_error: Exception | None = None
+        for provider, history in providers:
+            try:
+                if provider in {"sina", "tx"}:
+                    # Sina/Tencent require an exchange prefix while the CLI
+                    # keeps provider-neutral six-digit symbols.
+                    prefix = "sh" if symbol.startswith(("5", "6", "68")) else "sz"
+                    frame = history(
+                        symbol=prefix + symbol,
+                        **({"period": "daily"} if provider == "sina" else {}),
+                        start_date=start_date,
+                        end_date=end_date,
+                        adjust=adjust,
+                    )
+                else:
+                    frame = history(
+                        symbol=symbol,
+                        period="daily",
+                        start_date=start_date,
+                        end_date=end_date,
+                        adjust=adjust,
+                    )
+                if len(frame.to_dict("records")) == 0:  # type: ignore[union-attr]
+                    raise ValueError(f"{provider} returned no rows for {symbol}")
+                break
+            except Exception as exc:  # provider availability varies by network
+                last_error = exc
+                frame = None
+        if frame is None:
+            raise RuntimeError(f"all AkShare history providers failed for {symbol}") from last_error
         output.extend(normalize(symbol, frame))
     output.sort(key=lambda row: (int(row["ts_ns"]), str(row["symbol"])))
     return output

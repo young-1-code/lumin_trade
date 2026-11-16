@@ -19,6 +19,22 @@ class FakeFrame:
         ]
 
 
+class EnglishFakeFrame:
+    def to_dict(self, orient):
+        self.orient = orient
+        return [
+            {
+                "date": "2024-01-02",
+                "open": 10,
+                "high": 11,
+                "low": 9.5,
+                "close": 10.5,
+                "volume": 100,
+                "amount": 1050,
+            }
+        ]
+
+
 class FetchAkshareTest(unittest.TestCase):
     def test_normalize_produces_replay_rows(self):
         rows = list(MODULE.normalize("600519", FakeFrame()))
@@ -30,6 +46,13 @@ class FetchAkshareTest(unittest.TestCase):
         self.assertEqual(rows[0]["upper_limit"], "")
         self.assertEqual(rows[0]["bid1_qty"], "")
         self.assertGreater(rows[0]["ts_ns"], 0)
+
+    def test_normalize_accepts_sina_english_columns(self):
+        rows = list(MODULE.normalize("600519", EnglishFakeFrame()))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["last"], 10.5)
+        self.assertEqual(rows[0]["total_volume"], 100)
+        self.assertEqual(rows[0]["total_amount"], 1050)
 
 
 if __name__ == "__main__":

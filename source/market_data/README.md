@@ -42,6 +42,11 @@ python3 source/market_data/tools/fetch_akshare.py \
   --output /tmp/lumin-md.csv
 ```
 
+下载器优先使用 AkShare 的 `stock_zh_a_hist_sina`，并自动回退到腾讯或
+旧版东财接口，以适配不同 AkShare 版本及数据源限流。仓库中的
+`data/market_data/akshare_daily_2024.csv` 是一次已完成的 2024 年下载，
+可以直接作为回放输入。
+
 网络下载只发生在该脚本中。生产、测试和复盘环境可以完全离线，只提交或
 挂载生成的 CSV/JSONL 文件。
 
