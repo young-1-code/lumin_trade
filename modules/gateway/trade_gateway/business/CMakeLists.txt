@@ -1,0 +1,14 @@
+# 交易网关业务内核(第一阶段): 领域模型/订单状态机/MockAdapter/Redis 状态镜像/基础风控。
+# 本目录是 trade_gateway 进程的业务层，通道平面(帧收发/进程壳)在上一级，
+# 与通道的桥接属后续计划；这里保持可独立编译、可独立测试的静态库。
+# 不再自带 project()/enable_testing()——构建与测试统一由 modules/gateway 顶层编排，
+# 避免嵌套工程重置 C++ 标准并把测试目标混进子目录。
+add_library(lumin_trade_core STATIC
+  src/adapter/adapter.cpp
+  src/risk/risk.cpp
+  src/state/state.cpp
+  src/core/core.cpp
+)
+target_include_directories(lumin_trade_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(lumin_trade_core PUBLIC lumin::redis_cache)
+target_compile_options(lumin_trade_core PRIVATE -Wall -Wextra -Wpedantic)

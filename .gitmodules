@@ -1,6 +1,6 @@
-[submodule "source/comm_base/byte_channel"]
-	path = source/comm_base/byte_channel
+[submodule "modules/comm_base/byte_channel"]
+	path = modules/comm_base/byte_channel
 	url = https://github.com/young-1-code/byte_channel.git
-[submodule "source/comm_base/flux-log"]
-	path = source/comm_base/flux-log
+[submodule "modules/comm_base/flux-log"]
+	path = modules/comm_base/flux-log
 	url = https://github.com/young-1-code/flux-log.git

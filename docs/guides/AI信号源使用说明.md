@@ -2,7 +2,7 @@
 
 ## 1. 文档范围
 
-本文说明 `source/ai_signal` 的代码结构、调用方式和模型接入约定。系统对应《AI模型信号源架构设计》中的两个独立信号源：
+本文说明 `modules/ai_signal` 的代码结构、调用方式和模型接入约定。系统对应《AI模型信号源架构设计》中的两个独立信号源：
 
 - `cross_selection`：多标的截面选股预测，对应 `cross`。
 - `single_timing`：单标的时序择时预测，对应 `timing`。
@@ -12,7 +12,7 @@
 ## 2. 目录结构
 
 ```text
-source/ai_signal/
+modules/ai_signal/
 ├── cross_selection/
 │   ├── contracts.py       # 选股通道的数据契约
 │   ├── features.py        # tick 特征和 1 分钟 bar 聚合
@@ -35,24 +35,24 @@ source/ai_signal/
     └── tests/              # 单票通道测试
 ```
 
-根目录 `source/ai_signal` 只作为 Python 命名空间，不放置共享业务实现。
+根目录 `modules/ai_signal` 只作为 Python 命名空间，不放置共享业务实现。
 
 ## 3. 环境与测试
 
 项目当前核心链路只依赖 Python 标准库。使用仓库根目录执行：
 
 ```bash
-PYTHONPATH=source python3 -m unittest discover \
-  -s source/ai_signal/cross_selection/tests -v
+PYTHONPATH=modules python3 -m unittest discover \
+  -s modules/ai_signal/cross_selection/tests -v
 
-PYTHONPATH=source python3 -m unittest discover \
-  -s source/ai_signal/single_timing/tests -v
+PYTHONPATH=modules python3 -m unittest discover \
+  -s modules/ai_signal/single_timing/tests -v
 ```
 
 也可以检查全部 Python 文件语法：
 
 ```bash
-python3 -m compileall -q source/ai_signal
+python3 -m compileall -q modules/ai_signal
 ```
 
 TDX 数据获取额外需要 `pytdx`：
@@ -84,14 +84,14 @@ TDX / CSV / 其他行情源
 `category=4` 获取日线；TDX 服务支持时可以使用 `category=7` 获取 1 分钟线。
 
 ```bash
-PYTHONPATH=source python3 -m ai_signal.cross_selection.data.fetch_tdx \
+PYTHONPATH=modules python3 -m ai_signal.cross_selection.data.fetch_tdx \
   --codes 000001 600000 --count 800 --output /tmp/cross_bars.csv
 ```
 
 ### 4.2 训练选股基线
 
 ```bash
-PYTHONPATH=source python3 -m ai_signal.cross_selection.train \
+PYTHONPATH=modules python3 -m ai_signal.cross_selection.train \
   --input /tmp/cross_bars.csv --output /tmp/cross_model.json
 ```
 
@@ -100,10 +100,10 @@ PYTHONPATH=source python3 -m ai_signal.cross_selection.train \
 ### 4.3 获取单票数据并训练
 
 ```bash
-PYTHONPATH=source python3 -m ai_signal.single_timing.data.fetch_tdx \
+PYTHONPATH=modules python3 -m ai_signal.single_timing.data.fetch_tdx \
   --codes 000001 --count 800 --output /tmp/timing_bars.csv
 
-PYTHONPATH=source python3 -m ai_signal.single_timing.train \
+PYTHONPATH=modules python3 -m ai_signal.single_timing.train \
   --input /tmp/timing_bars.csv --output /tmp/timing_model.json
 ```
 

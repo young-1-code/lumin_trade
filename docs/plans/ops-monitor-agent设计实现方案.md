@@ -100,7 +100,7 @@ flowchart LR
 第一版以 Python 服务部署，进程名为 `lumin-ops-monitor-agent`。它位于管控面，不进入交易热路径，重点是交易日调度、只读查询、规则编排、证据处理和管理端通信。数据源连接器通过接口隔离，后续可在不改规则和 Agent 编排的情况下拆为独立的 `ops-query-gateway`。
 
 ```text
-source/ops/monitor_agent/
+modules/ops/monitor_agent/
 ├── ops_monitor_agent/server.py       # HTTP 入口、健康检查、内部只读 API
 ├── ops_monitor_agent/agent.py        # 检查编排、outbox、诊断钩子
 ├── ops_monitor_agent/scheduler.py    # 交易日历、时段和检查调度
@@ -117,7 +117,7 @@ source/ops/monitor_agent/
 
 当前 LLM 接入使用 OpenAI 兼容的 `POST /v1/chat/completions`，由 `ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`、`ANTHROPIC_AUTH_TOKEN` 配置，`OPS_AGENT_ENABLE_AI=true` 才启用。Provider 只提交脱敏后的 Incident 和事件证据，固定 `Bearer` 鉴权，并将 `action_taken` 强制为 `false`。
 
-生产实现和后续功能统一使用 `source/ops/monitor_agent`。它直接复用 `admin-backend` 的 `/internal/ops/*` 协议，管理端前后端不需要感知 Agent 的语言实现。
+生产实现和后续功能统一使用 `modules/ops/monitor_agent`。它直接复用 `admin-backend` 的 `/internal/ops/*` 协议，管理端前后端不需要感知 Agent 的语言实现。
 
 ### 3.2 调度和诊断分成两个循环
 
@@ -581,9 +581,9 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 - `product/architecture/通信数据结构设计.md` 中的 heartbeat、seq、boot_id、RESYNC、`MdStatus`、`MdSignal` 是监控规则的事实来源；不新增热路径消息类型。
 - `product/portal/运维管理后台系统.md` 的运行监控、告警中心和审计查询由 `admin-backend` 对接本组件；浏览器不直接访问 Agent。
 - `admin-backend` 与 Agent 通过内网 mTLS API 双向通信：Agent 推送事件/诊断，admin-backend API 查询详情并转发人工认领/关闭请求。
-- `source/portal/backend/admin-backend` 当前的监控数据和告警是内存实现，接入本组件时改为通过 Agent 内部 API 获取监控数据，并保留现有权限和审计边界；不直接连接 Agent 的数据源。
-- `source/ai_signal/*/health.py` 的模型 smoke check 可作为模型健康数据源，但需要补充运行时推理延迟、信号新鲜度和断供指标。
-- `source/gateway` 的查询网关只读副本、fanout 和 RESYNC 状态应通过异步观测或监控视图暴露给本组件，不改变通道消费关系。
+- `modules/portal/backend/admin-backend` 当前的监控数据和告警是内存实现，接入本组件时改为通过 Agent 内部 API 获取监控数据，并保留现有权限和审计边界；不直接连接 Agent 的数据源。
+- `modules/ai_signal/*/health.py` 的模型 smoke check 可作为模型健康数据源，但需要补充运行时推理延迟、信号新鲜度和断供指标。
+- `modules/gateway` 的查询网关只读副本、fanout 和 RESYNC 状态应通过异步观测或监控视图暴露给本组件，不改变通道消费关系。
 
 ## 13. 评审结论需要确认的事项
 

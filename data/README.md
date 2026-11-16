@@ -22,12 +22,12 @@
 离线样本由 `generate_offline_dataset.py` 使用标准库确定性生成，数据来源
 标记为 `synthetic offline fixture`，不代表真实市场价格。没有安装 AkShare
 或无法访问网络时，可先用
-`source/market_data/tools/fetch_akshare.py` 下载真实日线，再按需要补充盘口
+`modules/market_data/tools/fetch_akshare.py` 下载真实日线，再按需要补充盘口
 或替换回放文件：
 
 ```bash
 python3 data/generate_offline_dataset.py
-python3 source/market_data/tools/fetch_akshare.py \
+python3 modules/market_data/tools/fetch_akshare.py \
   --codes 600519 000001 300750 601318 \
   --start-date 20240101 --end-date 20240131 \
   --output data/market_data/akshare_daily.csv

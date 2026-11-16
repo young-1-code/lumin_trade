@@ -1,12 +1,12 @@
-# gateway 双进程通道平面骨架（source/gateway）Implementation Plan
+# gateway 双进程通道平面骨架（modules/gateway）Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 建成 `source/gateway/{trade_gateway,query_gateway}` 双进程的**通道平面骨架**：通道创建/陈旧 shm 恢复/订阅重试、统一帧收发、心跳与 3s 静默、boot_id 变化重订阅、fanout 线级投影、RESYNC 标记、query_gateway 只读副本——《通信数据结构设计》§2.5 恢复协议与《交易系统设计框架》V1.3 双网关拓扑的可运行落点。
+**Goal:** 建成 `modules/gateway/{trade_gateway,query_gateway}` 双进程的**通道平面骨架**：通道创建/陈旧 shm 恢复/订阅重试、统一帧收发、心跳与 3s 静默、boot_id 变化重订阅、fanout 线级投影、RESYNC 标记、query_gateway 只读副本——《通信数据结构设计》§2.5 恢复协议与《交易系统设计框架》V1.3 双网关拓扑的可运行落点。
 
-**Architecture:** header-only 公共库 `lumin_gw_common`（include 根 = `source/`，头文件 `gateway/common/*.h`）+ 两个可执行进程（`lumin-trade-gw` / `lumin-query-gw`）。App 类持有全部逻辑、main 只做接线与信号处理，测试以 Thread 模式直接驱动 App 的 `step()`。业务逻辑（风控闸/账本/Redis 状态镜像/gRPC）**全部不在本计划**——骨架只交付通道协议与进程壳，业务留接口钩子。
+**Architecture:** header-only 公共库 `lumin_gw_common`（include 根 = `src/`，头文件 `gateway/common/*.h`）+ 两个可执行进程（`lumin-trade-gw` / `lumin-query-gw`）。App 类持有全部逻辑、main 只做接线与信号处理，测试以 Thread 模式直接驱动 App 的 `step()`。业务逻辑（风控闸/账本/Redis 状态镜像/gRPC）**全部不在本计划**——骨架只交付通道协议与进程壳，业务留接口钩子。
 
-**Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，只读依赖）、`source/comm_base/comm`（已交付的 lumin::comm/lumin::wire/lumin::codec）。
+**Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，只读依赖）、`modules/comm_base/comm`（已交付的 lumin::comm/lumin::wire/lumin::codec）。
 
 **Spec:** `product/architecture/通信数据结构设计.md` V0.9（锚文档：§2.2 帧/心跳/seq、§2.4 通道清单、§2.5 生命周期与恢复协议、§3.1/§3.2 消息、§8 错误码）+ `product/architecture/交易系统设计框架.md` V1.3（§1.1 拆分注、§2.1/§2.2 模块职责、§5.3 启动序列）。编码规范：`docs/standards/C与C++编码规范.md`。
 
@@ -16,9 +16,9 @@
 - **帧编解码一律复用 `comm/wire/msg_header.h`（make_header/finalize_crc32/encode_frame/decode_frame/seq_gap），禁止重新实现帧逻辑**；消息结构复用 `comm/wire/engine_gateway_msgs.h` / `md_msgs.h`
 - 本地节奏（心跳间隔/静默判定/重试周期）用 `CLOCK_MONOTONIC`（byte_channel `channel_comm.h` 的 `get_ns_monotonic()`，锚文档 §1.3：monotonic 不上传输、仅进程内计时）；帧内 `ts_ns` 用 `codec::epoch_ns_now()`
 - 命名空间 `lumin::gw`；类型大驼峰、函数/变量 snake_case、常量 `k` 前缀、`enum class`；注释中文写 why（标注锚文档节号）；`#pragma once`；include 三段式（系统库/项目内排序，同 comm 模块风格）
-- 不修改 `source/comm_base/**`（byte_channel，含符号链接指向的主检出）、`source/comm_base/comm/**`（已定版契约）、`product/**`、`docs/**`（本计划文件除外）
+- 不修改 `modules/comm_base/**`（byte_channel，含符号链接指向的主检出）、`modules/comm_base/comm/**`（已定版契约）、`product/**`、`docs/**`（本计划文件除外）
 - 时间参数可注入：默认值 = 锚文档值（心跳 1000ms / 静默 3000ms / push 超时 200ms / 订阅重试 100ms），测试注入小值加速；Config 结构统一承载
-- 提交前 `clang-format -i` 改动文件并重编译复验；沙盒注意：Bash 命令中路径用 `./source/...` 形式（裸 `source` 开头会被 hook 拦）
+- 提交前 `clang-format -i` 改动文件并重编译复验；沙盒注意：Bash 命令中路径用 `./src/...` 形式（裸 `source` 开头会被 hook 拦）
 
 ## 已定裁决（不再开放设计）
 
@@ -43,15 +43,15 @@
 ### Task 1: gateway 树骨架 + CMake + topics/boot 常量
 
 **Files:**
-- Create: `source/gateway/CMakeLists.txt`
-- Create: `source/gateway/common/topics.h`
-- Create: `source/gateway/common/boot.h`
-- Test: `source/gateway/tests/CMakeLists.txt`、`source/gateway/tests/test_gateway_skeleton.cc`
+- Create: `modules/gateway/CMakeLists.txt`
+- Create: `modules/gateway/common/topics.h`
+- Create: `modules/gateway/common/boot.h`
+- Test: `modules/gateway/tests/CMakeLists.txt`、`modules/gateway/tests/test_gateway_skeleton.cc`
 
 **Interfaces:**
 - Consumes: `lumin::comm`（add_subdirectory 引入，`LUMIN_COMM_BUILD_TESTS=OFF`）；byte_channel 头（include 路径 `../../comm_base/byte_channel/core/ipc` 与 `../../comm_base/byte_channel/core`，channel_comm.h 在 core/ 下）
 - Produces:
-  - CMake 工程 `lumin_gateway`：C++17 + 三告警旗；`set(LUMIN_COMM_BUILD_TESTS OFF)` 后 `add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm lumin_comm)`；INTERFACE 库 `lumin_gw_common` + ALIAS `lumin::gw`（include 根 = `source/`，即 `${CMAKE_CURRENT_SOURCE_DIR}/..`）；选项 `LUMIN_GATEWAY_BUILD_TESTS`（默认 ON）→ `enable_testing()` + `add_subdirectory(tests)`
+  - CMake 工程 `lumin_gateway`：C++17 + 三告警旗；`set(LUMIN_COMM_BUILD_TESTS OFF)` 后 `add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm lumin_comm)`；INTERFACE 库 `lumin_gw_common` + ALIAS `lumin::gw`（include 根 = `src/`，即 `${CMAKE_CURRENT_SOURCE_DIR}/..`）；选项 `LUMIN_GATEWAY_BUILD_TESTS`（默认 ON）→ `enable_testing()` + `add_subdirectory(tests)`
   - `lumin::gw::inline constexpr const char* kTopicEngEvt = "lumin.eng.evt"; kTopicGwReports = "lumin.gw.reports"; kTopicGwFanout = "lumin.gw.fanout"; kTopicMdSnapshot = "lumin.md.snapshot"; kTopicMdSignal = "lumin.md.signal";`（锚 §2.4）
   - 容量常量：`kCapEngEvt = 1<<21, kCapGwReports = 1<<21, kCapGwFanout = 1<<21, kCapMdSnapshot = 1<<22, kCapMdSignal = 1<<20;`；`kMaxFrameBody = 276;`（当前最大体 MdL1Snapshot）
   - `lumin::gw::uint64_t generate_boot_id();`（`codec::epoch_ns_now()`，进程本次启动时刻；boot.h，含 why 注释：锚 §2.2 心跳 boot_id 语义）
@@ -62,7 +62,7 @@ test_gateway_skeleton.cc：断言 5 个 topic 字符串与容量常量等于锚 
 
 - [ ] **Step 2: 配置构建验证失败**
 
-Run: `cmake -S ./source/gateway -B ./source/gateway/build && cmake --build ./source/gateway/build`
+Run: `cmake -S ./modules/gateway -B ./modules/gateway/build && cmake --build ./modules/gateway/build`
 Expected: FAIL（topics.h/boot.h 不存在，编译错误）
 
 - [ ] **Step 3: 实现 CMakeLists + 两个头**
@@ -71,21 +71,21 @@ topics.h/boot.h 全 `inline constexpr`，注释标锚节号；tests/CMakeLists.t
 
 - [ ] **Step 4: 构建并通过**
 
-Run: `cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build --output-on-failure`
+Run: `cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build --output-on-failure`
 Expected: PASS
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add ./source/gateway
+git add ./modules/gateway
 git commit -m "feat: scaffold gateway tree with topics and boot id"
 ```
 
 ### Task 2: common/frame_publisher.h（create_or_recover + 帧推送 + 心跳 + 超时）
 
 **Files:**
-- Create: `source/gateway/common/frame_publisher.h`
-- Test: `source/gateway/tests/test_frame_publisher.cc`
+- Create: `modules/gateway/common/frame_publisher.h`
+- Test: `modules/gateway/tests/test_frame_publisher.cc`
 
 **Interfaces:**
 - Consumes: `wire::make_header/finalize_crc32/encode_frame`（五参出参签名）、`codec::epoch_ns_now`、byte_channel `Pulisher`/`SpscPublisher`（`create(int, const std::string&, const MemoryType&)`、`try_push(const char*, int)`、`shared_memory()`）、`channel_status::*`、`mem_region.hpp` 的 `make_shared_path`/`DEFAULT_SHARED_MEMORY_PREFIX`（unlink 陈旧路径用）
@@ -103,7 +103,7 @@ Thread 模式（`SpscPublisher`）：create → push 两帧 seq 依次 1/2 → �
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build -R frame_publisher`
+Run: `cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build -R frame_publisher`
 Expected: FAIL（头不存在）
 
 - [ ] **Step 3: 实现头文件**
@@ -117,15 +117,15 @@ Run: 同 Step 2。Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add ./source/gateway/common/frame_publisher.h ./source/gateway/tests
+git add ./modules/gateway/common/frame_publisher.h ./modules/gateway/tests
 git commit -m "feat: add frame publisher with stale-shm recovery and heartbeat"
 ```
 
 ### Task 3: common/frame_subscriber.h（订阅重试 + 两段式取帧 + seq/boot/静默跟踪）
 
 **Files:**
-- Create: `source/gateway/common/frame_subscriber.h`
-- Test: `source/gateway/tests/test_frame_subscriber.cc`
+- Create: `modules/gateway/common/frame_subscriber.h`
+- Test: `modules/gateway/tests/test_frame_subscriber.cc`
 
 **Interfaces:**
 - Consumes: `wire::decode_frame`（0/51003/51004）、`wire::seq_gap`、`wire::HeartbeatBody`、byte_channel 订阅端 API（`subscribe(const std::string&)`、`subscribe(void*)`、`try_pop(char*, int)`、`try_pop_lock(int)`/`pop_unlock()`、`unsubscribe()`、`enable_pop_lock_mode(int)`）
@@ -143,7 +143,7 @@ Thread 模式配对 `SpscPublisher`：①三帧往返（heartbeat/ChildOrderMsg 
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build -R frame_subscriber`
+Run: `cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build -R frame_subscriber`
 Expected: FAIL
 
 - [ ] **Step 3: 实现头文件**
@@ -157,15 +157,15 @@ Run: 同 Step 2。Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add ./source/gateway/common/frame_subscriber.h ./source/gateway/tests
+git add ./modules/gateway/common/frame_subscriber.h ./modules/gateway/tests
 git commit -m "feat: add frame subscriber with retry, seq/boot tracking and silence alarm"
 ```
 
 ### Task 4: trade_gateway App（三通道接线 + fanout 投影 + RESYNC 触发）
 
 **Files:**
-- Create: `source/gateway/trade_gateway/trade_gw_app.h`
-- Test: `source/gateway/tests/test_trade_gw_app.cc`
+- Create: `modules/gateway/trade_gateway/trade_gw_app.h`
+- Test: `modules/gateway/tests/test_trade_gw_app.cc`
 
 **Interfaces:**
 - Consumes: Task 2/3 的 FramePublisher/FrameSubscriber、`comm::MsgType`（kParentState=0x0105/kProgressSnapshot=0x0106/kT0Event=0x0107/kResyncBegin=0x0206/kResyncEnd=0x0207）、`comm::kSrcGateway=0/kSrcEngine=1`、`wire::ResyncMark`、`topics.h` 常量
@@ -184,7 +184,7 @@ Thread 模式：init → attach 模拟引擎生产者 → 推 0x0105 ParentState
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build -R trade_gw`
+Run: `cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build -R trade_gw`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -198,16 +198,16 @@ Run: 同 Step 2。Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add ./source/gateway/trade_gateway ./source/gateway/tests
+git add ./modules/gateway/trade_gateway ./modules/gateway/tests
 git commit -m "feat: add trade_gateway app with fanout projection and resync trigger"
 ```
 
 ### Task 5: query_gateway 副本 + App
 
 **Files:**
-- Create: `source/gateway/query_gateway/replica_store.h`
-- Create: `source/gateway/query_gateway/query_gw_app.h`
-- Test: `source/gateway/tests/test_replica_query_app.cc`
+- Create: `modules/gateway/query_gateway/replica_store.h`
+- Create: `modules/gateway/query_gateway/query_gw_app.h`
+- Test: `modules/gateway/tests/test_replica_query_app.cc`
 
 **Interfaces:**
 - Consumes: Task 3 FrameSubscriber、`wire::ParentStateMsg/ProgressSnapshotMsg/T0EventMsg/ExecutionReport/ResyncMark`、`comm::MsgType`（kResyncBegin/kResyncEnd）
@@ -222,7 +222,7 @@ Thread 模式：trade 侧直接用 `Pulisher` 手推 fanout 帧（绕过 TradeGw
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build -R query_gw`
+Run: `cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build -R query_gw`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -236,22 +236,22 @@ Run: 同 Step 2。Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add ./source/gateway/query_gateway ./source/gateway/tests
+git add ./modules/gateway/query_gateway ./modules/gateway/tests
 git commit -m "feat: add query_gateway replica store and app"
 ```
 
 ### Task 6: 两个进程 main + 可执行目标 + README
 
 **Files:**
-- Create: `source/gateway/trade_gateway/main.cpp`
-- Create: `source/gateway/query_gateway/main.cpp`
-- Create: `source/gateway/README.md`
-- Modify: `source/gateway/CMakeLists.txt`（两个 add_executable + 各自 `--self-check` 冒烟注册）
+- Create: `modules/gateway/trade_gateway/main.cpp`
+- Create: `modules/gateway/query_gateway/main.cpp`
+- Create: `modules/gateway/README.md`
+- Modify: `modules/gateway/CMakeLists.txt`（两个 add_executable + 各自 `--self-check` 冒烟注册）
 
 **Interfaces:**
 - Consumes: Task 4/5 的 App 类；`std::atomic<bool>` + `signal(SIGINT/SIGTERM)`
 - Produces: 可执行文件 `lumin-trade-gw` / `lumin-query-gw`（运维文档命名口径）；main 流程：`--help` 打印 topic/参数并退出 0；`--self-check`：`init(Shared, topic_suffix="--pid-<pid>")` + `step` ×N + 正常退出（add_test 冒烟）；默认模式：固定 topic（锚 §2.4，无后缀）+ 无限循环 `step(get_ns_monotonic())` + `sleep_for(1ms)`，SIGINT/SIGTERM → 优雅停（日志留痕退出）；启动序列注释对齐框架 §5.3（trade 在行情网关后、query 在 trade 后——main 内不实现跨进程等待，注释说明依赖 subscribe_retry）；日志用 `std::fprintf(stderr, ...)` 带 epoch 时间戳（骨架不引日志库）
-- README.md：gateway 树定位（双进程拆分，指向框架 §1.2/锚 §1.1）、目录结构、构建命令（`cmake -S source/gateway -B source/gateway/build && ...`）、通道接线表（哪个进程建/订哪个 topic）、骨架边界（业务钩子清单 + 后续计划指向）
+- README.md：gateway 树定位（双进程拆分，指向框架 §1.2/锚 §1.1）、目录结构、构建命令（`cmake -S modules/gateway -B modules/gateway/build && ...`）、通道接线表（哪个进程建/订哪个 topic）、骨架边界（业务钩子清单 + 后续计划指向）
 
 - [ ] **Step 1: 实现 main ×2 + CMake 目标 + README**
 
@@ -259,21 +259,21 @@ git commit -m "feat: add query_gateway replica store and app"
 
 - [ ] **Step 2: 构建并跑冒烟**
 
-Run: `cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build --output-on-failure`
+Run: `cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build --output-on-failure`
 Expected: 全部 PASS（含新 self-check×2 与既有测试）
 
 - [ ] **Step 3: Commit**
 
 ```bash
-git add ./source/gateway
+git add ./modules/gateway
 git commit -m "feat: add trade/query gateway process mains and smoke checks"
 ```
 
 ### Task 7: 双进程端到端集成测试（Thread 模式全链路）
 
 **Files:**
-- Create: `source/gateway/tests/test_e2e_dual_gateway.cc`
-- Modify: `source/gateway/tests/CMakeLists.txt`（注册）
+- Create: `modules/gateway/tests/test_e2e_dual_gateway.cc`
+- Modify: `modules/gateway/tests/CMakeLists.txt`（注册）
 
 **Interfaces:**
 - Consumes: TradeGwApp/QueryGwApp 全部观测口；模拟引擎 = `SpscPublisher`（eng.evt）+ `SpscSubscriber`（reports，用 `TradeGwApp::reports_shm()` attach）；模拟行情 = `Pulisher`（md.snapshot）
@@ -290,18 +290,18 @@ git commit -m "feat: add trade/query gateway process mains and smoke checks"
 
 - [ ] **Step 2: 运行验证**
 
-Run: `cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build -R e2e --output-on-failure`
+Run: `cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build -R e2e --output-on-failure`
 Expected: PASS
 
 - [ ] **Step 3: 全量回归 + clang-format**
 
-Run: `clang-format -i ./source/gateway/common/*.h ./source/gateway/trade_gateway/*.h ./source/gateway/query_gateway/*.h ./source/gateway/tests/*.cc ./source/gateway/trade_gateway/main.cpp ./source/gateway/query_gateway/main.cpp && cmake --build ./source/gateway/build && ctest --test-dir ./source/gateway/build --output-on-failure`
+Run: `clang-format -i ./modules/gateway/common/*.h ./modules/gateway/trade_gateway/*.h ./modules/gateway/query_gateway/*.h ./modules/gateway/tests/*.cc ./modules/gateway/trade_gateway/main.cpp ./modules/gateway/query_gateway/main.cpp && cmake --build ./modules/gateway/build && ctest --test-dir ./modules/gateway/build --output-on-failure`
 Expected: 全部 PASS（含 comm 模块口径的 format 后零回归）
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add ./source/gateway
+git add ./modules/gateway
 git commit -m "feat: add dual-gateway end-to-end integration test"
 ```
 

@@ -27,7 +27,7 @@ product/
 | 文档 | 内容 |
 |---|---|
 | [交易系统设计框架](architecture/交易系统设计框架.md) | 四 C++ 进程 + 周边服务；trade_gateway / query_gateway 双进程 |
-| [通信数据结构设计](architecture/通信数据结构设计.md) | 帧格式、msg_type、标识符、gRPC/配置 KV。`source/comm_base/comm` 是它的可编译投影，冲突时改代码 |
+| [通信数据结构设计](architecture/通信数据结构设计.md) | 帧格式、msg_type、标识符、gRPC/配置 KV。`modules/comm_base/comm` 是它的可编译投影，冲突时改代码 |
 | [策略架构设计](architecture/策略架构设计.md) | 策略族、做 T 执行器与网格、拆单算法、执行质量 |
 | [AI模型信号源架构设计](architecture/AI模型信号源架构设计.md) | `cross` 截面选股与 `timing` 单票择时，两套运行时隔离 |
 

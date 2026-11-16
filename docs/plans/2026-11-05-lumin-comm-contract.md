@@ -1,10 +1,10 @@
-# lumin 通信契约模块（source/comm_base/comm）Implementation Plan
+# lumin 通信契约模块（modules/comm_base/comm）Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 按《通信数据结构设计》V0.9 §9 建立 `source/comm_base/comm/`——全链路消息契约的代码单一事实源（统一帧头、热路径 POD 消息、标识符登记表、定点/signal_id 编解码，含冻结与往返测试）。
+**Goal:** 按《通信数据结构设计》V0.9 §9 建立 `modules/comm_base/comm/`——全链路消息契约的代码单一事实源（统一帧头、热路径 POD 消息、标识符登记表、定点/signal_id 编解码，含冻结与往返测试）。
 
-**Architecture:** header-only 模块（结构全是 POD + inline 工具函数），CMake INTERFACE 目标 `lumin_comm`，三个核心进程后续以 `-Isource/comm_base` 共享。帧协议建于 byte_channel 之上，**不改 byte_channel 库**。命名空间 `lumin::comm`（登记表/错误码）/ `lumin::wire`（帧+消息）/ `lumin::codec`（编解码工具）。
+**Architecture:** header-only 模块（结构全是 POD + inline 工具函数），CMake INTERFACE 目标 `lumin_comm`，三个核心进程后续以 `-Imodules/comm_base` 共享。帧协议建于 byte_channel 之上，**不改 byte_channel 库**。命名空间 `lumin::comm`（登记表/错误码）/ `lumin::wire`（帧+消息）/ `lumin::codec`（编解码工具）。
 
 **Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，进程内 Thread 模式做集成测试）、Python3（codec 对拍，无第三方依赖）。
 
@@ -19,7 +19,7 @@
 - 常量：magic `0x4C554D31`、帧版本 `1`、flags bit0=crc32 有效；错误码 51001–51006（Spec §8）
 - 注释中文写 why；类型大驼峰、函数/变量 snake_case、常量 `k` 前缀、`enum class`、include 三段式（编码规范 §1/§2）
 - 提交前对所有改动文件执行 `clang-format -i`（仓库根 `.clang-format`）
-- 不修改 `source/comm_base/byte_channel/**` 与 `product/**`
+- 不修改 `modules/comm_base/byte_channel/**` 与 `product/**`
 
 ## Review Focus
 
@@ -34,13 +34,13 @@
 ### Task 1: 模块骨架 + CMake + pod_check.h
 
 **Files:**
-- Create: `source/comm_base/comm/CMakeLists.txt`
-- Create: `source/comm_base/comm/.gitignore`（`build/`）
-- Create: `source/comm_base/comm/wire/pod_check.h`
-- Test: `source/comm_base/comm/tests/test_pod_check.cc`
+- Create: `modules/comm_base/comm/CMakeLists.txt`
+- Create: `modules/comm_base/comm/.gitignore`（`build/`）
+- Create: `modules/comm_base/comm/wire/pod_check.h`
+- Test: `modules/comm_base/comm/tests/test_pod_check.cc`
 
 **Interfaces:**
-- Produces: 宏 `LUMIN_POD_CHECK(T, SIZE)`（`lumin::wire` 无关，全局宏）——三条 static_assert：trivially copyable、standard layout、`sizeof(T)==SIZE`；CMake 目标 `lumin_comm`（INTERFACE，include 根 = `source/comm_base`，头文件以 `"comm/xxx.h"` 引用）；测试选项 `LUMIN_COMM_BUILD_TESTS`（默认 ON）
+- Produces: 宏 `LUMIN_POD_CHECK(T, SIZE)`（`lumin::wire` 无关，全局宏）——三条 static_assert：trivially copyable、standard layout、`sizeof(T)==SIZE`；CMake 目标 `lumin_comm`（INTERFACE，include 根 = `modules/comm_base`，头文件以 `"comm/xxx.h"` 引用）；测试选项 `LUMIN_COMM_BUILD_TESTS`（默认 ON）
 
 - [ ] **Step 1: 写 CMakeLists 与失败测试**
 
@@ -50,7 +50,7 @@ test_pod_check.cc：定义样例 `struct Sample { uint32_t a; uint64_t b; }`（p
 
 - [ ] **Step 2: 配置构建验证失败**
 
-Run: `cmake -S source/comm_base/comm -B source/comm_base/comm/build && cmake --build source/comm_base/comm/build`
+Run: `cmake -S modules/comm_base/comm -B modules/comm_base/comm/build && cmake --build modules/comm_base/comm/build`
 Expected: FAIL（`wire/pod_check.h` 不存在，编译错误）
 
 - [ ] **Step 3: 实现 `wire/pod_check.h`**
@@ -59,21 +59,21 @@ Expected: FAIL（`wire/pod_check.h` 不存在，编译错误）
 
 - [ ] **Step 4: 构建并通过**
 
-Run: `cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build --output-on-failure`
+Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build --output-on-failure`
 Expected: PASS（test_pod_check）
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add source/comm_base/comm
+git add modules/comm_base/comm
 git commit -m "feat: scaffold lumin comm contract module with POD check"
 ```
 
 ### Task 2: id_registry.h（msg_type 分配表 / 错误码 / 标识符位布局 / 参数键）
 
 **Files:**
-- Create: `source/comm_base/comm/id_registry.h`
-- Test: `source/comm_base/comm/tests/test_id_registry.cc`
+- Create: `modules/comm_base/comm/id_registry.h`
+- Test: `modules/comm_base/comm/tests/test_id_registry.cc`
 
 **Interfaces:**
 - Consumes: Task 1 的 CMake 骨架
@@ -97,7 +97,7 @@ git commit -m "feat: scaffold lumin comm contract module with POD check"
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build -R id_registry`
+Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build -R id_registry`
 Expected: FAIL（头文件不存在）
 
 - [ ] **Step 3: 实现 `id_registry.h`**
@@ -111,19 +111,19 @@ Run: 同 Step 2。Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add source/comm_base/comm/id_registry.h source/comm_base/comm/tests
+git add modules/comm_base/comm/id_registry.h modules/comm_base/comm/tests
 git commit -m "feat: add identifier registry (msg_type, error codes, id bit layout, param keys)"
 ```
 
 ### Task 3: codec/（定点 / symbol / signal_id / 时间）+ Python 对拍
 
 **Files:**
-- Create: `source/comm_base/comm/codec/time.h`
-- Create: `source/comm_base/comm/codec/fixed_point.h`
-- Create: `source/comm_base/comm/codec/symbol.h`
-- Create: `source/comm_base/comm/codec/signal_id.h`
-- Create: `source/comm_base/comm/codec/lumin_codec.py`
-- Test: `source/comm_base/comm/tests/test_codec.cc`、`source/comm_base/comm/tests/codec_parity.py`
+- Create: `modules/comm_base/comm/codec/time.h`
+- Create: `modules/comm_base/comm/codec/fixed_point.h`
+- Create: `modules/comm_base/comm/codec/symbol.h`
+- Create: `modules/comm_base/comm/codec/signal_id.h`
+- Create: `modules/comm_base/comm/codec/lumin_codec.py`
+- Test: `modules/comm_base/comm/tests/test_codec.cc`、`modules/comm_base/comm/tests/codec_parity.py`
 
 **Interfaces:**
 - Consumes: Task 1 CMake；Task 2 无依赖（codec 不含登记表）
@@ -141,7 +141,7 @@ git commit -m "feat: add identifier registry (msg_type, error codes, id bit layo
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build -R codec`
+Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build -R codec`
 Expected: FAIL（头文件不存在）
 
 - [ ] **Step 3: 实现四个头 + lumin_codec.py**
@@ -156,21 +156,21 @@ Run: 同 Step 2。Expected: PASS
 
 `codec_parity.py`：`subprocess` 运行 `test_codec --dump` 与 `python3 codec/lumin_codec.py --dump`，逐行比对完全相等，差异非零退出。CMake `add_test(NAME codec_parity COMMAND python3 ...)`（`find_package(Python3 COMPONENTS Interpreter)` 找不到则跳过注册并 `message(WARNING)`）。
 
-Run: `ctest --test-dir source/comm_base/comm/build -R parity`
+Run: `ctest --test-dir modules/comm_base/comm/build -R parity`
 Expected: PASS（两语言输出逐字符一致）
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add source/comm_base/comm/codec source/comm_base/comm/tests
+git add modules/comm_base/comm/codec modules/comm_base/comm/tests
 git commit -m "feat: add codec (fixed-point, symbol, signal_id, epoch time) with python parity"
 ```
 
 ### Task 4: wire/msg_header.h（帧头 + 编解码 + CRC32 + 心跳）
 
 **Files:**
-- Create: `source/comm_base/comm/wire/msg_header.h`
-- Test: `source/comm_base/comm/tests/test_frame.cc`
+- Create: `modules/comm_base/comm/wire/msg_header.h`
+- Test: `modules/comm_base/comm/tests/test_frame.cc`
 
 **Interfaces:**
 - Consumes: `comm/id_registry.h`（MsgType/错误码）、`comm/codec/time.h`
@@ -192,7 +192,7 @@ git commit -m "feat: add codec (fixed-point, symbol, signal_id, epoch time) with
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build -R frame`
+Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build -R frame`
 Expected: FAIL
 
 - [ ] **Step 3: 实现 `wire/msg_header.h`**
@@ -206,15 +206,15 @@ Run: 同 Step 2。Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add source/comm_base/comm/wire/msg_header.h source/comm_base/comm/tests
+git add modules/comm_base/comm/wire/msg_header.h modules/comm_base/comm/tests
 git commit -m "feat: add unified frame header with crc32 and encode/decode"
 ```
 
 ### Task 5: wire/engine_gateway_msgs.h（§3.1/§3.2 全部 13 个结构）
 
 **Files:**
-- Create: `source/comm_base/comm/wire/engine_gateway_msgs.h`
-- Test: `source/comm_base/comm/tests/test_engine_gateway_msgs.cc`
+- Create: `modules/comm_base/comm/wire/engine_gateway_msgs.h`
+- Test: `modules/comm_base/comm/tests/test_engine_gateway_msgs.cc`
 
 **Interfaces:**
 - Consumes: `wire/pod_check.h`
@@ -226,7 +226,7 @@ sizeof 断言 13 个尺寸（与编译期互为冗余，防有人删 static_asse
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build -R engine_gateway`
+Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build -R engine_gateway`
 Expected: FAIL
 
 - [ ] **Step 3: 实现 `wire/engine_gateway_msgs.h`**
@@ -240,15 +240,15 @@ Run: 同 Step 2。Expected: PASS（**若 static_assert 失败，说明抄录与 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add source/comm_base/comm/wire/engine_gateway_msgs.h source/comm_base/comm/tests
+git add modules/comm_base/comm/wire/engine_gateway_msgs.h modules/comm_base/comm/tests
 git commit -m "feat: add engine<->gateway wire messages (13 structs, size frozen)"
 ```
 
 ### Task 6: wire/md_msgs.h（§3.3 行情三结构）
 
 **Files:**
-- Create: `source/comm_base/comm/wire/md_msgs.h`
-- Test: `source/comm_base/comm/tests/test_md_msgs.cc`
+- Create: `modules/comm_base/comm/wire/md_msgs.h`
+- Test: `modules/comm_base/comm/tests/test_md_msgs.cc`
 
 **Interfaces:**
 - Consumes: `wire/pod_check.h`
@@ -260,7 +260,7 @@ sizeof 276/80/36/16；offsetof 抽查 `MdL1Snapshot.bids==112`、`asks==192`、`
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build -R md_msgs`
+Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build -R md_msgs`
 Expected: FAIL
 
 - [ ] **Step 3: 实现 `wire/md_msgs.h`**
@@ -274,16 +274,16 @@ Run: 同 Step 2。Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add source/comm_base/comm/wire/md_msgs.h source/comm_base/comm/tests
+git add modules/comm_base/comm/wire/md_msgs.h modules/comm_base/comm/tests
 git commit -m "feat: add market data wire messages (L1 snapshot, signal, status)"
 ```
 
 ### Task 7: byte_channel 进程内往返集成 + 模块 README
 
 **Files:**
-- Create: `source/comm_base/comm/tests/test_channel_roundtrip.cc`
-- Create: `source/comm_base/comm/README.md`
-- Modify: `source/comm_base/comm/tests/CMakeLists.txt`（新测试 + byte_channel include 路径 `${CMAKE_CURRENT_SOURCE_DIR}/../../comm_base/byte_channel/core/ipc`）
+- Create: `modules/comm_base/comm/tests/test_channel_roundtrip.cc`
+- Create: `modules/comm_base/comm/README.md`
+- Modify: `modules/comm_base/comm/tests/CMakeLists.txt`（新测试 + byte_channel include 路径 `${CMAKE_CURRENT_SOURCE_DIR}/../../comm_base/byte_channel/core/ipc`）
 
 **Interfaces:**
 - Consumes: Task 4/5 的 `encode_frame/decode_frame/ChildOrderMsg/HeartbeatBody`；byte_channel `SpscPublisher/SpscSubscriber`（`MemoryType::Thread`）
@@ -295,22 +295,22 @@ git commit -m "feat: add market data wire messages (L1 snapshot, signal, status)
 
 - [ ] **Step 2: 运行验证失败**
 
-Run: `cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build -R roundtrip`
+Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build -R roundtrip`
 Expected: FAIL（测试文件空/未注册）
 
 - [ ] **Step 3: 实现测试 + README**
 
-README：模块定位（消息契约单一事实源，指向 `product/architecture/通信数据结构设计.md`）、目录结构、`cmake -S source/comm_base/comm -B source/comm_base/comm/build && cmake --build ... && ctest` 构建命令、演化规则一句话（只增不改不删，变更走架构评审，Spec §1.4/§8）。
+README：模块定位（消息契约单一事实源，指向 `product/architecture/通信数据结构设计.md`）、目录结构、`cmake -S modules/comm_base/comm -B modules/comm_base/comm/build && cmake --build ... && ctest` 构建命令、演化规则一句话（只增不改不删，变更走架构评审，Spec §1.4/§8）。
 
 - [ ] **Step 4: 全量测试 + clang-format**
 
-Run: `clang-format -i source/comm_base/comm/wire/*.h source/comm_base/comm/codec/*.h source/comm_base/comm/tests/*.cc && cmake --build source/comm_base/comm/build && ctest --test-dir source/comm_base/comm/build --output-on-failure`
+Run: `clang-format -i modules/comm_base/comm/wire/*.h modules/comm_base/comm/codec/*.h modules/comm_base/comm/tests/*.cc && cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build --output-on-failure`
 Expected: 全部 PASS（format 后重编译无差异）
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add source/comm_base/comm
+git add modules/comm_base/comm
 git commit -m "feat: add byte_channel roundtrip integration test and comm module README"
 ```
 

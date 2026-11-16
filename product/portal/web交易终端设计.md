@@ -57,7 +57,7 @@ BFF (Node.js)
 ### 2.1 工程结构
 
 ```
-source/portal/frontend/trade-web/
+modules/portal/frontend/trade-web/
 ├─ src/
 │  ├─ app/                 # 应用壳: 路由、全局布局、Provider 栈
 │  ├─ pages/               # 页面级组件(对应路由)

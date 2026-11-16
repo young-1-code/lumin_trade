@@ -3,7 +3,7 @@
 
 The generator uses only the Python standard library.  It intentionally produces
 synthetic, contract-shaped data when AkShare or network access is unavailable;
-the AkShare downloader in source/market_data/tools remains the replacement for
+the AkShare downloader in modules/market_data/tools remains the replacement for
 real historical bars.
 """
 

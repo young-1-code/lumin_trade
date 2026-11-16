@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在 `source/portal/frontend/trade-web/` 交付一个可运行、可测试的 React SPA，实现产品文档定义的三大交易页（普通委托 / 算法拆单 / T0）、公共壳层、消息中心与设置页；后端未就绪，全部数据由可替换的内存 Mock 层（REST + WS）驱动。
+**Goal:** 在 `modules/portal/frontend/trade-web/` 交付一个可运行、可测试的 React SPA，实现产品文档定义的三大交易页（普通委托 / 算法拆单 / T0）、公共壳层、消息中心与设置页；后端未就绪，全部数据由可替换的内存 Mock 层（REST + WS）驱动。
 
 **Architecture:** 页面按路由懒加载；业务逻辑沉到 `features/*`，页面只做装配；服务端数据走 TanStack Query，行情热路径绕过 React 用 10Hz 合帧的外部 store，会话/UI 状态用 Zustand。`api/` 定义与 BFF 一致的 `RestApi` 接口，`ws/` 实现文档第 5 章的 seq 去重、空洞重同步、指数退避重连与 lastSeq 差量补推；Mock 后端与真实 fetch/WebSocket 实现同一接口，靠 `VITE_API_MODE` 切换。
 
@@ -20,7 +20,7 @@
 - 变更类请求带 `Idempotency-Key`；同一草稿提交期间按钮必须禁用。
 - WS 信封：`{seq, topic, type, ts, data}`；topic：`quote:{code}`、`orders:{acct}`、`parent:{id}`、`t0:{id}`、`risk:{acct}`、`account:{acct}`；seq 连接内单调；重连携带每 topic `lastSeq`；30s ping/pong；静默 45s 判死；重连退避 ≤3s。
 - 中文交易配色：涨/买=红，跌/卖=绿。
-- 本计划只做前端（`source/portal/frontend/trade-web/`），不实现 BFF、不修改 `product/**`、`source/**`、`docs/**`。
+- 本计划只做前端（`modules/portal/frontend/trade-web/`），不实现 BFF、不修改 `product/**`、`src/**`、`docs/**`。
 - 测试命令：`npm test`（Vitest run）；构建命令：`npm run build`。
 
 ## Review Focus
@@ -36,7 +36,7 @@
 ## File Structure
 
 ```
-source/portal/frontend/trade-web/
+modules/portal/frontend/trade-web/
   package.json  tsconfig.json  tsconfig.node.json  vite.config.ts  vitest.config.ts
   index.html  .gitignore  README.md
   src/main.tsx                      # ReactDOM + Providers
@@ -102,10 +102,10 @@ source/portal/frontend/trade-web/
 ### Task 1: 脚手架与测试基线
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/package.json`, `source/portal/frontend/trade-web/index.html`, `source/portal/frontend/trade-web/tsconfig.json`, `source/portal/frontend/trade-web/tsconfig.node.json`, `source/portal/frontend/trade-web/vite.config.ts`, `source/portal/frontend/trade-web/vitest.config.ts`, `source/portal/frontend/trade-web/.gitignore`, `source/portal/frontend/trade-web/README.md`
-- Create: `source/portal/frontend/trade-web/src/main.tsx`, `source/portal/frontend/trade-web/src/App.tsx`, `source/portal/frontend/trade-web/src/styles/global.css`
-- Create: `source/portal/frontend/trade-web/src/test/setup.ts`, `source/portal/frontend/trade-web/src/test/render.tsx`
-- Test: `source/portal/frontend/trade-web/src/App.test.tsx`
+- Create: `modules/portal/frontend/trade-web/package.json`, `modules/portal/frontend/trade-web/index.html`, `modules/portal/frontend/trade-web/tsconfig.json`, `modules/portal/frontend/trade-web/tsconfig.node.json`, `modules/portal/frontend/trade-web/vite.config.ts`, `modules/portal/frontend/trade-web/vitest.config.ts`, `modules/portal/frontend/trade-web/.gitignore`, `modules/portal/frontend/trade-web/README.md`
+- Create: `modules/portal/frontend/trade-web/src/main.tsx`, `modules/portal/frontend/trade-web/src/App.tsx`, `modules/portal/frontend/trade-web/src/styles/global.css`
+- Create: `modules/portal/frontend/trade-web/src/test/setup.ts`, `modules/portal/frontend/trade-web/src/test/render.tsx`
+- Test: `modules/portal/frontend/trade-web/src/App.test.tsx`
 
 **Interfaces:**
 - Produces: `renderWithProviders(ui, { route? })` (在 `src/test/render.tsx`)；`App` 默认导出；scripts `dev/build/test/typecheck`。
@@ -125,7 +125,7 @@ test('renders login page at /login', () => {
 
 - [ ] **Step 2: 安装依赖并运行，确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm install && npm test -- src/App.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm install && npm test -- src/App.test.tsx`
 Expected: FAIL（`App`/登录页尚不存在，或模块解析失败）
 
 - [ ] **Step 3: 写脚手架**
@@ -138,13 +138,13 @@ Expected: FAIL（`App`/登录页尚不存在，或模块解析失败）
 
 - [ ] **Step 4: 运行测试确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/App.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/App.test.tsx`
 Expected: PASS 1/1
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web && git commit -m "feat(web): scaffold Vite React app with test baseline"
+git add modules/portal/frontend/trade-web && git commit -m "feat(web): scaffold Vite React app with test baseline"
 ```
 
 ---
@@ -152,8 +152,8 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): scaffold V
 ### Task 2: 定点数、错误码与领域类型
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/shared/types.ts`, `source/portal/frontend/trade-web/src/shared/fixedpoint.ts`, `source/portal/frontend/trade-web/src/shared/format.ts`, `source/portal/frontend/trade-web/src/shared/errors.ts`, `source/portal/frontend/trade-web/src/shared/constants.ts`
-- Test: `source/portal/frontend/trade-web/src/shared/fixedpoint.test.ts`, `source/portal/frontend/trade-web/src/shared/errors.test.ts`, `source/portal/frontend/trade-web/src/shared/format.test.ts`
+- Create: `modules/portal/frontend/trade-web/src/shared/types.ts`, `modules/portal/frontend/trade-web/src/shared/fixedpoint.ts`, `modules/portal/frontend/trade-web/src/shared/format.ts`, `modules/portal/frontend/trade-web/src/shared/errors.ts`, `modules/portal/frontend/trade-web/src/shared/constants.ts`
+- Test: `modules/portal/frontend/trade-web/src/shared/fixedpoint.test.ts`, `modules/portal/frontend/trade-web/src/shared/errors.test.ts`, `modules/portal/frontend/trade-web/src/shared/format.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -193,7 +193,7 @@ test('estimates amount in 1e-4 units', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/shared`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/shared`
 Expected: FAIL（函数未定义）
 
 - [ ] **Step 3: 实现**
@@ -202,13 +202,13 @@ Expected: FAIL（函数未定义）
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/shared`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/shared`
 Expected: PASS（全部）
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web/src/shared && git commit -m "feat(web): add fixed-point math, error taxonomy and domain types"
+git add modules/portal/frontend/trade-web/src/shared && git commit -m "feat(web): add fixed-point math, error taxonomy and domain types"
 ```
 
 ---
@@ -216,8 +216,8 @@ git add source/portal/frontend/trade-web/src/shared && git commit -m "feat(web):
 ### Task 3: REST 接口与内存 Mock 后端
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/api/client.ts`, `source/portal/frontend/trade-web/src/api/mockBackend.ts`, `source/portal/frontend/trade-web/src/api/index.ts`, `source/portal/frontend/trade-web/src/api/real.ts`
-- Test: `source/portal/frontend/trade-web/src/api/mockBackend.test.ts`
+- Create: `modules/portal/frontend/trade-web/src/api/client.ts`, `modules/portal/frontend/trade-web/src/api/mockBackend.ts`, `modules/portal/frontend/trade-web/src/api/index.ts`, `modules/portal/frontend/trade-web/src/api/real.ts`
+- Test: `modules/portal/frontend/trade-web/src/api/mockBackend.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -264,7 +264,7 @@ test('boot aggregates account, codes, watchlist and today orders', async () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/api/mockBackend.test.ts`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/api/mockBackend.test.ts`
 Expected: FAIL（`createMockBackend` 未定义）
 
 - [ ] **Step 3: 实现**
@@ -273,13 +273,13 @@ Expected: FAIL（`createMockBackend` 未定义）
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/api/mockBackend.test.ts`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/api/mockBackend.test.ts`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web/src/api && git commit -m "feat(web): add REST contract and in-memory mock backend"
+git add modules/portal/frontend/trade-web/src/api && git commit -m "feat(web): add REST contract and in-memory mock backend"
 ```
 
 ---
@@ -287,8 +287,8 @@ git add source/portal/frontend/trade-web/src/api && git commit -m "feat(web): ad
 ### Task 4: WebSocket 协议层（去重/空洞/重连）
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/ws/types.ts`, `source/portal/frontend/trade-web/src/ws/seqTracker.ts`, `source/portal/frontend/trade-web/src/ws/backoff.ts`, `source/portal/frontend/trade-web/src/ws/client.ts`, `source/portal/frontend/trade-web/src/ws/mockTransport.ts`, `source/portal/frontend/trade-web/src/ws/realTransport.ts`
-- Test: `source/portal/frontend/trade-web/src/ws/seqTracker.test.ts`, `source/portal/frontend/trade-web/src/ws/backoff.test.ts`, `source/portal/frontend/trade-web/src/ws/client.test.ts`
+- Create: `modules/portal/frontend/trade-web/src/ws/types.ts`, `modules/portal/frontend/trade-web/src/ws/seqTracker.ts`, `modules/portal/frontend/trade-web/src/ws/backoff.ts`, `modules/portal/frontend/trade-web/src/ws/client.ts`, `modules/portal/frontend/trade-web/src/ws/mockTransport.ts`, `modules/portal/frontend/trade-web/src/ws/realTransport.ts`
+- Test: `modules/portal/frontend/trade-web/src/ws/seqTracker.test.ts`, `modules/portal/frontend/trade-web/src/ws/backoff.test.ts`, `modules/portal/frontend/trade-web/src/ws/client.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -313,7 +313,7 @@ git add source/portal/frontend/trade-web/src/api && git commit -m "feat(web): ad
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/ws`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/ws`
 Expected: FAIL（模块不存在）
 
 - [ ] **Step 3: 实现**
@@ -322,13 +322,13 @@ Expected: FAIL（模块不存在）
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/ws`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/ws`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web/src/ws && git commit -m "feat(web): add seq-aware WebSocket client with reconnect"
+git add modules/portal/frontend/trade-web/src/ws && git commit -m "feat(web): add seq-aware WebSocket client with reconnect"
 ```
 
 ---
@@ -336,8 +336,8 @@ git add source/portal/frontend/trade-web/src/ws && git commit -m "feat(web): add
 ### Task 5: 状态层（Query、会话、行情 10Hz）
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/stores/session.ts`, `source/portal/frontend/trade-web/src/stores/ui.ts`, `source/portal/frontend/trade-web/src/stores/quoteStore.ts`, `source/portal/frontend/trade-web/src/stores/quoteHooks.ts`, `source/portal/frontend/trade-web/src/api/hooks.ts`
-- Test: `source/portal/frontend/trade-web/src/stores/quoteStore.test.ts`, `source/portal/frontend/trade-web/src/stores/session.test.ts`
+- Create: `modules/portal/frontend/trade-web/src/stores/session.ts`, `modules/portal/frontend/trade-web/src/stores/ui.ts`, `modules/portal/frontend/trade-web/src/stores/quoteStore.ts`, `modules/portal/frontend/trade-web/src/stores/quoteHooks.ts`, `modules/portal/frontend/trade-web/src/api/hooks.ts`
+- Test: `modules/portal/frontend/trade-web/src/stores/quoteStore.test.ts`, `modules/portal/frontend/trade-web/src/stores/session.test.ts`
 
 **Interfaces:**
 - Produces:
@@ -370,7 +370,7 @@ test('unsubscribe stops notifications and timers', () => { /* 略 */ });
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/stores`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/stores`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -379,13 +379,13 @@ Expected: FAIL
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/stores`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/stores`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web/src/stores source/portal/frontend/trade-web/src/api/hooks.ts && git commit -m "feat(web): add session, UI and 10Hz quote stores with query hooks"
+git add modules/portal/frontend/trade-web/src/stores modules/portal/frontend/trade-web/src/api/hooks.ts && git commit -m "feat(web): add session, UI and 10Hz quote stores with query hooks"
 ```
 
 ---
@@ -393,9 +393,9 @@ git add source/portal/frontend/trade-web/src/stores source/portal/frontend/trade
 ### Task 6: 登录、路由守卫与全局壳层
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/router.tsx`, `source/portal/frontend/trade-web/src/pages/LoginPage.tsx`, `source/portal/frontend/trade-web/src/components/AppShell.tsx`, `source/portal/frontend/trade-web/src/components/TopNav.tsx`, `source/portal/frontend/trade-web/src/components/LeftSidebar.tsx`, `source/portal/frontend/trade-web/src/components/RightQuotePanel.tsx`, `source/portal/frontend/trade-web/src/components/StatusBar.tsx`, `source/portal/frontend/trade-web/src/features/quote/Watchlist.tsx`, `source/portal/frontend/trade-web/src/features/quote/OrderBook.tsx`, `source/portal/frontend/trade-web/src/ws/useRealtimeBridge.ts`
-- Modify: `source/portal/frontend/trade-web/src/App.tsx`, `source/portal/frontend/trade-web/src/main.tsx`, `source/portal/frontend/trade-web/src/styles/global.css`
-- Test: `source/portal/frontend/trade-web/src/pages/LoginPage.test.tsx`, `source/portal/frontend/trade-web/src/components/AppShell.test.tsx`
+- Create: `modules/portal/frontend/trade-web/src/router.tsx`, `modules/portal/frontend/trade-web/src/pages/LoginPage.tsx`, `modules/portal/frontend/trade-web/src/components/AppShell.tsx`, `modules/portal/frontend/trade-web/src/components/TopNav.tsx`, `modules/portal/frontend/trade-web/src/components/LeftSidebar.tsx`, `modules/portal/frontend/trade-web/src/components/RightQuotePanel.tsx`, `modules/portal/frontend/trade-web/src/components/StatusBar.tsx`, `modules/portal/frontend/trade-web/src/features/quote/Watchlist.tsx`, `modules/portal/frontend/trade-web/src/features/quote/OrderBook.tsx`, `modules/portal/frontend/trade-web/src/ws/useRealtimeBridge.ts`
+- Modify: `modules/portal/frontend/trade-web/src/App.tsx`, `modules/portal/frontend/trade-web/src/main.tsx`, `modules/portal/frontend/trade-web/src/styles/global.css`
+- Test: `modules/portal/frontend/trade-web/src/pages/LoginPage.test.tsx`, `modules/portal/frontend/trade-web/src/components/AppShell.test.tsx`
 
 **Interfaces:**
 - Produces: `App` 渲染 `RouterProvider`；`RequireAuth` 守卫（无 token → `/login`）；`AppShell` 布局（`data-testid="app-shell"`，含 `top-nav`/`left-sidebar`/`right-quote-panel`/`status-bar`）；`useRealtimeBridge(acctId)` 把行情写入 `quoteStore`、把 `orders:{acct}` 事件写回 `['orders','today',acct]` 缓存、把 `risk:{acct}` 计入未读。
@@ -424,7 +424,7 @@ test('shell exposes 56px top bar and 28px status bar markers', () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/pages/LoginPage.test.tsx src/components/AppShell.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/pages/LoginPage.test.tsx src/components/AppShell.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -433,13 +433,13 @@ Expected: FAIL
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/pages/LoginPage.test.tsx src/components/AppShell.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/pages/LoginPage.test.tsx src/components/AppShell.test.tsx`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web && git commit -m "feat(web): add login, guarded routes and terminal shell"
+git add modules/portal/frontend/trade-web && git commit -m "feat(web): add login, guarded routes and terminal shell"
 ```
 
 ---
@@ -447,8 +447,8 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): add login,
 ### Task 7: 普通委托页
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/features/order-entry/orderDraft.ts`, `source/portal/frontend/trade-web/src/features/order-entry/OrderEntryPanel.tsx`, `source/portal/frontend/trade-web/src/features/order-entry/OrderTabs.tsx`, `source/portal/frontend/trade-web/src/components/DataGrid.tsx`, `source/portal/frontend/trade-web/src/components/ConfirmOrderModal.tsx`, `source/portal/frontend/trade-web/src/pages/OrderPage.tsx`
-- Test: `source/portal/frontend/trade-web/src/features/order-entry/orderDraft.test.ts`, `source/portal/frontend/trade-web/src/pages/OrderPage.test.tsx`
+- Create: `modules/portal/frontend/trade-web/src/features/order-entry/orderDraft.ts`, `modules/portal/frontend/trade-web/src/features/order-entry/OrderEntryPanel.tsx`, `modules/portal/frontend/trade-web/src/features/order-entry/OrderTabs.tsx`, `modules/portal/frontend/trade-web/src/components/DataGrid.tsx`, `modules/portal/frontend/trade-web/src/components/ConfirmOrderModal.tsx`, `modules/portal/frontend/trade-web/src/pages/OrderPage.tsx`
+- Test: `modules/portal/frontend/trade-web/src/features/order-entry/orderDraft.test.ts`, `modules/portal/frontend/trade-web/src/pages/OrderPage.test.tsx`
 
 **Interfaces:**
 - Produces:
@@ -472,7 +472,7 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): add login,
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/features/order-entry src/pages/OrderPage.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/features/order-entry src/pages/OrderPage.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -481,13 +481,13 @@ Expected: FAIL
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/features/order-entry src/pages/OrderPage.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/features/order-entry src/pages/OrderPage.test.tsx`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web && git commit -m "feat(web): implement order entry page with optimistic orders and grids"
+git add modules/portal/frontend/trade-web && git commit -m "feat(web): implement order entry page with optimistic orders and grids"
 ```
 
 ---
@@ -495,8 +495,8 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): implement 
 ### Task 8: 算法拆单页
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/features/parent-order/stateMachine.ts`, `source/portal/frontend/trade-web/src/features/parent-order/ParentGrid.tsx`, `source/portal/frontend/trade-web/src/features/parent-order/ParentDrawer.tsx`, `source/portal/frontend/trade-web/src/features/parent-order/ImportWizard.tsx`, `source/portal/frontend/trade-web/src/components/Chart.tsx`, `source/portal/frontend/trade-web/src/pages/AlgoPage.tsx`
-- Test: `source/portal/frontend/trade-web/src/features/parent-order/stateMachine.test.ts`, `source/portal/frontend/trade-web/src/pages/AlgoPage.test.tsx`
+- Create: `modules/portal/frontend/trade-web/src/features/parent-order/stateMachine.ts`, `modules/portal/frontend/trade-web/src/features/parent-order/ParentGrid.tsx`, `modules/portal/frontend/trade-web/src/features/parent-order/ParentDrawer.tsx`, `modules/portal/frontend/trade-web/src/features/parent-order/ImportWizard.tsx`, `modules/portal/frontend/trade-web/src/components/Chart.tsx`, `modules/portal/frontend/trade-web/src/pages/AlgoPage.tsx`
+- Test: `modules/portal/frontend/trade-web/src/features/parent-order/stateMachine.test.ts`, `modules/portal/frontend/trade-web/src/pages/AlgoPage.test.tsx`
 
 **Interfaces:**
 - Produces:
@@ -517,7 +517,7 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): implement 
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/features/parent-order src/pages/AlgoPage.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/features/parent-order src/pages/AlgoPage.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -526,13 +526,13 @@ Expected: FAIL
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/features/parent-order src/pages/AlgoPage.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/features/parent-order src/pages/AlgoPage.test.tsx`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web && git commit -m "feat(web): implement algo parent-order page with drawer and import wizard"
+git add modules/portal/frontend/trade-web && git commit -m "feat(web): implement algo parent-order page with drawer and import wizard"
 ```
 
 ---
@@ -540,8 +540,8 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): implement 
 ### Task 9: T0 交易页
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/features/t0/countdown.ts`, `source/portal/frontend/trade-web/src/features/t0/T0Grid.tsx`, `source/portal/frontend/trade-web/src/features/t0/T0Drawer.tsx`, `source/portal/frontend/trade-web/src/pages/T0Page.tsx`
-- Test: `source/portal/frontend/trade-web/src/features/t0/countdown.test.ts`, `source/portal/frontend/trade-web/src/pages/T0Page.test.tsx`
+- Create: `modules/portal/frontend/trade-web/src/features/t0/countdown.ts`, `modules/portal/frontend/trade-web/src/features/t0/T0Grid.tsx`, `modules/portal/frontend/trade-web/src/features/t0/T0Drawer.tsx`, `modules/portal/frontend/trade-web/src/pages/T0Page.tsx`
+- Test: `modules/portal/frontend/trade-web/src/features/t0/countdown.test.ts`, `modules/portal/frontend/trade-web/src/pages/T0Page.test.tsx`
 
 **Interfaces:**
 - Produces: `msUntilForcedClose(now: Date, closeTime = '14:50'): number`（当日已过 → 0）；`formatCountdown(ms): 'HH:mm:ss'`；`T0Page` 列表 + 详情抽屉（分时图带 ▲买/▼卖 markPoint、敞口曲线、强制平仓倒计时、动作按钮）。
@@ -555,7 +555,7 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): implement 
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/features/t0 src/pages/T0Page.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/features/t0 src/pages/T0Page.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -564,13 +564,13 @@ Expected: FAIL
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/features/t0 src/pages/T0Page.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/features/t0 src/pages/T0Page.test.tsx`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web && git commit -m "feat(web): implement T0 instance page with charts and countdown"
+git add modules/portal/frontend/trade-web && git commit -m "feat(web): implement T0 instance page with charts and countdown"
 ```
 
 ---
@@ -578,9 +578,9 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): implement 
 ### Task 10: 消息中心、设置页与收尾
 
 **Files:**
-- Create: `source/portal/frontend/trade-web/src/features/risk/AlertList.tsx`, `source/portal/frontend/trade-web/src/pages/MessagesPage.tsx`, `source/portal/frontend/trade-web/src/pages/SettingsPage.tsx`
-- Modify: `source/portal/frontend/trade-web/src/components/TopNav.tsx`, `source/portal/frontend/trade-web/src/components/StatusBar.tsx`, `source/portal/frontend/trade-web/src/router.tsx`, `source/portal/frontend/trade-web/README.md`
-- Test: `source/portal/frontend/trade-web/src/pages/MessagesPage.test.tsx`, `source/portal/frontend/trade-web/src/pages/SettingsPage.test.tsx`
+- Create: `modules/portal/frontend/trade-web/src/features/risk/AlertList.tsx`, `modules/portal/frontend/trade-web/src/pages/MessagesPage.tsx`, `modules/portal/frontend/trade-web/src/pages/SettingsPage.tsx`
+- Modify: `modules/portal/frontend/trade-web/src/components/TopNav.tsx`, `modules/portal/frontend/trade-web/src/components/StatusBar.tsx`, `modules/portal/frontend/trade-web/src/router.tsx`, `modules/portal/frontend/trade-web/README.md`
+- Test: `modules/portal/frontend/trade-web/src/pages/MessagesPage.test.tsx`, `modules/portal/frontend/trade-web/src/pages/SettingsPage.test.tsx`
 
 **Interfaces:**
 - Produces: 消息中心（按 D0/D1/D2/D5 分级筛选、标记已读、清空未读）；设置页（默认业务、行情刷新频率 100/200/500ms、下单二次确认开关），保存到 `useUiStore.prefs`；README 记录启动方式与 Mock/真实后端切换方法。
@@ -593,7 +593,7 @@ git add source/portal/frontend/trade-web && git commit -m "feat(web): implement 
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `cd source/portal/frontend/trade-web && npm test -- src/pages/MessagesPage.test.tsx src/pages/SettingsPage.test.tsx`
+Run: `cd modules/portal/frontend/trade-web && npm test -- src/pages/MessagesPage.test.tsx src/pages/SettingsPage.test.tsx`
 Expected: FAIL
 
 - [ ] **Step 3: 实现**
@@ -602,18 +602,18 @@ Expected: FAIL
 
 - [ ] **Step 4: 运行确认通过**
 
-Run: `cd source/portal/frontend/trade-web && npm test`
+Run: `cd modules/portal/frontend/trade-web && npm test`
 Expected: PASS（全量），无 console.error
 
 - [ ] **Step 5: 构建验证**
 
-Run: `cd source/portal/frontend/trade-web && npm run build`
+Run: `cd modules/portal/frontend/trade-web && npm run build`
 Expected: 退出码 0，产物在 `dist/`
 
 - [ ] **Step 6: 提交**
 
 ```bash
-git add source/portal/frontend/trade-web && git commit -m "feat(web): add alerts center, settings and docs"
+git add modules/portal/frontend/trade-web && git commit -m "feat(web): add alerts center, settings and docs"
 ```
 
 ---

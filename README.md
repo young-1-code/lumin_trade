@@ -47,7 +47,7 @@
        LDP 行情 / CTP 行情；柜台侧 LDP（现货/两融）+ CTP（期货）
 ```
 
-进程间报文以 [`product/architecture/通信数据结构设计.md`](product/architecture/通信数据结构设计.md) 为单一事实源，可编译投影在 `source/comm_base/comm`。基础公共组件集中在 `source/comm_base`，其中 `byte_channel` 和 `flux-log` 作为 Git 子模块提供。线上结构只增不改不删。
+进程间报文以 [`product/architecture/通信数据结构设计.md`](product/architecture/通信数据结构设计.md) 为单一事实源，可编译投影在 `modules/comm_base/comm`。基础公共组件集中在 `modules/comm_base`，其中 `byte_channel` 和 `flux-log` 作为 Git 子模块提供。线上结构只增不改不删。
 
 主要通道：
 
@@ -71,7 +71,7 @@ lumin_trade/
 ├── docs/                    工程资料：规范、手册、调研、实现计划（不改产品规格）
 │   ├── standards/  guides/  research/  plans/
 ├── data/                    离线行情、Bar、Tick 与 AI 信号实验数据
-└── source/
+└── modules/                 可独立构建或部署的工程模块
     ├── comm_base/
     │   ├── comm/            通信契约（header-only，C++17）
     │   └── redis_cache/     Redis 两级缓存（本地读 + 异步写）
@@ -84,7 +84,7 @@ lumin_trade/
         └── backend/         trade-backend、admin-backend
 ```
 
-`source/comm_base/byte_channel` 和 `source/comm_base/flux-log` 是固定版本的 Git 子模块；首次检出后运行 `git submodule update --init --recursive`。`comm` 的通道往返测试依赖 `byte_channel`，缺少子模块时会编译失败。
+`modules/comm_base/byte_channel` 和 `modules/comm_base/flux-log` 是固定版本的 Git 子模块；首次检出后运行 `git submodule update --init --recursive`。`comm` 的通道往返测试依赖 `byte_channel`，缺少子模块时会编译失败。
 
 ## 实现进度
 
@@ -92,23 +92,23 @@ lumin_trade/
 
 | 模块 | 路径 | 现状 |
 |---|---|---|
-| 通信契约 | `source/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
-| Redis 缓存 | `source/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
-| 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Redis 状态快照、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
-| 行情与信号网关 | `source/market_data` | C++17 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
+| 通信契约 | `modules/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
+| Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
+| 交易/查询网关 | `modules/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Redis 状态快照、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
+| 行情与信号网关 | `modules/market_data` | C++17 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
-| 算法拆单引擎 | `source/strategy_engine` | 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
-| T0 策略 | `source/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
-| AI 信号 | `source/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
-| 交易终端 | `source/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
-| 交易 BFF | `source/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`，内存账本模拟交易核心 |
-| 管理后台 | `source/portal/frontend/admin-web` | 9991 管理端：管理账号、交易账号与资金账户、交易管理、OPS 运维监控 |
-| 管理后台服务 | `source/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
-| 自动化运维监控 Agent | `source/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
+| 算法拆单引擎 | `modules/strategy_engine` | 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
+| T0 策略 | `modules/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
+| AI 信号 | `modules/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
+| 交易终端 | `modules/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
+| 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`，内存账本模拟交易核心 |
+| 管理后台 | `modules/portal/frontend/admin-web` | 9991 管理端：管理账号、交易账号与资金账户、交易管理、OPS 运维监控 |
+| 管理后台服务 | `modules/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
+| 自动化运维监控 Agent | `modules/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
 尚未在本仓库实现：真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程目前已实现 TWAP/POV 的可测试版本，尚未接入真实 byte_channel、gRPC 和交易网关业务桥接。
 
-各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`source/portal/backend/README.md`、`source/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
+各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
 ## 本地构建与测试
 
@@ -117,23 +117,23 @@ lumin_trade/
 通信契约：
 
 ```bash
-cmake -S source/comm_base/comm -B source/comm_base/comm/build
-cmake --build source/comm_base/comm/build
-ctest --test-dir source/comm_base/comm/build --output-on-failure
+cmake -S modules/comm_base/comm -B modules/comm_base/comm/build
+cmake --build modules/comm_base/comm/build
+ctest --test-dir modules/comm_base/comm/build --output-on-failure
 ```
 
 网关（含 `--self-check` 冒烟，已注册进 ctest）：
 
 ```bash
-cmake -S source/gateway -B source/gateway/build
-cmake --build source/gateway/build
-ctest --test-dir source/gateway/build --output-on-failure
+cmake -S modules/gateway -B modules/gateway/build
+cmake --build modules/gateway/build
+ctest --test-dir modules/gateway/build --output-on-failure
 ```
 
 行情与信号网关：
 
 ```bash
-cmake -S source/market_data -B /tmp/lumin_market_data_build
+cmake -S modules/market_data -B /tmp/lumin_market_data_build
 cmake --build /tmp/lumin_market_data_build
 ctest --test-dir /tmp/lumin_market_data_build --output-on-failure
 ```
@@ -148,7 +148,7 @@ python3 data/generate_offline_dataset.py
 T0：
 
 ```bash
-cmake -S source/t0_strategy -B /tmp/lumin_t0_build -DLUMIN_T0_BUILD_TESTS=ON
+cmake -S modules/t0_strategy -B /tmp/lumin_t0_build -DLUMIN_T0_BUILD_TESTS=ON
 cmake --build /tmp/lumin_t0_build -j2
 ctest --test-dir /tmp/lumin_t0_build --output-on-failure
 ```
@@ -156,14 +156,14 @@ ctest --test-dir /tmp/lumin_t0_build --output-on-failure
 AI 信号（仓库根目录执行）：
 
 ```bash
-PYTHONPATH=source python3 -m unittest discover -s source/ai_signal/cross_selection/tests -v
-PYTHONPATH=source python3 -m unittest discover -s source/ai_signal/single_timing/tests -v
+PYTHONPATH=modules python3 -m unittest discover -s modules/ai_signal/cross_selection/tests -v
+PYTHONPATH=modules python3 -m unittest discover -s modules/ai_signal/single_timing/tests -v
 ```
 
 交易 BFF（当前网络下 npm 官方源不可达，依赖走 npmmirror）：
 
 ```bash
-cd source/portal/backend/trade-backend
+cd modules/portal/backend/trade-backend
 pnpm install --registry https://registry.npmmirror.com
 pnpm test
 pnpm dev    # 默认 0.0.0.0:19990，可用 PORT / HOST 覆盖
@@ -172,7 +172,7 @@ pnpm dev    # 默认 0.0.0.0:19990，可用 PORT / HOST 覆盖
 管理后台服务（API + 控制面 worker）：
 
 ```bash
-cd source/portal/backend/admin-backend
+cd modules/portal/backend/admin-backend
 npm test
 npm start             # API + worker；健康检查 http://127.0.0.1:19991/healthz
 npm run start:api     # 只启动 API 角色
@@ -225,7 +225,7 @@ npm run dev
 | 文档 | 内容 |
 |---|---|
 | [C与C++编码规范](docs/standards/C与C++编码规范.md) | 核心代码风格 |
-| [AI信号源使用说明](docs/guides/AI信号源使用说明.md) | `source/ai_signal` 的目录、调用和测试 |
+| [AI信号源使用说明](docs/guides/AI信号源使用说明.md) | `modules/ai_signal` 的目录、调用和测试 |
 | [k线预测AI模型选型深度调研](docs/research/k线预测AI模型选型深度调研.md) | 择时模型选型记录 |
 | [沪深交易所异常交易行为细则解析](docs/research/沪深交易所异常交易行为细则解析.md) | 监管条文摘录，供风控对照，不是系统规则本身 |
 | [策略引擎开发方案](docs/plans/策略引擎开发方案.md) | T0 一期、拆单二期的实施顺序 |
@@ -235,7 +235,7 @@ npm run dev
 
 ## 开发约定
 
-- 热路径报文以 `product/architecture/通信数据结构设计.md` 为准。`source/comm_base/comm` 是它的可编译投影：字段名、顺序、类型不在代码里「优化」。变更只增字段、升 `version`、登记表只顺延不复用。
+- 热路径报文以 `product/architecture/通信数据结构设计.md` 为准。`modules/comm_base/comm` 是它的可编译投影：字段名、顺序、类型不在代码里「优化」。变更只增字段、升 `version`、登记表只顺延不复用。
 - T0、网关业务内核不要在模块内复制线上协议，复用 `comm`。
 - AI 信号源两个目录禁止互相导入运行时代码，也不读取账户或成交。
 - 交易 BFF 与管理 BFF 分开部署。管理面不直连下单链路；阈值和急停经配置中心下发生效。
