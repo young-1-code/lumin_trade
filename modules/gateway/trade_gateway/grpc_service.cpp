@@ -1,10 +1,17 @@
 #include "gateway/trade_gateway/grpc_service.h"
 
 #include <chrono>
+#include <cstdio>
 #include <string>
 
 namespace lumin::gw {
 namespace {
+
+void log_rpc(const char* method, const std::string& detail)
+{
+    std::fprintf(stderr, "trade-gateway: grpc %s %s\n", method, detail.c_str());
+    std::fflush(stderr);
+}
 
 const char* status_name(lumin::trade_gateway::OrderStatus status)
 {
@@ -75,6 +82,8 @@ grpc::Status TradeGatewayGrpcService::place_order(const lumin::trading::v1::Plac
             .count()));
     response.set_filled_qty(stored->cum_qty);
     response.set_avg_price_e4(stored->avg_price_e4);
+    log_rpc("PlaceOrder", "cl_ord_id=" + std::to_string(cl_ord_id) +
+                              " status=" + status_name(stored->status));
     return grpc::Status::OK;
 }
 
@@ -92,6 +101,8 @@ grpc::Status TradeGatewayGrpcService::CancelOrder(grpc::ServerContext* context,
     response->set_cancelled(accepted ? 1 : 0);
     response->set_error_code(accepted ? 0 : 20002);
     response->set_error_message(accepted ? "" : "order cannot be cancelled");
+    log_rpc("CancelOrder", "cl_ord_id=" + std::to_string(request->cl_ord_id()) +
+                              " accepted=" + (accepted ? "true" : "false"));
     return grpc::Status::OK;
 }
 
@@ -113,6 +124,8 @@ grpc::Status TradeGatewayGrpcService::CancelBatch(grpc::ServerContext* context,
     response->set_cancelled(cancelled);
     response->set_error_code(cancelled == requested ? 0 : 20002);
     response->set_error_message(cancelled == requested ? "" : "one or more orders cannot be cancelled");
+    log_rpc("CancelBatch", "requested=" + std::to_string(requested) +
+                              " cancelled=" + std::to_string(cancelled));
     return grpc::Status::OK;
 }
 
