@@ -61,7 +61,7 @@ add_test(NAME test_md_msgs COMMAND test_md_msgs)
 add_executable(test_channel_roundtrip test_channel_roundtrip.cc)
 target_link_libraries(test_channel_roundtrip PRIVATE lumin::comm)
 target_include_directories(test_channel_roundtrip PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../base/byte_channel/core/ipc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../../base/byte_channel/core)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../comm_base/byte_channel/core/ipc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../../comm_base/byte_channel/core)
 target_compile_options(test_channel_roundtrip PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_channel_roundtrip COMMAND test_channel_roundtrip)

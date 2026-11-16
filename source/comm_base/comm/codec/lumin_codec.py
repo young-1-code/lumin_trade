@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """lumin codec 的 Python 侧对应实现(Spec §1.3/§4.3 跨语言契约)。
 
-与 C++ 侧 source/core/comm/codec/*.h 位级一致,是对拍
+与 C++ 侧 source/comm_base/comm/codec/*.h 位级一致,是对拍
 (tests/codec_parity.py)的 Python 端。AI 服务只依赖本文件与
 aisignal.proto,不引入 C++ 模块。
 

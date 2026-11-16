@@ -1,6 +1,6 @@
 # source/portal
 
-面向人的入口层，和 `source/core`、`source/gateway` 的交易核心分开。按使用面拆成前端和后端，每边再区分交易面与管控面，四者分别部署。
+面向人的入口层，和 `source/comm_base`、`source/gateway` 的交易核心分开。按使用面拆成前端和后端，每边再区分交易面与管控面，四者分别部署。
 
 ```
 source/portal

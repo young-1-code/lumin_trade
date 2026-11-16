@@ -27,7 +27,7 @@ def _run_dump(cmd):
 
 def main(argv):
     here = Path(__file__).resolve().parent
-    # 缺省路径:脚本在 source/core/comm/tests/,构建产物在其旁的 build/tests/
+    # 缺省路径:脚本在 source/comm_base/comm/tests/,构建产物在其旁的 build/tests/
     cpp_bin = Path(argv[0]) if len(argv) > 0 else here.parent / "build" / "tests" / "test_codec"
     py_codec = Path(argv[1]) if len(argv) > 1 else here.parent / "codec" / "lumin_codec.py"
 

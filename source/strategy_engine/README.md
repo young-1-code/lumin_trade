@@ -1,6 +1,6 @@
 # strategy_engine
 
-独立的算法拆单执行进程，复用 `source/core/comm` 的线上消息结构。
+独立的算法拆单执行进程，复用 `source/comm_base/comm` 的线上消息结构。
 
 当前实现包含：
 
@@ -28,4 +28,4 @@ start 42
 market 600519 1 16880000 10000 1000 1000 1000 1000 1000 1000 1000
 ```
 
-`IProcessTransport` 是 byte_channel 的接入边界；当前仓库缺少外部 `source/base/byte_channel`，因此本模块不把该依赖写死在核心库中。
+`IProcessTransport` 是 byte_channel 的接入边界；当前仓库缺少外部 `source/comm_base/byte_channel`，因此本模块不把该依赖写死在核心库中。

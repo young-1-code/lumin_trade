@@ -1,7 +1,7 @@
 # lumin_comm — 通信契约单一事实源
 
 四个核心进程(trade_gateway / query_gateway / 策略引擎 / md_gateway)之间全部热路径线上消息的契约层。
-header-only、C++17、无异常:消费进程以 `-I source/core` 引 `"comm/xxx.h"` 直接共享,
+header-only、C++17、无异常:消费进程以 `-I source/comm_base` 引 `"comm/xxx.h"` 直接共享,
 不产二进制、无链接边界,契约漂移在编译期暴露(`LUMIN_POD_CHECK` 尺寸冻结)。
 
 **设计权威:`product/architecture/通信数据结构设计.md`**(下称 Spec)。本模块是它的可编译投影:
@@ -10,7 +10,7 @@ header-only、C++17、无异常:消费进程以 `-I source/core` 引 `"comm/xxx.
 ## 目录结构
 
 ```
-source/core/comm/
+source/comm_base/comm/
 ├─ id_registry.h                   # §2.3 msg_type 分配表 / src_id / 51xxx 错误码 / §4.2 u64 ID 位布局
 ├─ wire/
 │  ├─ msg_header.h                 # §2.2 40B 统一帧头 + CRC32 + encode/decode_frame + seq 空洞
@@ -28,14 +28,14 @@ proto / config_schema 属 Spec §5/§6,不在本模块本期范围。
 ## 构建与测试
 
 ```bash
-cmake -S source/core/comm -B source/core/comm/build
-cmake --build source/core/comm/build
-ctest --test-dir source/core/comm/build --output-on-failure
+cmake -S source/comm_base/comm -B source/comm_base/comm/build
+cmake --build source/comm_base/comm/build
+ctest --test-dir source/comm_base/comm/build --output-on-failure
 ```
 
 依赖:仅 C++17 标准库。`test_channel_roundtrip` 额外引用工作区只读依赖
-`source/base/byte_channel`(独立仓库),证明帧协议建在 SPSC 字节流之上成立;
-该测试的 include 路径经 `tests/CMakeLists.txt` 指向 `../../../base/byte_channel`,
+`source/comm_base/byte_channel`(独立仓库),证明帧协议建在 SPSC 字节流之上成立;
+该测试的 include 路径经 `tests/CMakeLists.txt` 指向 `../../../comm_base/byte_channel`,
 在缺少该目录的检出里会编译失败——这是有意的:传输层契约必须有集成证明。
 
 ## 演化规则(一句话)

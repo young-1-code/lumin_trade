@@ -3,7 +3,7 @@ project(lumin_t0_strategy LANGUAGES CXX)
 
 if(NOT TARGET lumin::comm)
     set(LUMIN_COMM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../core/comm
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm
                      ${CMAKE_CURRENT_BINARY_DIR}/lumin_comm)
 endif()
 

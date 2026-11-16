@@ -47,7 +47,7 @@
        LDP 行情 / CTP 行情；柜台侧 LDP（现货/两融）+ CTP（期货）
 ```
 
-进程间报文以 [`product/architecture/通信数据结构设计.md`](product/architecture/通信数据结构设计.md) 为单一事实源，可编译投影在 `source/core/comm`。线上结构只增不改不删。
+进程间报文以 [`product/architecture/通信数据结构设计.md`](product/architecture/通信数据结构设计.md) 为单一事实源，可编译投影在 `source/comm_base/comm`。基础公共组件集中在 `source/comm_base`，其中 `byte_channel` 和 `flux-log` 作为 Git 子模块提供。线上结构只增不改不删。
 
 主要通道：
 
@@ -71,7 +71,7 @@ lumin_trade/
 ├── docs/                    工程资料：规范、手册、调研、实现计划（不改产品规格）
 │   ├── standards/  guides/  research/  plans/
 └── source/
-    ├── core/
+    ├── base/
     │   ├── comm/            通信契约（header-only，C++17）
     │   └── redis_cache/     Redis 两级缓存（本地读 + 异步写）
     ├── gateway/             trade_gateway + query_gateway 双进程
@@ -82,7 +82,7 @@ lumin_trade/
         └── backend/         trade-backend、admin-backend
 ```
 
-`source/base`（含 `byte_channel`）是独立检出，被 `.gitignore` 排除。`comm` 的通道往返测试在缺少该目录时会编译失败，这是有意的。
+`source/comm_base/byte_channel` 和 `source/comm_base/flux-log` 是固定版本的 Git 子模块；首次检出后运行 `git submodule update --init --recursive`。`comm` 的通道往返测试依赖 `byte_channel`，缺少子模块时会编译失败。
 
 ## 实现进度
 
@@ -90,8 +90,8 @@ lumin_trade/
 
 | 模块 | 路径 | 现状 |
 |---|---|---|
-| 通信契约 | `source/core/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
-| Redis 缓存 | `source/core/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
+| 通信契约 | `source/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
+| Redis 缓存 | `source/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
 | 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Redis 状态快照、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
 | 算法拆单引擎 | `source/strategy_engine` | 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
 | T0 策略 | `source/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
@@ -113,9 +113,9 @@ lumin_trade/
 通信契约：
 
 ```bash
-cmake -S source/core/comm -B source/core/comm/build
-cmake --build source/core/comm/build
-ctest --test-dir source/core/comm/build --output-on-failure
+cmake -S source/comm_base/comm -B source/comm_base/comm/build
+cmake --build source/comm_base/comm/build
+ctest --test-dir source/comm_base/comm/build --output-on-failure
 ```
 
 网关（含 `--self-check` 冒烟，已注册进 ctest）：
@@ -216,7 +216,7 @@ npm run dev
 
 ## 开发约定
 
-- 热路径报文以 `product/architecture/通信数据结构设计.md` 为准。`source/core/comm` 是它的可编译投影：字段名、顺序、类型不在代码里「优化」。变更只增字段、升 `version`、登记表只顺延不复用。
+- 热路径报文以 `product/architecture/通信数据结构设计.md` 为准。`source/comm_base/comm` 是它的可编译投影：字段名、顺序、类型不在代码里「优化」。变更只增字段、升 `version`、登记表只顺延不复用。
 - T0、网关业务内核不要在模块内复制线上协议，复用 `comm`。
 - AI 信号源两个目录禁止互相导入运行时代码，也不读取账户或成交。
 - 交易 BFF 与管理 BFF 分开部署。管理面不直连下单链路；阈值和急停经配置中心下发生效。

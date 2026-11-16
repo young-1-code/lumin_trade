@@ -38,7 +38,7 @@ docs/
 | 文档 | 内容 |
 |---|---|
 | [策略引擎开发方案](plans/策略引擎开发方案.md) | 一期 T0、二期拆单的范围和顺序 |
-| [2026-11-05-lumin-comm-contract.md](plans/2026-11-05-lumin-comm-contract.md) | `source/core/comm` 任务级计划 |
+| [2026-11-05-lumin-comm-contract.md](plans/2026-11-05-lumin-comm-contract.md) | `source/comm_base/comm` 任务级计划 |
 | [2026-11-09-gateway-dual-process.md](plans/2026-11-09-gateway-dual-process.md) | 网关双进程通道平面 |
 | [2026-11-09-lumin-web-terminal-ui.md](plans/2026-11-09-lumin-web-terminal-ui.md) | 交易终端首版 UI |
 | [ops-monitor-agent设计实现方案.md](plans/ops-monitor-agent设计实现方案.md) | 交易日只读监控与 AI 诊断 Agent |

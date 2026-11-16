@@ -135,7 +135,7 @@ lumin::redis::RedisCache cache(redis_client, "lumin:order:");
 ## 构建测试
 
 ```bash
-cmake -S source/core/redis_cache -B build/redis_cache \
+cmake -S source/comm_base/redis_cache -B build/redis_cache \
   -DLUMIN_REDIS_CACHE_BUILD_TESTS=ON
 cmake --build build/redis_cache -j
 ctest --test-dir build/redis_cache --output-on-failure
