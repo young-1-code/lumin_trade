@@ -123,10 +123,15 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
         grpc_service = std::make_unique<lumin::gw::TradeGatewayGrpcService>(
             *grpc_core, [&app](const lumin::wire::ExecutionReport& report) {
                 return app.enqueue_external_report(report);
+            }, [&app](const lumin::wire::EntityCtrl& control) {
+                return app.enqueue_entity_control(control);
             });
         grpc::ServerBuilder builder;
         builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
-        builder.RegisterService(grpc_service.get());
+        // The implementation serves two generated services, each with its
+        // own grpc::Service base subobject.
+        builder.RegisterService(static_cast<lumin::trading::v1::OrderService::Service*>(grpc_service.get()));
+        builder.RegisterService(static_cast<lumin::trading::v1::ParentOrderService::Service*>(grpc_service.get()));
         grpc_server = builder.BuildAndStart();
         if (!grpc_server) {
             log_line("trade-gateway", "gRPC server failed to bind: " + grpc_addr);

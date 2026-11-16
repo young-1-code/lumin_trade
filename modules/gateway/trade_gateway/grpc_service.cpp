@@ -50,6 +50,100 @@ const char* report_type_name(lumin::trade_gateway::ReportType type)
 
 }  // namespace
 
+grpc::Status TradeGatewayGrpcService::CreateParent(grpc::ServerContext* context,
+                                                   const lumin::trading::v1::CreateParentReq* request,
+                                                   lumin::trading::v1::CreateParentRsp* response)
+{
+    (void)context;
+    if (request == nullptr || response == nullptr) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "missing request");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!control_sink_) {
+        return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "strategy control channel is unavailable");
+    }
+    if (request->idempotency_key().empty() || request->account_id() == 0 || request->symbol().empty() ||
+        request->target_qty() <= 0 || request->time_end_ns() <= request->time_start_ns() ||
+        (request->side() != lumin::trading::v1::BUY && request->side() != lumin::trading::v1::SELL) ||
+        (request->algo() != "twap" && request->algo() != "pov")) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid parent order");
+    }
+    const auto existing = parent_idempotency_.find(request->idempotency_key());
+    if (existing != parent_idempotency_.end()) {
+        response->set_accepted(true);
+        response->set_parent_id(existing->second);
+        return grpc::Status::OK;
+    }
+
+    const uint64_t parent_id = next_parent_id_++;
+    wire::EntityCtrl control{};
+    control.ctrl_id = next_control_id_++;
+    control.entity_id = parent_id;
+    control.acct_id = static_cast<uint32_t>(request->account_id());
+    std::strncpy(control.symbol, request->symbol().c_str(), sizeof(control.symbol) - 1);
+    control.entity = 1;
+    control.action = 1;  // create
+    control.biz = static_cast<uint8_t>(wire::Biz::kSpot);
+    control.side = request->side() == lumin::trading::v1::SELL ? static_cast<uint8_t>(wire::Side::kSell)
+                                                                : static_cast<uint8_t>(wire::Side::kBuy);
+    control.algo = request->algo() == "pov" ? 2 : 1;
+    control.total_qty = request->target_qty();
+    control.price_lo = request->price_limit_e4();
+    control.price_hi = request->price_limit_e4();
+    control.time_start_ns = request->time_start_ns();
+    control.time_end_ns = request->time_end_ns();
+    if (control_sink_(control) != 0) {
+        return grpc::Status(grpc::StatusCode::UNAVAILABLE, "strategy control channel is unavailable");
+    }
+    parent_idempotency_[request->idempotency_key()] = parent_id;
+    response->set_accepted(true);
+    response->set_parent_id(parent_id);
+    log_rpc("CreateParent", "parent_id=" + std::to_string(parent_id));
+    return grpc::Status::OK;
+}
+
+grpc::Status TradeGatewayGrpcService::Action(grpc::ServerContext* context,
+                                             const lumin::trading::v1::ParentActionReq* request,
+                                             lumin::trading::v1::ActionRsp* response)
+{
+    (void)context;
+    if (request == nullptr || response == nullptr || request->parent_id() == 0 || request->action().empty()) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid parent action");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!control_sink_) {
+        return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "strategy control channel is unavailable");
+    }
+    uint8_t action = 0;
+    if (request->action() == "start") action = 2;
+    else if (request->action() == "pause") action = 3;
+    else if (request->action() == "resume") action = 4;
+    else if (request->action() == "stop") action = 5;
+    else if (request->action() == "amend") action = 6;
+    else return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "unknown parent action");
+    if (action == 6 && request->remaining_qty() <= 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "remaining_qty is required for amend");
+    }
+
+    wire::EntityCtrl control{};
+    control.ctrl_id = next_control_id_++;
+    control.entity_id = request->parent_id();
+    control.entity = 1;
+    control.action = action;
+    if (action == 6) {
+        control.total_qty = request->remaining_qty();
+        control.price_lo = request->price_limit_e4();
+        control.price_hi = request->price_limit_e4();
+    }
+    if (control_sink_(control) != 0) {
+        return grpc::Status(grpc::StatusCode::UNAVAILABLE, "strategy control channel is unavailable");
+    }
+    response->set_accepted(true);
+    log_rpc("ParentAction", "parent_id=" + std::to_string(request->parent_id()) +
+                              " action=" + request->action());
+    return grpc::Status::OK;
+}
+
 grpc::Status TradeGatewayGrpcService::PlaceOrder(grpc::ServerContext* context,
                                                  const lumin::trading::v1::PlaceOrderReq* request,
                                                  lumin::trading::v1::PlaceOrderRsp* response)

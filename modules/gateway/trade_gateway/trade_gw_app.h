@@ -114,6 +114,10 @@ class TradeGwApp {
         if (result != 0) {
             return result;
         }
+        result = drain_external_controls();
+        if (result != 0) {
+            return result;
+        }
         result = drain_external_reports();
         if (result != 0) {
             return result;
@@ -141,6 +145,15 @@ class TradeGwApp {
     // channel-plane class remains independent from GatewayCore.
     void set_child_order_handler(ChildOrderHandler handler) { child_order_handler_ = std::move(handler); }
     void set_child_cancel_handler(ChildCancelHandler handler) { child_cancel_handler_ = std::move(handler); }
+
+    // RPC workers enqueue EntityCtrl here; the step thread is the sole
+    // producer of the SPSC reports channel and publishes controls in order.
+    int enqueue_entity_control(const wire::EntityCtrl& control)
+    {
+        std::lock_guard<std::mutex> lock(external_reports_mutex_);
+        external_controls_.push_back(control);
+        return 0;
+    }
 
     // 外部写入口(例如 gRPC)运行在 RPC 工作线程，不能直接操作 reports_
     // 的 SPSC producer。先入队，再由 step() 所在线程统一发布两路回报。
@@ -187,15 +200,11 @@ class TradeGwApp {
         create.time_end_ns = static_cast<int64_t>(now_epoch_ns + 60'000'000'000ULL);
         create.params[0] = {static_cast<uint16_t>(comm::ParamKey::kSliceInterval), 1, 0, 1};
         create.params[1] = {static_cast<uint16_t>(comm::ParamKey::kMaxOrderPerSlice), 1, 0, 1};
-        if (reports_.push(static_cast<uint16_t>(comm::MsgType::kEntityCtrl), comm::kSrcGateway, &create, sizeof(create)) != 0) {
-            return comm::kErrChannelUnavailable;
-        }
+        if (enqueue_entity_control(create) != 0) return comm::kErrChannelUnavailable;
         wire::EntityCtrl start = create;
         start.ctrl_id = 2;
         start.action = 2;  // start
-        if (reports_.push(static_cast<uint16_t>(comm::MsgType::kEntityCtrl), comm::kSrcGateway, &start, sizeof(start)) != 0) {
-            return comm::kErrChannelUnavailable;
-        }
+        if (enqueue_entity_control(start) != 0) return comm::kErrChannelUnavailable;
         demo_started_ = true;
         return 0;
     }
@@ -223,6 +232,19 @@ class TradeGwApp {
                 return result;
             }
             external_reports_.pop_front();
+        }
+        return 0;
+    }
+
+    int drain_external_controls()
+    {
+        std::lock_guard<std::mutex> lock(external_reports_mutex_);
+        while (!external_controls_.empty()) {
+            const wire::EntityCtrl& control = external_controls_.front();
+            const int result = reports_.push(static_cast<uint16_t>(comm::MsgType::kEntityCtrl),
+                                             comm::kSrcGateway, &control, sizeof(control));
+            if (result != 0) return result;
+            external_controls_.pop_front();
         }
         return 0;
     }
@@ -406,6 +428,7 @@ class TradeGwApp {
         bool reports_sent = false;
     };
     std::mutex external_reports_mutex_;
+    std::deque<wire::EntityCtrl> external_controls_;
     std::deque<ExternalReport> external_reports_;
 };
 

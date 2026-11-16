@@ -73,10 +73,62 @@ void test_reports_are_forwarded_in_order()
     assert(forwarded[3].fill_no != 0);
 }
 
+void test_parent_controls_forward_to_strategy_channel()
+{
+    auto adapter = std::make_shared<MockAdapter>();
+    GatewayCore core(adapter);
+    core.start();
+    std::vector<lumin::wire::EntityCtrl> controls;
+    TradeGatewayGrpcService service(core, {}, [&controls](const lumin::wire::EntityCtrl& control) {
+        controls.push_back(control);
+        return 0;
+    });
+
+    grpc::ServerContext context;
+    lumin::trading::v1::CreateParentReq create;
+    create.set_request_id("parent-1");
+    create.set_idempotency_key("parent-key-1");
+    create.set_account_id(7);
+    create.set_symbol("600519");
+    create.set_side(lumin::trading::v1::BUY);
+    create.set_target_qty(1000);
+    create.set_algo("twap");
+    create.set_time_start_ns(1'000'000'000);
+    create.set_time_end_ns(61'000'000'000);
+    create.set_price_limit_e4(16880000);
+    lumin::trading::v1::CreateParentRsp created;
+    assert(service.CreateParent(&context, &create, &created).ok());
+    assert(created.accepted());
+    assert(created.parent_id() != 0);
+    assert(controls.size() == 1);
+    assert(controls.front().entity_id == created.parent_id());
+    assert(controls.front().action == 1);
+    assert(controls.front().total_qty == 1000);
+    assert(controls.front().price_lo == 16880000);
+    assert(controls.front().price_hi == 16880000);
+
+    lumin::trading::v1::CreateParentRsp duplicate;
+    assert(service.CreateParent(&context, &create, &duplicate).ok());
+    assert(duplicate.parent_id() == created.parent_id());
+    assert(controls.size() == 1);
+
+    lumin::trading::v1::ParentActionReq action;
+    action.set_parent_id(created.parent_id());
+    action.set_action("start");
+    action.set_idempotency_key("parent-action-1");
+    lumin::trading::v1::ActionRsp action_response;
+    assert(service.Action(&context, &action, &action_response).ok());
+    assert(action_response.accepted());
+    assert(controls.size() == 2);
+    assert(controls.back().entity_id == created.parent_id());
+    assert(controls.back().action == 2);
+}
+
 }  // namespace
 
 int main()
 {
     test_reports_are_forwarded_in_order();
+    test_parent_controls_forward_to_strategy_channel();
     return 0;
 }

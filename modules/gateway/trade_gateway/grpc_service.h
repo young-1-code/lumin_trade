@@ -1,8 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <mutex>
+#include <unordered_map>
 #include <utility>
 
 #include <grpcpp/grpcpp.h>
@@ -16,12 +18,16 @@ namespace lumin::gw {
 // Unary write-side adapter used by trade-backend. The first MVP exposes
 // normal orders and cancellations; parent-order RPCs remain on the strategy
 // control path until GatewayCore gains the parent reservation model.
-class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::Service {
+class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::Service,
+                                      public lumin::trading::v1::ParentOrderService::Service {
  public:
     using ReportSink = std::function<int(const wire::ExecutionReport&)>;
+    using EntityControlSink = std::function<int(const wire::EntityCtrl&)>;
 
-    explicit TradeGatewayGrpcService(lumin::trade_gateway::GatewayCore& core, ReportSink report_sink = {})
-        : core_(core), report_sink_(std::move(report_sink)) {}
+    explicit TradeGatewayGrpcService(lumin::trade_gateway::GatewayCore& core,
+                                     ReportSink report_sink = {},
+                                     EntityControlSink control_sink = {})
+        : core_(core), report_sink_(std::move(report_sink)), control_sink_(std::move(control_sink)) {}
 
     grpc::Status PlaceOrder(grpc::ServerContext* context,
                             const lumin::trading::v1::PlaceOrderReq* request,
@@ -33,6 +39,13 @@ class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::S
                              const lumin::trading::v1::CancelBatchReq* request,
                              lumin::trading::v1::CancelRsp* response) override;
 
+    grpc::Status CreateParent(grpc::ServerContext* context,
+                              const lumin::trading::v1::CreateParentReq* request,
+                              lumin::trading::v1::CreateParentRsp* response) override;
+    grpc::Status Action(grpc::ServerContext* context,
+                        const lumin::trading::v1::ParentActionReq* request,
+                        lumin::trading::v1::ActionRsp* response) override;
+
  private:
     grpc::Status place_order(const lumin::trading::v1::PlaceOrderReq& request,
                              lumin::trading::v1::PlaceOrderRsp& response);
@@ -42,7 +55,11 @@ class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::S
 
     lumin::trade_gateway::GatewayCore& core_;
     ReportSink report_sink_;
+    EntityControlSink control_sink_;
     std::size_t published_report_count_{0};
+    uint64_t next_parent_id_{1};
+    uint64_t next_control_id_{1};
+    std::unordered_map<std::string, uint64_t> parent_idempotency_;
     std::mutex mutex_;
 };
 

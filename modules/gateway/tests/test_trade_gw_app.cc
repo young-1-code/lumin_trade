@@ -221,11 +221,47 @@ void test_external_report_bridge()
     assert(std::memcmp(body, &report, sizeof(report)) == 0);
 }
 
+void test_entity_control_queue_publishes_on_step_thread()
+{
+    SpscPublisher engine_pub;
+    assert(engine_pub.create(kCapacity, "gw-trade-app-control-engine", MemoryType::Thread) == channel_status::kOk);
+    Pulisher md_pub;
+    assert(md_pub.create(kCapacity, "gw-trade-app-control-md", MemoryType::Thread) == channel_status::kOk);
+
+    TradeGwApp app;
+    app.attach_engine(engine_pub.shared_memory());
+    app.attach_md(md_pub.shared_memory());
+    TradeGwConfig cfg;
+    cfg.type = MemoryType::Thread;
+    assert(app.init(cfg) == 0);
+    SpscSubscriber reports_sub;
+    assert(reports_sub.subscribe(app.reports_shm()) == channel_status::kOk);
+
+    lumin::wire::EntityCtrl control{};
+    control.ctrl_id = 11;
+    control.entity_id = 22;
+    control.entity = 1;
+    control.action = 1;
+    control.total_qty = 100;
+    std::strncpy(control.symbol, "600519", sizeof(control.symbol) - 1);
+    assert(app.enqueue_entity_control(control) == 0);
+    assert(app.step(get_ns_monotonic()) == 0);
+
+    MsgHeader hdr{};
+    char body[lumin::gw::kMaxFrameBody];
+    uint16_t body_len = 0;
+    assert(pop_and_decode(reports_sub, hdr, body, body_len));
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kEntityCtrl));
+    assert(body_len == sizeof(control));
+    assert(std::memcmp(body, &control, sizeof(control)) == 0);
+}
+
 }  // namespace
 
 int main()
 {
     test_fanout_projection_and_resync();
     test_external_report_bridge();
+    test_entity_control_queue_publishes_on_step_thread();
     return 0;
 }
