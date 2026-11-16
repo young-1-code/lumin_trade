@@ -15,6 +15,9 @@
 #include <string>
 #include <thread>
 
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
+
 #ifdef LUMIN_GATEWAY_HAS_GRPC_QUERY
 #include <grpcpp/grpcpp.h>
 
@@ -46,7 +49,8 @@ void on_signal(int)
 
 void log_line(const char* tag, const std::string& message)
 {
-    std::fprintf(stderr, "[%lld] %s: %s\n", static_cast<long long>(lumin::codec::epoch_ns_now()), tag, message.c_str());
+    auto& logger = flux::get(tag);
+    FLUX_INFO(logger, "{}: {}", tag, message);
 }
 
 void print_help()
@@ -57,6 +61,13 @@ void print_help()
         "  usage:     lumin-query-gw [--help|--self-check] [--topic-suffix SUFFIX] [--grpc-addr HOST:PORT]\n"
         "  defaults:  silence=3000ms retry=100ms\n",
         lumin::gw::kTopicGwFanout);
+}
+
+void init_logging()
+{
+    flux::Config config;
+    config.sinks = {flux::make_stdout_sink(stderr)};
+    flux::init(std::move(config));
 }
 
 int run_default(const std::string& topic_suffix = {}, const std::string& grpc_addr = {})
@@ -77,12 +88,15 @@ int run_default(const std::string& topic_suffix = {}, const std::string& grpc_ad
 
 #ifdef LUMIN_GATEWAY_HAS_GRPC_QUERY
     std::unique_ptr<lumin::gw::QueryGatewayReportService> grpc_service;
+    std::unique_ptr<lumin::gw::QueryGatewayQueryService> grpc_query_service;
     std::unique_ptr<grpc::Server> grpc_server;
     if (!grpc_addr.empty()) {
         grpc_service = std::make_unique<lumin::gw::QueryGatewayReportService>(app);
+        grpc_query_service = std::make_unique<lumin::gw::QueryGatewayQueryService>(app);
         grpc::ServerBuilder builder;
         builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
         builder.RegisterService(grpc_service.get());
+        builder.RegisterService(grpc_query_service.get());
         grpc_server = builder.BuildAndStart();
         if (!grpc_server) {
             log_line("query-gateway", "gRPC server failed to bind: " + grpc_addr);
@@ -157,8 +171,12 @@ int main(int argc, char** argv)
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "--self-check") == 0) {
-        return run_self_check();
+        init_logging();
+        const int result = run_self_check();
+        flux::shutdown();
+        return result;
     }
+    init_logging();
     std::string topic_suffix;
     std::string grpc_addr;
     for (int i = 1; i < argc; ++i) {
@@ -167,13 +185,16 @@ int main(int argc, char** argv)
         } else if (std::strcmp(argv[i], "--grpc-addr") == 0 && i + 1 < argc) {
             grpc_addr = argv[++i];
         } else {
-            std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
+            FLUX_ERROR(flux::get("query-gateway"), "unknown argument: {}", argv[i]);
             print_help();
+            flux::shutdown();
             return 2;
         }
     }
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    return run_default(topic_suffix, grpc_addr);
+    const int result = run_default(topic_suffix, grpc_addr);
+    flux::shutdown();
+    return result;
 }

@@ -5,6 +5,9 @@
 #include <cstring>
 #include <string>
 
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
+
 #include "comm/codec/time.h"
 
 namespace lumin::gw {
@@ -12,8 +15,8 @@ namespace {
 
 void log_rpc(const char* method, const std::string& detail)
 {
-    std::fprintf(stderr, "trade-gateway: grpc %s %s\n", method, detail.c_str());
-    std::fflush(stderr);
+    auto& logger = flux::get("trade-gateway.grpc");
+    FLUX_INFO(logger, "{} {}", method, detail);
 }
 
 const char* status_name(lumin::trade_gateway::OrderStatus status)

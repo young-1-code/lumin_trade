@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(lumin_gateway LANGUAGES CXX)
 
-# 全工程 C++17(禁 gnu 扩展),保证与 comm/byte_channel 编译口径一致
-set(CMAKE_CXX_STANDARD 17)
+# 全工程 C++20(禁 gnu 扩展),满足 flux-log 的 std::format/source_location 依赖
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -11,6 +11,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # lumin_comm, 不依赖默认命名
 set(LUMIN_COMM_BUILD_TESTS OFF)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm lumin_comm)
+
+# All process diagnostics use the shared asynchronous flux-log backend.
+set(FLUX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(FLUX_BUILD_BENCH OFF CACHE BOOL "" FORCE)
+set(FLUX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log lumin_flux_log)
 
 # 三告警旗只作用于 gateway 自身: 目录级编译选项只影响其后创建的目标/子目录,
 # 放在 add_subdirectory(lumin_comm) 之后, 不给契约模块的构建口径加码
@@ -27,7 +33,7 @@ target_compile_features(lumin_gw_common INTERFACE cxx_std_17)
 
 # 公共头直接引用 comm 契约头(boot.h 已用 "comm/codec/time.h"): 把依赖挂
 # INTERFACE 上, 消费方只链 lumin::gw 即自包含, 不必记住双库清单
-target_link_libraries(lumin_gw_common INTERFACE lumin_comm)
+target_link_libraries(lumin_gw_common INTERFACE lumin_comm flux)
 
 # byte_channel 只读依赖(独立仓库, 绝不修改): channel.hpp/spsc_channel.hpp/
 # mem_region.hpp 在 core/ipc 下, 而其内部 #include "channel_comm.h" 的解析根
@@ -87,9 +93,11 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_c
     target_include_directories(lumin_gateway_grpc PUBLIC
         ${LUMIN_TRADING_PROTO_GEN_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    # grpc_service.cpp uses flux-log directly; lumin::gw propagates the same
+    # dependency to all process and bridge targets.
     target_link_libraries(lumin_gateway_grpc PUBLIC
         lumin_trade_core lumin::gw gRPC::grpc++ protobuf::libprotobuf)
-    target_compile_features(lumin_gateway_grpc PUBLIC cxx_std_17)
+    target_compile_features(lumin_gateway_grpc PUBLIC cxx_std_20)
     target_compile_options(lumin_gateway_grpc PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_grpc lumin_trade_core)
     target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC=1)
@@ -100,6 +108,10 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_c
         add_executable(test_trade_gateway_grpc_bridge tests/test_trade_gateway_grpc_bridge.cc)
         target_link_libraries(test_trade_gateway_grpc_bridge PRIVATE lumin_gateway_grpc)
         target_compile_options(test_trade_gateway_grpc_bridge PRIVATE -Wall -Wextra -Wpedantic)
+
+        add_executable(test_query_gateway_grpc_service tests/test_query_gateway_grpc_service.cc)
+        target_link_libraries(test_query_gateway_grpc_service PRIVATE lumin_gateway_grpc)
+        target_compile_options(test_query_gateway_grpc_service PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 else()
     message(STATUS "gRPC C++ runtime not found; lumin-trade-gw will build without --grpc-addr")
@@ -109,6 +121,9 @@ if(LUMIN_GATEWAY_BUILD_TESTS)
     enable_testing()
     if(TARGET test_trade_gateway_grpc_bridge)
         add_test(NAME test_trade_gateway_grpc_bridge COMMAND test_trade_gateway_grpc_bridge)
+    endif()
+    if(TARGET test_query_gateway_grpc_service)
+        add_test(NAME test_query_gateway_grpc_service COMMAND test_query_gateway_grpc_service)
     endif()
     # 进程级冒烟:main 只做接线,自检自建 pid 后缀的模拟生产者跑几轮 step
     add_test(NAME trade_gateway_self_check COMMAND lumin-trade-gw --self-check)

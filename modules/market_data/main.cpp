@@ -8,6 +8,9 @@
 #include <string>
 #include <thread>
 
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
+
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #include "channel.hpp"
@@ -21,6 +24,13 @@
 namespace {
 std::atomic<bool> stop{false};
 void handle_signal(int) { stop.store(true, std::memory_order_relaxed); }
+
+void init_logging()
+{
+    flux::Config config;
+    config.sinks = {flux::make_stdout_sink(stderr)};
+    flux::init(std::move(config));
+}
 
 void usage()
 {
@@ -51,7 +61,7 @@ int run_self_check()
     lumin::market_data::ReplayGateway<SpscPublisher, SpscSubscriber, SpscPublisher, SpscSubscriber> app;
     std::string error;
     if (app.init(config, &error) != 0) {
-        std::cerr << "self-check init failed: " << error << '\n';
+        FLUX_ERROR(flux::get("market-data"), "self-check init failed: {}", error);
         return 1;
     }
     SpscSubscriber snapshot_sub;
@@ -63,7 +73,8 @@ int run_self_check()
     if (app.step(get_ns_monotonic()) != 0 || !app.done()) return 1;
     std::remove(snapshot.c_str());
     std::remove(signals.c_str());
-    std::cout << "self-check ok: snapshots=" << app.snapshot_count() << " signals=" << app.signal_count() << '\n';
+    FLUX_INFO(flux::get("market-data"), "self-check ok: snapshots={} signals={}", app.snapshot_count(),
+              app.signal_count());
     return 0;
 }
 
@@ -72,13 +83,13 @@ int run(const lumin::market_data::ReplayConfig& config)
     lumin::market_data::ReplayGateway<Pulisher, Subscriber, Pulisher, Subscriber> app;
     std::string error;
     if (app.init(config, &error) != 0) {
-        std::cerr << "lumin-market-data: " << error << '\n';
+        FLUX_ERROR(flux::get("market-data"), "{}", error);
         return 1;
     }
     while (!stop.load(std::memory_order_relaxed)) {
         const int result = app.step(get_ns_monotonic());
         if (result != 0) {
-            std::cerr << "lumin-market-data: publish failed: " << result << '\n';
+            FLUX_ERROR(flux::get("market-data"), "publish failed: {}", result);
             return 1;
         }
         if (app.done() && config.once) break;
@@ -94,7 +105,12 @@ int main(int argc, char** argv)
         usage();
         return 0;
     }
-    if (argc == 2 && std::strcmp(argv[1], "--self-check") == 0) return run_self_check();
+    if (argc == 2 && std::strcmp(argv[1], "--self-check") == 0) {
+        init_logging();
+        const int result = run_self_check();
+        flux::shutdown();
+        return result;
+    }
     lumin::market_data::ReplayConfig config;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -130,7 +146,10 @@ int main(int argc, char** argv)
         else { usage(); return 2; }
     }
     if (config.snapshot_path.empty()) { usage(); return 2; }
+    init_logging();
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
-    return run(config);
+    const int result = run(config);
+    flux::shutdown();
+    return result;
 }

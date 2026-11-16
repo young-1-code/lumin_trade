@@ -8,10 +8,20 @@
 #include <string>
 #include <unistd.h>
 
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
+
 #include "lumin/strategy_engine/shared_transport.hpp"
 
 namespace {
 lumin::strategy::StrategyProcess* g_process = nullptr;
+
+void init_logging()
+{
+    flux::Config config;
+    config.sinks = {flux::make_stdout_sink(stderr)};
+    flux::init(std::move(config));
+}
 
 void handle_signal(int) {
     if (g_process != nullptr) g_process->request_stop();
@@ -225,7 +235,7 @@ int self_check() {
     input.market = market;
     process.submit(input);
     process.run_once(1);
-    std::cout << "strategy_engine self-check: executors=" << process.executor_count() << "\n";
+    FLUX_INFO(flux::get("strategy-engine"), "self-check: executors={}", process.executor_count());
     return 0;
 }
 
@@ -239,7 +249,14 @@ int main(int argc, char** argv) {
                      "stdin commands: create/start/pause/resume/stop/market/fill\n";
         return 0;
     }
-    if (argc > 1 && std::string(argv[1]) == "--self-check") return self_check();
+    if (argc > 1 && std::string(argv[1]) == "--self-check") {
+        init_logging();
+        const int result = self_check();
+        flux::shutdown();
+        return result;
+    }
+
+    init_logging();
 
     bool shared = false;
     std::string topic_suffix;
@@ -250,24 +267,27 @@ int main(int argc, char** argv) {
         } else if (arg == "--topic-suffix" && i + 1 < argc) {
             topic_suffix = argv[++i];
         } else {
-            std::cerr << "unknown argument: " << arg << "\n";
+            FLUX_ERROR(flux::get("strategy-engine"), "unknown argument: {}", arg);
+            flux::shutdown();
             return 2;
         }
     }
 
     std::unique_ptr<lumin::strategy::IProcessTransport> transport;
+    lumin::strategy::SharedTransport* shared_transport_ptr = nullptr;
     if (shared) {
         auto shared_transport = std::make_unique<lumin::strategy::SharedTransport>(
             lumin::strategy::SharedTransport::Config{topic_suffix, {}});
         std::string error;
         const int result = shared_transport->init(&error);
         if (result != 0) {
-            std::cerr << "strategy-engine shared transport init failed: " << error << "\n";
+            FLUX_ERROR(flux::get("strategy-engine"), "shared transport init failed: {}", error);
+            flux::shutdown();
             return 1;
         }
-        std::cerr << "strategy-engine shared transport ready";
-        if (!topic_suffix.empty()) std::cerr << " suffix=" << topic_suffix;
-        std::cerr << "\n";
+        FLUX_INFO(flux::get("strategy-engine"), "strategy-engine shared transport ready{}",
+                  topic_suffix.empty() ? std::string{} : " suffix=" + topic_suffix);
+        shared_transport_ptr = shared_transport.get();
         transport = std::move(shared_transport);
     } else {
         transport = std::make_unique<StdinTransport>();
@@ -277,5 +297,10 @@ int main(int argc, char** argv) {
     g_process = &process;
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
-    return process.run();
+    const int result = process.run();
+    if (shared_transport_ptr != nullptr && !shared_transport_ptr->error().empty()) {
+        FLUX_ERROR(flux::get("strategy-engine"), "shared transport stopped: {}", shared_transport_ptr->error());
+    }
+    flux::shutdown();
+    return result;
 }

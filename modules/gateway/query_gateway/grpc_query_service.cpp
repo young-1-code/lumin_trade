@@ -31,7 +31,7 @@ grpc::Status QueryGatewayReportService::Subscribe(
             if (report.report_seq == 0 || report.report_seq <= last_sent_seq) {
                 continue;
             }
-            if (!writer->Write(to_proto(report))) {
+            if (!writer->Write(to_report_event(report))) {
                 return grpc::Status::OK;
             }
             last_sent_seq = report.report_seq;
@@ -47,7 +47,7 @@ grpc::Status QueryGatewayReportService::Subscribe(
     return grpc::Status::OK;
 }
 
-lumin::trading::v1::ReportEvent QueryGatewayReportService::to_proto(const wire::ExecutionReport& report)
+lumin::trading::v1::ReportEvent to_report_event(const wire::ExecutionReport& report)
 {
     lumin::trading::v1::ReportEvent result;
     result.set_report_seq(report.report_seq);
@@ -68,6 +68,43 @@ lumin::trading::v1::ReportEvent QueryGatewayReportService::to_proto(const wire::
     result.set_fill_no(report.fill_no);
     result.set_ts_ns(report.ts_ns);
     return result;
+}
+
+grpc::Status QueryGatewayQueryService::GetFills(
+    grpc::ServerContext* context, const lumin::trading::v1::FillQueryReq* request,
+    lumin::trading::v1::FillQueryRsp* response)
+{
+    if (context == nullptr || request == nullptr || response == nullptr) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "missing query context");
+    }
+    constexpr uint32_t kDefaultLimit = 100;
+    constexpr uint32_t kMaxLimit = 1000;
+    const uint32_t requested_limit = request->limit() == 0 ? kDefaultLimit : request->limit();
+    if (requested_limit > kMaxLimit) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "fill query limit exceeds 1000");
+    }
+
+    const QueryGwApp::ReportSnapshot snapshot = app_.reports_snapshot(request->account_id());
+    const bool cursor_matches_epoch = request->epoch() == 0 || request->epoch() == snapshot.epoch;
+    const uint64_t after_seq = cursor_matches_epoch ? request->after_report_seq() : 0;
+    uint32_t returned = 0;
+    bool has_more = false;
+    for (const auto& report : snapshot.reports) {
+        if (report.rpt_type != static_cast<uint8_t>(wire::RptType::kFill) ||
+            report.report_seq == 0 || report.report_seq <= after_seq) {
+            continue;
+        }
+        if (returned >= requested_limit) {
+            has_more = true;
+            break;
+        }
+        *response->add_fills() = to_report_event(report);
+        ++returned;
+    }
+    response->set_boot_id(snapshot.boot_id);
+    response->set_epoch(snapshot.epoch);
+    response->set_has_more(has_more);
+    return grpc::Status::OK;
 }
 
 }  // namespace lumin::gw

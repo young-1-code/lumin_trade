@@ -16,6 +16,9 @@
 #include <string>
 #include <thread>
 
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
+
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wsign-compare"
@@ -48,7 +51,8 @@ void on_signal(int)
 
 void log_line(const char* tag, const std::string& message)
 {
-    std::fprintf(stderr, "[%lld] %s: %s\n", static_cast<long long>(lumin::codec::epoch_ns_now()), tag, message.c_str());
+    auto& logger = flux::get(tag);
+    FLUX_INFO(logger, "{}: {}", tag, message);
 }
 
 void print_help()
@@ -60,6 +64,13 @@ void print_help()
         "  usage:     lumin-trade-gw [--help|--self-check] [--topic-suffix SUFFIX] [--demo] [--grpc-addr HOST:PORT]\n"
         "  defaults:  heartbeat=1000ms silence=3000ms push_timeout=200ms retry=100ms\n",
         lumin::gw::kTopicEngEvt, lumin::gw::kTopicMdSnapshot, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout);
+}
+
+void init_logging()
+{
+    flux::Config config;
+    config.sinks = {flux::make_stdout_sink(stderr)};
+    flux::init(std::move(config));
 }
 
 int run_default(const std::string& topic_suffix = {}, bool demo = false, const std::string& grpc_addr = {})
@@ -189,8 +200,12 @@ int main(int argc, char** argv)
         return 0;
     }
     if (argc > 1 && std::strcmp(argv[1], "--self-check") == 0) {
-        return run_self_check();
+        init_logging();
+        const int result = run_self_check();
+        flux::shutdown();
+        return result;
     }
+    init_logging();
     std::string topic_suffix;
     bool demo = false;
     std::string grpc_addr;
@@ -202,13 +217,16 @@ int main(int argc, char** argv)
         } else if (std::strcmp(argv[i], "--grpc-addr") == 0 && i + 1 < argc) {
             grpc_addr = argv[++i];
         } else {
-            std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
+            FLUX_ERROR(flux::get("trade-gateway"), "unknown argument: {}", argv[i]);
             print_help();
+            flux::shutdown();
             return 2;
         }
     }
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    return run_default(topic_suffix, demo, grpc_addr);
+    const int result = run_default(topic_suffix, demo, grpc_addr);
+    flux::shutdown();
+    return result;
 }

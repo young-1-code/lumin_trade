@@ -3,8 +3,8 @@ syntax = "proto3";
 package lumin.trading.v1;
 
 // The MVP contract between trade-backend and the two gateway processes.
-// Order writes are hosted by trade_gateway; ReportStream is hosted by
-// query_gateway. Query row RPCs remain reserved for a later read API phase.
+// Order writes and read-side ReportStream/GetFills are hosted by the
+// corresponding trade_gateway/query_gateway processes.
 service OrderService {
   rpc PlaceOrder(PlaceOrderReq) returns (PlaceOrderRsp);
   rpc CancelOrder(CancelReq) returns (CancelRsp);
@@ -21,6 +21,12 @@ service ParentOrderService {
 // topics for the web terminal.
 service ReportStream {
   rpc Subscribe(ReportSub) returns (stream ReportEvent);
+}
+
+// Read-side point query hosted by query_gateway. The MVP exposes fills from
+// the bounded read replica; order/parent row queries can be added separately.
+service QueryService {
+  rpc GetFills(FillQueryReq) returns (FillQueryRsp);
 }
 
 enum Side {
@@ -132,4 +138,23 @@ message ReportEvent {
   int64 avg_fill_price_e4 = 15;
   uint64 fill_no = 16;
   int64 ts_ns = 17;
+}
+
+message FillQueryReq {
+  // Zero selects all accounts. The query gateway applies this filter before
+  // serializing rows so callers never need the full replica snapshot.
+  uint64 account_id = 1;
+  // Return fills strictly after this report sequence within the requested
+  // epoch. A mismatched non-zero epoch means the cursor is stale and is
+  // ignored, allowing callers to recover after RESYNC.
+  uint64 after_report_seq = 2;
+  uint32 limit = 3;
+  uint64 epoch = 4;
+}
+
+message FillQueryRsp {
+  repeated ReportEvent fills = 1;
+  uint64 boot_id = 2;
+  uint64 epoch = 3;
+  bool has_more = 4;
 }

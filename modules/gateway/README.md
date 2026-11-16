@@ -37,6 +37,12 @@ modules/gateway/
 `OrderService.PlaceOrder/CancelOrder/CancelBatch`；当前服务使用 MockAdapter
 完成普通限价单的 ACK，便于先跑通 Web → BFF → 网关链路。
 
+同一地址上的 `lumin-query-gw` 同时提供查询侧的
+`ReportStream.Subscribe` 和 `QueryService.GetFills`。`GetFills` 从最近 1024
+条回报镜像中只返回成交回报，`account_id=0` 查询全部账户；`limit=0` 默认
+100、最大 1000，使用响应中的 `epoch` 与最后一个 `report_seq` 继续分页。
+网关发生 RESYNC 后 epoch 会变化，调用方应丢弃旧游标重新查询。
+
 macOS 可先安装 `brew install grpc protobuf`，再重新配置构建目录：
 
 ```bash

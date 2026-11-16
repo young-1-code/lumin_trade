@@ -29,7 +29,7 @@
 
 ## 架构
 
-交易核心是四个 C++ 进程，热路径走 `byte_channel`（SPSC 共享内存），周边用 gRPC / REST / WebSocket。查询和页面推送从交易进程拆出，避免拖慢下单和回报。
+交易核心是四个 C++ 进程，热路径走 `byte_channel`（SPSC 共享内存），进程诊断统一写入 `flux-log`，周边用 gRPC / REST / WebSocket。查询和页面推送从交易进程拆出，避免拖慢下单和回报。
 
 ```text
   trade-web (React)                 admin-web (React, 内网独立域名)
@@ -74,6 +74,7 @@ lumin_trade/
 └── modules/                 可独立构建或部署的工程模块
     ├── comm_base/
     │   ├── comm/            通信契约（header-only，C++17）
+    │   ├── flux-log/        统一异步日志（C++20）
     │   └── redis_cache/     Redis 两级缓存（本地读 + 异步写）
     ├── gateway/             trade_gateway + query_gateway 双进程
     ├── market_data/          行情与信号网关（AkShare 回放）
@@ -94,10 +95,10 @@ lumin_trade/
 |---|---|---|
 | 通信契约 | `modules/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
-| 交易/查询网关 | `modules/gateway` | 双进程 Shared 通道、交易 gRPC 写入和 query_gateway ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
-| 行情与信号网关 | `modules/market_data` | C++17 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
+| 交易/查询网关 | `modules/gateway` | C++20 + `flux-log` 双进程 Shared 通道、交易 gRPC 写入和 query_gateway ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
+| 行情与信号网关 | `modules/market_data` | C++20 + `flux-log` 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
-| 算法拆单引擎 | `modules/strategy_engine` | 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
+| 算法拆单引擎 | `modules/strategy_engine` | C++20 + `flux-log` 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
 | T0 策略 | `modules/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `modules/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `modules/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
@@ -112,7 +113,7 @@ lumin_trade/
 
 ## 本地构建与测试
 
-各模块独立构建，没有仓库级一键脚本。C++ 目标要求 C++17。
+各模块独立构建，没有仓库级一键脚本。通信契约、Redis 缓存和 T0 策略库使用 C++17；交易网关、行情网关和算法拆单进程使用 C++20，并通过 `flux-log` 输出运行日志。
 
 通信契约：
 

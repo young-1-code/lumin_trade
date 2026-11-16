@@ -9,6 +9,8 @@
 
 namespace lumin::gw {
 
+lumin::trading::v1::ReportEvent to_report_event(const wire::ExecutionReport& report);
+
 // Read-side ReportStream adapter. QueryGwApp owns the fanout consumer and
 // exposes copied snapshots so the gRPC writer never touches ReplicaStore
 // while the step loop is mutating it.
@@ -21,8 +23,21 @@ class QueryGatewayReportService final : public lumin::trading::v1::ReportStream:
                            grpc::ServerWriter<lumin::trading::v1::ReportEvent>* writer) override;
 
  private:
-    static lumin::trading::v1::ReportEvent to_proto(const wire::ExecutionReport& report);
+    QueryGwApp& app_;
+};
 
+// Unary read-side adapter for bounded fill history. The service returns a
+// copied snapshot, so RPC workers never touch ReplicaStore concurrently with
+// the fanout consumer.
+class QueryGatewayQueryService final : public lumin::trading::v1::QueryService::Service {
+ public:
+    explicit QueryGatewayQueryService(QueryGwApp& app) : app_(app) {}
+
+    grpc::Status GetFills(grpc::ServerContext* context,
+                          const lumin::trading::v1::FillQueryReq* request,
+                          lumin::trading::v1::FillQueryRsp* response) override;
+
+ private:
     QueryGwApp& app_;
 };
 

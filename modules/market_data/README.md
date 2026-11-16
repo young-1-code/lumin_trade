@@ -3,7 +3,7 @@
 `lumin-market-data` 是行情与信号网关的可运行回放进程。它把标准化的
 AkShare 日线数据和 AI 信号 fixture 编码成通信契约中的 `MdL1Snapshot`、
 `MdSignal` 帧，分别发布到 `lumin.md.snapshot` 与 `lumin.md.signal`。
-进程本身只依赖 C++17 和 `byte_channel`，不在交易热路径中加载 Python 或
+进程本身使用 C++20、`byte_channel` 和 `flux-log`，不在交易热路径中加载 Python 或
 AkShare；AkShare 只负责把在线数据下载成可审计、可重复回放的 CSV。
 
 ## 数据格式
