@@ -40,6 +40,10 @@ class QueryGwApp {
  public:
     struct ReportSnapshot {
         uint64_t boot_id = 0;
+        // Increments whenever the fanout projection is replaced (trade boot
+        // change or RESYNC_BEGIN). A report sequence is only monotonic within
+        // one epoch, so consumers use this value to reset their cursors.
+        uint64_t epoch = 0;
         std::vector<wire::ExecutionReport> reports;
     };
 
@@ -77,22 +81,31 @@ class QueryGwApp {
                     std::lock_guard<std::mutex> lock(replica_mutex_);
                     trade_boot_id_ = fanout_.boot_id();
                     replica_.clear();
+                    ++report_epoch_;
+                    ++report_version_;
                 }
+                report_cv_.notify_all();
                 result = resubscribe_fanout();
                 if (result != 0) {
                     return result;
                 }
                 continue;  // 心跳本身不进副本
             }
+            bool notify_report = false;
             {
                 std::lock_guard<std::mutex> lock(replica_mutex_);
                 trade_boot_id_ = fanout_.boot_id();
                 result = replica_.on_frame(frame.hdr, frame.body);
-                if (result == 0 && frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kExecReport)) {
+                if (result == 0 && frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kResyncBegin)) {
+                    ++report_epoch_;
                     ++report_version_;
-                    report_cv_.notify_all();
+                    notify_report = true;
+                } else if (result == 0 && frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kExecReport)) {
+                    ++report_version_;
+                    notify_report = true;
                 }
             }
+            if (notify_report) report_cv_.notify_all();
             if (result != 0) {
                 return result;
             }
@@ -121,6 +134,7 @@ class QueryGwApp {
         std::lock_guard<std::mutex> lock(replica_mutex_);
         ReportSnapshot result;
         result.boot_id = trade_boot_id_;
+        result.epoch = report_epoch_;
         result.reports.reserve(replica_.fill_count());
         for (size_t i = 0; i < replica_.fill_count(); ++i) {
             const auto* report = replica_.fill_at(i);
@@ -162,6 +176,7 @@ class QueryGwApp {
     mutable std::condition_variable report_cv_;
     uint64_t report_version_ = 0;
     uint64_t trade_boot_id_ = 0;
+    uint64_t report_epoch_ = 0;
 };
 
 }  // namespace lumin::gw

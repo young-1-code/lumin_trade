@@ -113,6 +113,7 @@ void test_replica_and_resync()
     const auto report_snapshot = app.reports_snapshot();
     assert(report_snapshot.reports.size() == 1);
     assert(std::memcmp(&report_snapshot.reports[0], &fill, sizeof(fill)) == 0);
+    const auto initial_report_epoch = report_snapshot.epoch;
     const auto filtered_snapshot = app.reports_snapshot(999);
     assert(filtered_snapshot.reports.empty());
 
@@ -126,6 +127,7 @@ void test_replica_and_resync()
     assert(replica.parent_state(100) == nullptr);
     assert(replica.progress(100) == nullptr);
     assert(replica.fill_count() == 0);
+    assert(app.reports_snapshot().epoch > initial_report_epoch);
 
     lumin::wire::ResyncMark end{};
     end.boot_id = 0xAAAA;
@@ -134,6 +136,18 @@ void test_replica_and_resync()
     assert(app.step(get_ns_monotonic()) == 0);
     assert(!replica.resyncing());
     assert(replica.last_resync_count() == 2);
+
+    // A RESYNC can happen without a trade_gateway boot change. Report
+    // sequence numbers may restart from one in the new projection, so the
+    // stream epoch must distinguish it from the previous cursor.
+    fill.report_seq = 1;
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kExecReport), kSrcGateway, 7,
+               &fill, sizeof(fill));
+    assert(app.step(get_ns_monotonic()) == 0);
+    const auto resynced_snapshot = app.reports_snapshot();
+    assert(resynced_snapshot.epoch > initial_report_epoch);
+    assert(resynced_snapshot.reports.size() == 1);
+    assert(resynced_snapshot.reports[0].report_seq == 1);
 
     // --- ③ trade_gateway boot 变化:清副本 + 重订阅,之后仍能收帧 ---
     lumin::wire::ParentStateMsg parent_c{};

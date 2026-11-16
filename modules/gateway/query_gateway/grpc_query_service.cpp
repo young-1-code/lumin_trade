@@ -15,19 +15,19 @@ grpc::Status QueryGatewayReportService::Subscribe(
     }
     const uint64_t account_id = request == nullptr ? 0 : request->account_id();
 
-    uint64_t boot_id = 0;
+    uint64_t report_epoch = 0;
     uint64_t observed_version = app_.report_version();
     uint64_t last_sent_seq = 0;
     while (!context->IsCancelled()) {
         const QueryGwApp::ReportSnapshot snapshot = app_.reports_snapshot(account_id);
-        if (snapshot.boot_id != boot_id) {
-            boot_id = snapshot.boot_id;
+        if (snapshot.epoch != report_epoch) {
+            report_epoch = snapshot.epoch;
             last_sent_seq = 0;
         }
         for (const auto& report : snapshot.reports) {
             // report_seq is the ordered idempotency key defined by the wire
-            // contract. A fresh gateway boot resets the cursor above, allowing
-            // sequence numbers to restart safely after RESYNC.
+            // contract. The epoch resets on either a fresh gateway boot or a
+            // RESYNC_BEGIN, allowing sequence numbers to restart safely.
             if (report.report_seq == 0 || report.report_seq <= last_sent_seq) {
                 continue;
             }

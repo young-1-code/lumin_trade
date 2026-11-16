@@ -4,6 +4,7 @@ import { buildApp } from '../src/main.js';
 import type { TradeGatewayClient } from '../src/gateway/tradeGatewayGrpc.js';
 import { Ledger } from '../src/domain/ledger.js';
 import type { GatewayExecutionReport, Order } from '../src/domain/types.js';
+import { decodeGatewayReport } from '../src/gateway/tradeGatewayReports.js';
 import type { GatewayReportSource } from '../src/gateway/tradeGatewayReports.js';
 
 const LOGIN = { username: 'trader01', password: 'lumin-trade', totp: '123456' };
@@ -13,6 +14,20 @@ describe('trade_gateway gRPC write adapter', () => {
 
   afterEach(async () => {
     if (app) await app.close();
+  });
+
+  test('decodes signed int64 report fields using protobuf two\'s complement', () => {
+    // field 12 (price_e4) = -100 encoded as an unsigned 64-bit varint.
+    const value = (1n << 64n) - 100n;
+    const bytes: number[] = [0x60];
+    let remaining = value;
+    do {
+      let byte = Number(remaining & 0x7fn);
+      remaining >>= 7n;
+      if (remaining !== 0n) byte |= 0x80;
+      bytes.push(byte);
+    } while (remaining !== 0n);
+    expect(decodeGatewayReport(Buffer.from(bytes)).price).toBe('-100');
   });
 
   test('routes a REST order and cancellation through the injected gateway client', async () => {

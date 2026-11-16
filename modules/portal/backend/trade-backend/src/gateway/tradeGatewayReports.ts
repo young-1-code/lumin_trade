@@ -75,6 +75,15 @@ function bigintField(fields: Decoded, number: number): bigint {
   return typeof value === 'bigint' ? value : 0n;
 }
 
+// Protobuf `int64` uses a two's-complement varint. `readVarint` returns the
+// unsigned wire value, so normalize signed fields before exposing them to the
+// domain layer (prices and timestamps are normally positive, but rejects and
+// test fixtures may exercise the full contract).
+function signedBigintField(fields: Decoded, number: number): bigint {
+  const value = bigintField(fields, number);
+  return value >= (1n << 63n) ? value - (1n << 64n) : value;
+}
+
 function stringField(fields: Decoded, number: number): string {
   const value = fields.get(number);
   return typeof value === 'string' ? value : '';
@@ -101,7 +110,11 @@ export function decodeGatewayReport(message: Buffer): GatewayExecutionReport {
   const fields = decodeMessage(message);
   const account = bigintField(fields, 6);
   const fillNo = bigintField(fields, 16);
-  const tsNs = bigintField(fields, 17);
+  const price = signedBigintField(fields, 12);
+  const quantity = signedBigintField(fields, 13);
+  const filledQty = signedBigintField(fields, 14);
+  const avgFillPrice = signedBigintField(fields, 15);
+  const tsNs = signedBigintField(fields, 17);
   return {
     reportSeq: bigintField(fields, 1).toString(),
     clientOrderId: bigintField(fields, 2).toString(),
@@ -111,10 +124,10 @@ export function decodeGatewayReport(message: Buffer): GatewayExecutionReport {
     acctId: account === 0n ? undefined : `A${account.toString()}`,
     side: bigintField(fields, 10) === 2n ? 'sell' : 'buy',
     errorCode: Number(bigintField(fields, 11)),
-    price: fixed(bigintField(fields, 12)),
-    qty: Number(bigintField(fields, 13)),
-    filledQty: Number(bigintField(fields, 14)),
-    avgFillPrice: fixed(bigintField(fields, 15)),
+    price: fixed(price),
+    qty: Number(quantity),
+    filledQty: Number(filledQty),
+    avgFillPrice: fixed(avgFillPrice),
     fillNo: fillNo === 0n ? undefined : fillNo.toString(),
     tsNs: tsNs === 0n ? undefined : tsNs.toString(),
   };
