@@ -41,5 +41,6 @@ if(LUMIN_MARKET_DATA_BUILD_TESTS)
     target_compile_options(test_market_data PRIVATE -Wall -Wextra -Wpedantic -Werror)
     add_test(NAME test_market_data COMMAND test_market_data
              ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/snapshots.csv
-             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/signals.jsonl)
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/signals.jsonl
+             ${CMAKE_CURRENT_SOURCE_DIR}/../../data/market_data/snapshots.csv)
 endif()

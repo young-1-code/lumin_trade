@@ -27,6 +27,8 @@ class FetchAkshareTest(unittest.TestCase):
         self.assertEqual(rows[0]["pre_close"], "")
         self.assertEqual(rows[1]["pre_close"], 10.5)
         self.assertEqual(rows[0]["total_volume"], 100)
+        self.assertEqual(rows[0]["upper_limit"], "")
+        self.assertEqual(rows[0]["bid1_qty"], "")
         self.assertGreater(rows[0]["ts_ns"], 0)
 
 

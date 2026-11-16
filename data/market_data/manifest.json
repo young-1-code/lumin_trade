@@ -1,0 +1,18 @@
+{
+  "source": "deterministic synthetic offline fixture",
+  "symbols": [
+    "600519",
+    "000001",
+    "300750",
+    "601318",
+    "IF2612"
+  ],
+  "snapshot_rows": 300,
+  "bar_rows": 900,
+  "tick_rows": 900,
+  "signal_rows": 24,
+  "time_range_utc": [
+    "2024-01-02T09:30:00+00:00",
+    "2024-01-06T10:25:00+00:00"
+  ]
+}

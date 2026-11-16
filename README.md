@@ -70,6 +70,7 @@ lumin_trade/
 │   └── prototypes/          架构图与后台页面原型
 ├── docs/                    工程资料：规范、手册、调研、实现计划（不改产品规格）
 │   ├── standards/  guides/  research/  plans/
+├── data/                    离线行情、Bar、Tick 与 AI 信号实验数据
 └── source/
     ├── comm_base/
     │   ├── comm/            通信契约（header-only，C++17）
@@ -95,6 +96,7 @@ lumin_trade/
 | Redis 缓存 | `source/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
 | 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Redis 状态快照、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
 | 行情与信号网关 | `source/market_data` | C++17 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
+| 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
 | 算法拆单引擎 | `source/strategy_engine` | 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
 | T0 策略 | `source/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `source/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
@@ -134,6 +136,13 @@ ctest --test-dir source/gateway/build --output-on-failure
 cmake -S source/market_data -B /tmp/lumin_market_data_build
 cmake --build /tmp/lumin_market_data_build
 ctest --test-dir /tmp/lumin_market_data_build --output-on-failure
+```
+
+离线数据实验：
+
+```bash
+python3 -m unittest data/test_offline_dataset.py -v
+python3 data/generate_offline_dataset.py
 ```
 
 T0：

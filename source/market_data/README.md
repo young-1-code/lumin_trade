@@ -8,14 +8,25 @@ AkShare；AkShare 只负责把在线数据下载成可审计、可重复回放�
 
 ## 数据格式
 
-行情 CSV 的列顺序固定为：
+行情 CSV 支持两种格式。AkShare 日线的兼容格式为：
 
 ```text
 symbol,ts_ns,open,high,low,last,pre_close,total_volume,total_amount
 ```
 
+实验数据使用扩展格式，在 `pre_close` 后增加涨跌停、成交量额、买卖五档
+和状态位：
+
+```text
+symbol,ts_ns,open,high,low,last,pre_close,upper_limit,lower_limit,
+total_volume,total_amount,bid1_price,bid1_qty,...,bid5_price,bid5_qty,
+ask1_price,ask1_qty,...,ask5_price,ask5_qty,status_flags
+```
+
 `ts_ns` 是 epoch 纳秒，价格使用元表示并在 C++ 入口转换成万分之一；
-`pre_close` 可为空，回放器会使用该标的上一行的收盘价。信号支持 JSONL
+`pre_close` 可为空，回放器会使用该标的上一行的收盘价。AkShare 日线没有
+实时五档，因此下载脚本会把扩展盘口列留空；离线实验数据填充了五档。
+信号支持 JSONL
 或 CSV，JSONL 字段为 `signal_id`（32 位十六进制）、`symbol`、`ts_ns`、
 `direction`、`confidence_ppm`、`score`、`model_version`、`source`。
 

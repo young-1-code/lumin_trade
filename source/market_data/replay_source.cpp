@@ -117,6 +117,26 @@ bool fixed_price(const std::string& text, int64_t& value)
     return true;
 }
 
+bool optional_fixed_price(const std::string& text, int64_t& value)
+{
+    const auto clean = trim(text);
+    if (clean.empty()) {
+        value = 0;
+        return true;
+    }
+    return fixed_price(clean, value);
+}
+
+bool optional_integer_number(const std::string& text, int64_t& value)
+{
+    const auto clean = trim(text);
+    if (clean.empty()) {
+        value = 0;
+        return true;
+    }
+    return parse_integer_number(clean, value);
+}
+
 std::string json_value(const std::string& line, const std::string& key)
 {
     const std::string needle = "\"" + key + "\"";
@@ -192,6 +212,10 @@ int ReplaySource::load_snapshots(const std::string& path, std::string* error)
         if (fields.size() < 7) return fail(error, line_number, "expected at least 7 CSV columns");
         SnapshotRecord record{};
         auto& out = record.value;
+        // Nine-column rows are the original AkShare-compatible format.
+        // Extended rows place limits before volume/amount, then add ten
+        // bid/ask levels and status_flags.
+        const bool extended = fields.size() >= 31;
         const std::string symbol = trim(fields[0]);
         if (symbol.empty() || symbol.size() >= sizeof(out.symbol)) return fail(error, line_number, "invalid symbol");
         std::memcpy(out.symbol, symbol.data(), symbol.size());
@@ -207,12 +231,43 @@ int ReplaySource::load_snapshots(const std::string& path, std::string* error)
             out.pre_close = previous_close[symbol];
         }
         ++index;
+        if (extended) {
+            if (!optional_fixed_price(fields[index], out.upper_limit) ||
+                !optional_fixed_price(fields[index + 1], out.lower_limit)) {
+                return fail(error, line_number, "invalid limit price");
+            }
+            index += 2;
+        }
         if (fields.size() > index && !trim(fields[index]).empty() && !parse_integer_number(fields[index], out.total_volume)) {
             return fail(error, line_number, "invalid total_volume");
         }
         ++index;
         if (fields.size() > index && !trim(fields[index]).empty() && !parse_integer_number(fields[index], out.total_amount)) {
             return fail(error, line_number, "invalid total_amount");
+        }
+        ++index;
+        if (extended) {
+            for (auto& level : out.bids) {
+                if (!optional_fixed_price(fields[index], level.price) ||
+                    !optional_integer_number(fields[index + 1], level.qty)) {
+                    return fail(error, line_number, "invalid bid level");
+                }
+                index += 2;
+            }
+            for (auto& level : out.asks) {
+                if (!optional_fixed_price(fields[index], level.price) ||
+                    !optional_integer_number(fields[index + 1], level.qty)) {
+                    return fail(error, line_number, "invalid ask level");
+                }
+                index += 2;
+            }
+            if (fields.size() > index && !trim(fields[index]).empty()) {
+                int64_t status = 0;
+                if (!parse_integer_number(fields[index], status) || status < 0 || status > 0xFFFF) {
+                    return fail(error, line_number, "invalid status_flags");
+                }
+                out.status_flags = static_cast<uint16_t>(status);
+            }
         }
         out.md_seq = 1;
         for (const auto& prior : snapshots_) {

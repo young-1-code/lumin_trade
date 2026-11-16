@@ -91,12 +91,28 @@ void test_bad_row()
     assert(!error.empty());
     std::remove(path.c_str());
 }
+
+void test_extended_dataset(const std::string& path)
+{
+    lumin::market_data::ReplaySource source;
+    std::string error;
+    assert(source.load_snapshots(path, &error) == 0);
+    assert(source.snapshots().size() == 300);
+    const auto& first = source.snapshots().front().value;
+    assert(first.upper_limit > first.pre_close);
+    assert(first.lower_limit < first.pre_close);
+    assert(first.bids[0].qty > 0);
+    assert(first.asks[0].qty > 0);
+    assert(first.status_flags != 0);
+    assert(source.snapshots()[5].value.md_seq == 2);
+}
 }  // namespace
 
 int main(int argc, char** argv)
 {
-    assert(argc == 3);
+    assert(argc == 3 || argc == 4);
     test_source(argv[1], argv[2]);
     test_bad_row();
+    if (argc == 4) test_extended_dataset(argv[3]);
     return 0;
 }

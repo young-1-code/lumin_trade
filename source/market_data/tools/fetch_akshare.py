@@ -16,7 +16,7 @@ from typing import Iterable
 from zoneinfo import ZoneInfo
 
 
-FIELDS = (
+BASE_FIELDS = (
     "symbol",
     "ts_ns",
     "open",
@@ -24,9 +24,14 @@ FIELDS = (
     "low",
     "last",
     "pre_close",
-    "total_volume",
-    "total_amount",
 )
+BOOK_FIELDS = tuple(
+    f"{side}{level}_{part}"
+    for side in ("bid", "ask")
+    for level in range(1, 6)
+    for part in ("price", "qty")
+)
+FIELDS = BASE_FIELDS + ("upper_limit", "lower_limit", "total_volume", "total_amount") + BOOK_FIELDS + ("status_flags",)
 
 
 def _number(row: object, key: str) -> float:
@@ -49,7 +54,7 @@ def normalize(symbol: str, frame: object) -> Iterable[dict[str, object]]:
             datetime.strptime(date_text, "%Y-%m-%d").date(), time(15, 0), tzinfo=shanghai
         )
         close = _number(row, "收盘")
-        yield {
+        row = {
             "symbol": symbol,
             "ts_ns": int(session_close.timestamp() * 1_000_000_000),
             "open": _number(row, "开盘"),
@@ -60,6 +65,12 @@ def normalize(symbol: str, frame: object) -> Iterable[dict[str, object]]:
             "total_volume": int(round(_number(row, "成交量"))),
             "total_amount": int(round(_number(row, "成交额"))),
         }
+        # Daily AkShare bars do not contain a live order book. Keep the
+        # extended columns explicit and zero-valued so the generated file can
+        # be consumed by the same parser as intraday L1 captures.
+        row.update({"upper_limit": "", "lower_limit": "", "status_flags": 0})
+        row.update({field: "" for field in BOOK_FIELDS})
+        yield row
         previous_close = close
 
 
@@ -87,7 +98,7 @@ def write_csv(rows: Iterable[dict[str, object]], path: str | Path) -> None:
     destination = Path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("w", encoding="utf-8", newline="") as fp:
-        writer = csv.DictWriter(fp, fieldnames=FIELDS)
+        writer = csv.DictWriter(fp, fieldnames=FIELDS, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 
