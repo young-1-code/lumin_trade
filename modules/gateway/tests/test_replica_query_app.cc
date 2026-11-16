@@ -110,6 +110,12 @@ void test_replica_and_resync()
     assert(std::memcmp(replica.fill_at(0), &fill, sizeof(fill)) == 0);
     assert(!replica.resyncing());
 
+    const auto report_snapshot = app.reports_snapshot();
+    assert(report_snapshot.reports.size() == 1);
+    assert(std::memcmp(&report_snapshot.reports[0], &fill, sizeof(fill)) == 0);
+    const auto filtered_snapshot = app.reports_snapshot(999);
+    assert(filtered_snapshot.reports.empty());
+
     // --- ② RESYNC_BEGIN 先清空,再等待记录;END 收尾 ---
     lumin::wire::ResyncMark begin{};
     begin.boot_id = 0xAAAA;

@@ -8,6 +8,7 @@ import { registerPush } from './push/server.js';
 import { MarketReplay } from './replay/marketReplay.js';
 import { MARKET_REPLAY_DATA } from './replay/marketReplayData.js';
 import { TradeGatewayGrpcClient, type TradeGatewayClient } from './gateway/tradeGatewayGrpc.js';
+import { TradeGatewayReportStream, type GatewayReportSource } from './gateway/tradeGatewayReports.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
@@ -18,6 +19,8 @@ export interface AppOptions {
   marketReplayIntervalMs?: number;
   /** 测试或嵌入场景注入写路径客户端；未设置时读取 TRADE_GATEWAY_GRPC_ADDR。 */
   tradeGateway?: TradeGatewayClient;
+  /** 查询网关的异步回报流；未注入时读取 QUERY_GATEWAY_GRPC_ADDR。 */
+  gatewayReports?: GatewayReportSource;
 }
 
 function positiveInterval(value: number | undefined, fallback: number): number {
@@ -59,6 +62,14 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       ? new TradeGatewayGrpcClient(process.env.TRADE_GATEWAY_GRPC_ADDR)
       : undefined
   );
+  const gatewayReports = options.gatewayReports ?? (
+    process.env.QUERY_GATEWAY_GRPC_ADDR
+      ? new TradeGatewayReportStream(process.env.QUERY_GATEWAY_GRPC_ADDR)
+      : undefined
+  );
+  gatewayReports?.start((report) => {
+    ledger.ingestGatewayReport(report);
+  });
 
   registerRoutes(app, { ledger, auth, idempotency, gateway: tradeGateway });
   await registerPush(app, {
@@ -72,6 +83,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     ),
     onAudit: (actor, action, target, detail) => ledger.audit(actor, action, target, detail),
   });
+  if (gatewayReports) {
+    app.addHook('onClose', async () => {
+      gatewayReports.stop();
+    });
+  }
   return app;
 }
 

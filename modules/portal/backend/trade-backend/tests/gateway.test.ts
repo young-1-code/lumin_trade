@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/main.js';
 import type { TradeGatewayClient } from '../src/gateway/tradeGatewayGrpc.js';
-import type { Order } from '../src/domain/types.js';
+import { Ledger } from '../src/domain/ledger.js';
+import type { GatewayExecutionReport, Order } from '../src/domain/types.js';
+import type { GatewayReportSource } from '../src/gateway/tradeGatewayReports.js';
 
 const LOGIN = { username: 'trader01', password: 'lumin-trade', totp: '123456' };
 
@@ -79,5 +81,88 @@ describe('trade_gateway gRPC write adapter', () => {
       'place:600519:gateway-test-1:trader01',
       'cancel:GW-7:gateway-cancel-1:trader01',
     ]);
+  });
+
+  test('applies asynchronous gateway fills once and broadcasts order/account events', () => {
+    const events: Array<{ topic: string; type: string }> = [];
+    const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));
+    const order: Order = {
+      orderId: 'GW-55',
+      clientOrderId: 'GW-55',
+      acctId: 'A1001',
+      bizType: 'spot',
+      code: '600519',
+      codeName: '贵州茅台',
+      side: 'buy',
+      orderType: 'limit',
+      price: '17000000',
+      quantity: 100,
+      filledQty: 0,
+      avgPrice: null,
+      status: 'submitted',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    ledger.ingestGatewayOrder(order, 'trader01');
+    const initialFillCount = ledger.listFills({ acctId: 'A1001' }).length;
+    const report = {
+      reportSeq: '1',
+      clOrdId: '55',
+      reportType: 'fill' as const,
+      price: '16990000',
+      qty: 40,
+      filledQty: 40,
+      avgFillPrice: '16990000',
+      fillNo: 'F-55-1',
+      tsNs: '1730000000000000000',
+    };
+    expect(ledger.ingestGatewayReport(report)?.status).toBe('partial');
+    expect(ledger.ingestGatewayReport(report)?.filledQty).toBe(40);
+    expect(ledger.listFills({ acctId: 'A1001' })).toHaveLength(initialFillCount + 1);
+    expect(events.filter((event) => event.type === 'order.fill')).toHaveLength(1);
+    expect(events.filter((event) => event.type === 'account.changed')).toHaveLength(1);
+  });
+
+  test('buildApp wires an injected report stream into the ledger', async () => {
+    let deliver: ((report: GatewayExecutionReport) => void) | undefined;
+    const source: GatewayReportSource = {
+      start(handler) { deliver = handler; },
+      stop() {},
+    };
+    const gateway: TradeGatewayClient = {
+      async placeOrder(input): Promise<Order> {
+        return {
+          orderId: 'GW-55', clientOrderId: 'GW-55', acctId: input.acctId, bizType: input.bizType,
+          code: input.code, codeName: '贵州茅台', side: input.side, orderType: input.orderType,
+          price: input.price, quantity: input.quantity, filledQty: 0, avgPrice: null,
+          status: 'submitted', createdAt: 1, updatedAt: 1,
+        };
+      },
+      async cancelOrder() {},
+      async cancelBatch() { return { cancelled: 0 }; },
+    };
+    app = await buildApp({ liveQuotes: false, tradeGateway: gateway, gatewayReports: source });
+    await app.ready();
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
+    const token = (login.json() as { data: { token: string } }).data.token;
+    const placed = await app.inject({
+      method: 'POST', url: '/api/v1/orders', headers: {
+        authorization: `Bearer ${token}`, 'idempotency-key': 'stream-place-1',
+      }, payload: {
+        acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy', orderType: 'limit',
+        price: '16880000', quantity: 100,
+      },
+    });
+    expect(placed.statusCode).toBe(200);
+    deliver?.({
+      reportSeq: '77', clOrdId: '55', reportType: 'fill', symbol: '600519', acctId: 'A1001',
+      side: 'buy', price: '16880000', qty: 100, filledQty: 100, avgFillPrice: '16880000',
+      fillNo: '77', tsNs: '1730000000000000000',
+    });
+    const orders = await app.inject({ method: 'GET', url: '/api/v1/orders?acctId=A1001', headers: {
+      authorization: `Bearer ${token}`,
+    } });
+    expect((orders.json() as { data: Array<{ orderId: string; status: string; filledQty: number }> }).data
+      .find((item) => item.orderId === 'GW-55')).toMatchObject({ status: 'filled', filledQty: 100 });
   });
 });

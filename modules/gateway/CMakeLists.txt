@@ -82,7 +82,8 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_c
     add_library(lumin_gateway_grpc STATIC
         ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.pb.cc
         ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.grpc.pb.cc
-        trade_gateway/grpc_service.cpp)
+        trade_gateway/grpc_service.cpp
+        query_gateway/grpc_query_service.cpp)
     target_include_directories(lumin_gateway_grpc PUBLIC
         ${LUMIN_TRADING_PROTO_GEN_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/..)
@@ -92,6 +93,8 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_c
     target_compile_options(lumin_gateway_grpc PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_grpc lumin_trade_core)
     target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC=1)
+    target_link_libraries(lumin-query-gw PRIVATE lumin_gateway_grpc)
+    target_compile_definitions(lumin-query-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC_QUERY=1)
 
     if(LUMIN_GATEWAY_BUILD_TESTS)
         add_executable(test_trade_gateway_grpc_bridge tests/test_trade_gateway_grpc_bridge.cc)

@@ -20,6 +20,7 @@ import {
   type CreateParentRequest,
   type CreateT0Request,
   type Fill,
+  type GatewayExecutionReport,
   type MarginType,
   type Order,
   type ParentAction,
@@ -125,6 +126,15 @@ function dayRange(date: string | undefined): { start: number; end: number } | nu
   return { start, end: start + 24 * 60 * 60 * 1000 };
 }
 
+function epochNsToMs(value: string): number {
+  try {
+    const milliseconds = Number(BigInt(value) / 1_000_000n);
+    return Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds : Date.now();
+  } catch {
+    return Date.now();
+  }
+}
+
 function quoteFor(code: string, now: number): Quote {
   const base = PRICE_BASE[code] ?? '1000000';
   const baseInt = BigInt(base);
@@ -185,6 +195,7 @@ export class Ledger {
   private counter = 1000;
   private readonly lastQuote = new Map<string, Quote>();
   private readonly replay?: MarketReplay;
+  private readonly processedGatewayReports = new Set<string>();
 
   constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
     this.replay = options.replay;
@@ -361,6 +372,88 @@ export class Ledger {
     this.orders = [order, ...this.orders];
     this.emit(`orders:${order.acctId}`, order.status === 'rejected' ? 'order.reject' : 'order.accept', { ...order });
     this.record(actor, 'placeOrder', order.orderId, `${order.side} ${order.code} ${order.quantity}`);
+    return { ...order };
+  }
+
+  /**
+   * 将 query_gateway/fanout 转出的异步回报合并到 BFF 账本。
+   * 回报以 gateway cl_ord_id 为主键，reportSeq 在同一委托内去重；重复 ACK
+   * 或网络重放不会重复推送成交和账户变更。
+   */
+  ingestGatewayReport(report: GatewayExecutionReport): Order | null {
+    const numericId = report.clOrdId.replace(/^GW-/, '');
+    const clientId = report.clientOrderId?.replace(/^GW-/, '');
+    const order = this.orders.find(
+      (item) => item.orderId === `GW-${numericId}` || item.clientOrderId === `GW-${numericId}` ||
+        (clientId !== undefined && (item.orderId === `GW-${clientId}` || item.clientOrderId === `GW-${clientId}`)),
+    );
+    if (!order) return null;
+
+    const dedupeKey = `${order.orderId}:${report.reportSeq}`;
+    if (report.reportSeq && this.processedGatewayReports.has(dedupeKey)) {
+      return { ...order };
+    }
+    if (report.reportSeq) this.processedGatewayReports.add(dedupeKey);
+
+    const now = report.tsNs ? epochNsToMs(report.tsNs) : Date.now();
+    const quantity = Number.isFinite(report.qty) ? Math.max(0, Math.trunc(report.qty ?? 0)) : 0;
+    switch (report.reportType) {
+      case 'ack':
+        if (order.status !== 'filled' && order.status !== 'cancelled') order.status = 'submitted';
+        this.emit(`orders:${order.acctId}`, 'order.ack', { ...order });
+        break;
+      case 'fill': {
+        const nextFilled = report.filledQty === undefined
+          ? order.filledQty + quantity
+          : Math.max(order.filledQty, Math.trunc(report.filledQty));
+        order.filledQty = Math.min(order.quantity, nextFilled);
+        if (report.avgFillPrice !== undefined) order.avgPrice = report.avgFillPrice;
+        else if (report.price !== undefined && order.filledQty > 0) order.avgPrice = report.price;
+        order.status = order.filledQty >= order.quantity ? 'filled' : 'partial';
+        if (quantity > 0) {
+          // A fill number is normally gateway-global, but including the order
+          // keeps the local mirror safe if a venue restarts its sequence or
+          // multiplexes reports from multiple sessions.
+          const fillId = `GW-FILL-${order.orderId}-${report.fillNo ?? report.reportSeq}`;
+          if (!this.fills.some((fill) => fill.fillId === fillId)) {
+            const price = report.price ?? order.avgPrice ?? order.price ?? '0';
+            this.fills = [{
+              fillId,
+              orderId: order.orderId,
+              acctId: order.acctId,
+              code: order.code,
+              codeName: order.codeName,
+              side: order.side,
+              price,
+              quantity,
+              amount: mulFixed(price, quantity),
+              tradedAt: now,
+            }, ...this.fills];
+          }
+        }
+        this.emit(`orders:${order.acctId}`, 'order.fill', { ...order });
+        this.emit(`account:${order.acctId}`, 'account.changed', { acctId: order.acctId, reason: 'fill' });
+        break;
+      }
+      case 'cancelled':
+        if (order.status !== 'filled') order.status = 'cancelled';
+        this.emit(`orders:${order.acctId}`, 'order.cancel', { ...order });
+        this.emit(`account:${order.acctId}`, 'account.changed', { acctId: order.acctId, reason: 'cancel' });
+        break;
+      case 'cancel_rejected':
+        if (order.status !== 'filled' && order.status !== 'cancelled') {
+          order.status = order.filledQty > 0 ? 'partial' : 'submitted';
+        }
+        this.emit(`orders:${order.acctId}`, 'order.cancel.reject', { ...order, errorCode: report.errorCode });
+        break;
+      case 'rejected':
+        if (order.status !== 'filled') order.status = 'rejected';
+        order.errorCode = report.errorCode;
+        order.rejectReason = report.errorCode ? `柜台拒绝（${report.errorCode}）` : '柜台拒绝';
+        this.emit(`orders:${order.acctId}`, 'order.reject', { ...order });
+        break;
+    }
+    order.updatedAt = now;
     return { ...order };
   }
 

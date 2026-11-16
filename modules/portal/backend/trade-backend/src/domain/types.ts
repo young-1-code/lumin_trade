@@ -90,6 +90,26 @@ export interface Fill {
   tradedAt: number;
 }
 
+/** trade_gateway lumin.gw.fanout 的 ExecutionReport 归一化形状。 */
+export type GatewayReportType = 'ack' | 'fill' | 'cancelled' | 'cancel_rejected' | 'rejected';
+
+export interface GatewayExecutionReport {
+  reportSeq: string;
+  clOrdId: string;
+  clientOrderId?: string;
+  reportType: GatewayReportType;
+  symbol?: string;
+  acctId?: string;
+  side?: Side;
+  price?: string;
+  qty?: number;
+  filledQty?: number;
+  avgFillPrice?: string;
+  fillNo?: string;
+  errorCode?: number;
+  tsNs?: string;
+}
+
 export interface Position {
   acctId: string;
   code: string;

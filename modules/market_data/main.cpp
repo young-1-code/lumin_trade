@@ -24,7 +24,7 @@ void handle_signal(int) { stop.store(true, std::memory_order_relaxed); }
 
 void usage()
 {
-    std::cout << "lumin-market-data --replay FILE [--signals FILE] [--topic-suffix SUFFIX] [--once] [--interval-ms N]\n"
+    std::cout << "lumin-market-data --replay FILE [--signals FILE] [--topic-suffix SUFFIX] [--once] [--interval-ms N] [--start-delay-ms N]\n"
                  "  --self-check runs a built-in Thread-mode fixture\n";
 }
 
@@ -115,8 +115,18 @@ int main(int argc, char** argv)
                 usage();
                 return 2;
             }
-        }
-        else if (arg == "--once") config.once = true;
+        } else if (arg == "--start-delay-ms" && i + 1 < argc) {
+            try {
+                config.start_delay_ms = std::stoi(argv[++i]);
+            } catch (...) {
+                usage();
+                return 2;
+            }
+            if (config.start_delay_ms < 0) {
+                usage();
+                return 2;
+            }
+        } else if (arg == "--once") config.once = true;
         else { usage(); return 2; }
     }
     if (config.snapshot_path.empty()) { usage(); return 2; }

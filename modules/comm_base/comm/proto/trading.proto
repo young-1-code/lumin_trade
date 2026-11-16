@@ -2,8 +2,9 @@ syntax = "proto3";
 
 package lumin.trading.v1;
 
-// The write-side MVP contract between trade-backend and trade_gateway.
-// Query and report-stream RPCs remain reserved for the query_gateway phase.
+// The MVP contract between trade-backend and the two gateway processes.
+// Order writes are hosted by trade_gateway; ReportStream is hosted by
+// query_gateway. Query row RPCs remain reserved for a later read API phase.
 service OrderService {
   rpc PlaceOrder(PlaceOrderReq) returns (PlaceOrderRsp);
   rpc CancelOrder(CancelReq) returns (CancelRsp);
@@ -13,6 +14,13 @@ service OrderService {
 service ParentOrderService {
   rpc CreateParent(CreateParentReq) returns (CreateParentRsp);
   rpc Action(ParentActionReq) returns (ActionRsp);
+}
+
+// Read-side MVP stream hosted by query_gateway. The gateway fans out the
+// normalized ExecutionReport projection; BFF turns these events into WS
+// topics for the web terminal.
+service ReportStream {
+  rpc Subscribe(ReportSub) returns (stream ReportEvent);
 }
 
 enum Side {
@@ -98,4 +106,30 @@ message ActionRsp {
   bool accepted = 1;
   uint32 error_code = 2;
   string error_message = 3;
+}
+
+message ReportSub {
+  // Zero subscribes to all accounts. The query gateway still performs the
+  // filter on its read-only replica before writing the stream.
+  uint64 account_id = 1;
+}
+
+message ReportEvent {
+  uint64 report_seq = 1;
+  uint64 client_order_id = 2;
+  uint64 cl_ord_id = 3;
+  uint64 parent_id = 4;
+  string symbol = 5;
+  uint32 account_id = 6;
+  uint32 prod_id = 7;
+  uint32 rpt_type = 8;
+  uint32 biz = 9;
+  uint32 side = 10;
+  uint32 error_code = 11;
+  int64 price_e4 = 12;
+  int64 quantity = 13;
+  int64 filled_qty = 14;
+  int64 avg_fill_price_e4 = 15;
+  uint64 fill_no = 16;
+  int64 ts_ns = 17;
 }

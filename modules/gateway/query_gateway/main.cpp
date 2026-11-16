@@ -15,6 +15,14 @@
 #include <string>
 #include <thread>
 
+#ifdef LUMIN_GATEWAY_HAS_GRPC_QUERY
+#include <grpcpp/grpcpp.h>
+
+#include <memory>
+
+#include "gateway/query_gateway/grpc_query_service.h"
+#endif
+
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wsign-compare"
@@ -46,17 +54,19 @@ void print_help()
     std::printf(
         "lumin-query-gw: query_gateway 骨架(只读副本)\n"
         "  subscribe: %s\n"
-        "  usage:     lumin-query-gw [--help|--self-check] [--topic-suffix SUFFIX]\n"
+        "  usage:     lumin-query-gw [--help|--self-check] [--topic-suffix SUFFIX] [--grpc-addr HOST:PORT]\n"
         "  defaults:  silence=3000ms retry=100ms\n",
         lumin::gw::kTopicGwFanout);
 }
 
-int run_default()
+int run_default(const std::string& topic_suffix = {}, const std::string& grpc_addr = {})
 {
     lumin::gw::QueryGwConfig cfg;
     cfg.type = MemoryType::Shared;
+    cfg.topic_suffix = topic_suffix;
 
-    log_line("query-gateway", "starting (Shared; waiting for fanout via subscribe retry)");
+    log_line("query-gateway", "starting (Shared; waiting for fanout via subscribe retry)" +
+                                  (topic_suffix.empty() ? std::string{} : " suffix=" + topic_suffix));
     lumin::gw::QueryGwApp app;
     const int init_result = app.init(cfg);
     if (init_result != 0) {
@@ -64,6 +74,28 @@ int run_default()
         return 1;
     }
     log_line("query-gateway", "ready");
+
+#ifdef LUMIN_GATEWAY_HAS_GRPC_QUERY
+    std::unique_ptr<lumin::gw::QueryGatewayReportService> grpc_service;
+    std::unique_ptr<grpc::Server> grpc_server;
+    if (!grpc_addr.empty()) {
+        grpc_service = std::make_unique<lumin::gw::QueryGatewayReportService>(app);
+        grpc::ServerBuilder builder;
+        builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
+        builder.RegisterService(grpc_service.get());
+        grpc_server = builder.BuildAndStart();
+        if (!grpc_server) {
+            log_line("query-gateway", "gRPC server failed to bind: " + grpc_addr);
+            return 1;
+        }
+        log_line("query-gateway", "ReportStream gRPC ready at " + grpc_addr);
+    }
+#else
+    if (!grpc_addr.empty()) {
+        log_line("query-gateway", "gRPC support is not compiled into this build");
+        return 2;
+    }
+#endif
 
     while (!g_stop.load(std::memory_order_relaxed)) {
         const int step_result = app.step(get_ns_monotonic());
@@ -74,6 +106,9 @@ int run_default()
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     log_line("query-gateway", "stopped by signal; fills=" + std::to_string(app.fill_count()));
+#ifdef LUMIN_GATEWAY_HAS_GRPC_QUERY
+    if (grpc_server) grpc_server->Shutdown();
+#endif
     return 0;
 }
 
@@ -125,9 +160,12 @@ int main(int argc, char** argv)
         return run_self_check();
     }
     std::string topic_suffix;
+    std::string grpc_addr;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--topic-suffix") == 0 && i + 1 < argc) {
             topic_suffix = argv[++i];
+        } else if (std::strcmp(argv[i], "--grpc-addr") == 0 && i + 1 < argc) {
+            grpc_addr = argv[++i];
         } else {
             std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
             print_help();
@@ -137,32 +175,5 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    if (!topic_suffix.empty()) {
-        // The process entry points use a small local override so parallel
-        // replay runs cannot share a live byte_channel topic by accident.
-        return [&topic_suffix]() {
-            lumin::gw::QueryGwConfig cfg;
-            cfg.type = MemoryType::Shared;
-            cfg.topic_suffix = topic_suffix;
-            log_line("query-gateway", "starting (Shared; topic suffix=" + topic_suffix + ")");
-            lumin::gw::QueryGwApp app;
-            const int init_result = app.init(cfg);
-            if (init_result != 0) {
-                log_line("query-gateway", "init failed, refusing to start: " + std::to_string(init_result));
-                return 1;
-            }
-            log_line("query-gateway", "ready");
-            while (!g_stop.load(std::memory_order_relaxed)) {
-                const int step_result = app.step(get_ns_monotonic());
-                if (step_result != 0) {
-                    log_line("query-gateway", "fatal step error, stopping: " + std::to_string(step_result));
-                    return 1;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            log_line("query-gateway", "stopped by signal; fills=" + std::to_string(app.fill_count()));
-            return 0;
-        }();
-    }
-    return run_default();
+    return run_default(topic_suffix, grpc_addr);
 }

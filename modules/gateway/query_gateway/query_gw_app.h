@@ -8,8 +8,12 @@
 
 #pragma once
 
+#include <condition_variable>
 #include <cstdint>
+#include <chrono>
+#include <mutex>
 #include <string>
+#include <vector>
 
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
 #pragma GCC diagnostic push
@@ -34,6 +38,11 @@ struct QueryGwConfig {
 
 class QueryGwApp {
  public:
+    struct ReportSnapshot {
+        uint64_t boot_id = 0;
+        std::vector<wire::ExecutionReport> reports;
+    };
+
     int init(const QueryGwConfig& cfg)
     {
         cfg_ = cfg;
@@ -64,14 +73,26 @@ class QueryGwApp {
                 return result;
             }
             if (fanout_.take_boot_changed()) {
-                replica_.clear();
+                {
+                    std::lock_guard<std::mutex> lock(replica_mutex_);
+                    trade_boot_id_ = fanout_.boot_id();
+                    replica_.clear();
+                }
                 result = resubscribe_fanout();
                 if (result != 0) {
                     return result;
                 }
                 continue;  // 心跳本身不进副本
             }
-            result = replica_.on_frame(frame.hdr, frame.body);
+            {
+                std::lock_guard<std::mutex> lock(replica_mutex_);
+                trade_boot_id_ = fanout_.boot_id();
+                result = replica_.on_frame(frame.hdr, frame.body);
+                if (result == 0 && frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kExecReport)) {
+                    ++report_version_;
+                    report_cv_.notify_all();
+                }
+            }
             if (result != 0) {
                 return result;
             }
@@ -81,9 +102,46 @@ class QueryGwApp {
 
     bool silent(uint64_t now_mono_ns) const { return fanout_.silent(now_mono_ns); }
     uint64_t holes() const { return fanout_.holes(); }
-    uint64_t trade_boot_id() const { return fanout_.boot_id(); }
+    uint64_t trade_boot_id() const
+    {
+        std::lock_guard<std::mutex> lock(replica_mutex_);
+        return trade_boot_id_;
+    }
     const ReplicaStore& replica() const { return replica_; }
-    size_t fill_count() const { return replica_.fill_count(); }
+    size_t fill_count() const
+    {
+        std::lock_guard<std::mutex> lock(replica_mutex_);
+        return replica_.fill_count();
+    }
+
+    // Copy the current report projection for a gRPC stream. The copy keeps
+    // the stream writer independent from the single consumer step thread.
+    ReportSnapshot reports_snapshot(uint64_t account_id = 0) const
+    {
+        std::lock_guard<std::mutex> lock(replica_mutex_);
+        ReportSnapshot result;
+        result.boot_id = trade_boot_id_;
+        result.reports.reserve(replica_.fill_count());
+        for (size_t i = 0; i < replica_.fill_count(); ++i) {
+            const auto* report = replica_.fill_at(i);
+            if (report != nullptr && (account_id == 0 || report->acct_id == account_id)) {
+                result.reports.push_back(*report);
+            }
+        }
+        return result;
+    }
+
+    uint64_t report_version() const
+    {
+        std::lock_guard<std::mutex> lock(replica_mutex_);
+        return report_version_;
+    }
+
+    void wait_for_report(uint64_t version, std::chrono::milliseconds timeout) const
+    {
+        std::unique_lock<std::mutex> lock(replica_mutex_);
+        report_cv_.wait_for(lock, timeout, [this, version] { return report_version_ > version; });
+    }
 
  private:
     int resubscribe_fanout()
@@ -100,6 +158,10 @@ class QueryGwApp {
     FrameSubscriber<Subscriber> fanout_;
     ReplicaStore replica_;
     void* fanout_shm_ = nullptr;
+    mutable std::mutex replica_mutex_;
+    mutable std::condition_variable report_cv_;
+    uint64_t report_version_ = 0;
+    uint64_t trade_boot_id_ = 0;
 };
 
 }  // namespace lumin::gw

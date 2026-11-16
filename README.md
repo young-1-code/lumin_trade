@@ -94,14 +94,14 @@ lumin_trade/
 |---|---|---|
 | 通信契约 | `modules/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
-| 交易/查询网关 | `modules/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Redis 状态快照、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
+| 交易/查询网关 | `modules/gateway` | 双进程 Shared 通道、交易 gRPC 写入和 query_gateway ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
 | 行情与信号网关 | `modules/market_data` | C++17 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
 | 算法拆单引擎 | `modules/strategy_engine` | 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
 | T0 策略 | `modules/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `modules/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `modules/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
-| 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`；可通过 `TRADE_GATEWAY_GRPC_ADDR` 转发普通订单到 trade_gateway，未配置时使用内存账本 |
+| 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`；`TRADE_GATEWAY_GRPC_ADDR` 转发普通订单，`QUERY_GATEWAY_GRPC_ADDR` 接收异步回报，未配置时使用内存账本 |
 | 管理后台 | `modules/portal/frontend/admin-web` | 9991 管理端：管理账号、交易账号与资金账户、交易管理、OPS 运维监控 |
 | 管理后台服务 | `modules/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
 | 自动化运维监控 Agent | `modules/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |

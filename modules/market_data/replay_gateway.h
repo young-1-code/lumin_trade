@@ -17,6 +17,9 @@ struct ReplayConfig {
     std::string snapshot_path;
     std::string signal_path;
     int interval_ms = 100;
+    // Process replay can create Shared channels before all consumers finish
+    // subscribing. Keep the default zero for library callers and tests.
+    int start_delay_ms = 0;
     bool once = false;
     lumin::gw::Timing timing{};
 };
@@ -43,11 +46,16 @@ class ReplayGateway {
             return 1;
         }
         snapshot_index_ = signal_index_ = 0;
+        start_mono_ns_ = get_ns_monotonic();
         return 0;
     }
 
     int step(uint64_t now_mono_ns)
     {
+        const uint64_t delay_ns = static_cast<uint64_t>(config_.start_delay_ms) * 1'000'000ULL;
+        if (now_mono_ns < start_mono_ns_ || now_mono_ns - start_mono_ns_ < delay_ns) {
+            return 0;
+        }
         if (snapshot_index_ < source_.snapshots().size()) {
             const auto& value = source_.snapshots()[snapshot_index_].value;
             const int result = snapshots_.push(static_cast<uint16_t>(comm::MsgType::kMdL1Snapshot),
@@ -85,6 +93,7 @@ class ReplayGateway {
     lumin::gw::FramePublisher<SignalPub, SignalSub> signals_;
     size_t snapshot_index_ = 0;
     size_t signal_index_ = 0;
+    uint64_t start_mono_ns_ = 0;
 };
 
 }  // namespace lumin::market_data

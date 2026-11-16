@@ -1,0 +1,224 @@
+import http2 from 'node:http2';
+import type { GatewayExecutionReport, GatewayReportType } from '../domain/types.js';
+
+export interface GatewayReportSource {
+  start(onReport: (report: GatewayExecutionReport) => void): void;
+  stop(): void;
+}
+
+type Decoded = Map<number, bigint | string>;
+
+function varint(value: bigint): Buffer {
+  let current = BigInt.asUintN(64, value);
+  const bytes: number[] = [];
+  do {
+    let next = Number(current & 0x7fn);
+    current >>= 7n;
+    if (current !== 0n) next |= 0x80;
+    bytes.push(next);
+  } while (current !== 0n);
+  return Buffer.from(bytes);
+}
+
+function fieldTag(number: number, wireType: number): Buffer {
+  return varint(BigInt((number << 3) | wireType));
+}
+
+function frame(message: Buffer): Buffer {
+  const header = Buffer.allocUnsafe(5);
+  header[0] = 0;
+  header.writeUInt32BE(message.length, 1);
+  return Buffer.concat([header, message]);
+}
+
+function readVarint(buffer: Buffer, offset: number): { value: bigint; next: number } {
+  let value = 0n;
+  let shift = 0n;
+  let cursor = offset;
+  while (cursor < buffer.length && shift <= 63n) {
+    const byte = buffer[cursor++];
+    value |= BigInt(byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) return { value, next: cursor };
+    shift += 7n;
+  }
+  throw new Error('invalid protobuf varint');
+}
+
+function decodeMessage(buffer: Buffer): Decoded {
+  const fields: Decoded = new Map();
+  let offset = 0;
+  while (offset < buffer.length) {
+    const tag = readVarint(buffer, offset);
+    offset = tag.next;
+    const number = Number(tag.value >> 3n);
+    const wireType = Number(tag.value & 7n);
+    if (wireType === 0) {
+      const value = readVarint(buffer, offset);
+      offset = value.next;
+      fields.set(number, value.value);
+    } else if (wireType === 2) {
+      const length = readVarint(buffer, offset);
+      offset = length.next;
+      const end = offset + Number(length.value);
+      if (end > buffer.length) throw new Error('invalid protobuf length');
+      fields.set(number, buffer.subarray(offset, end).toString('utf8'));
+      offset = end;
+    } else {
+      throw new Error(`unsupported protobuf wire type ${wireType}`);
+    }
+  }
+  return fields;
+}
+
+function bigintField(fields: Decoded, number: number): bigint {
+  const value = fields.get(number);
+  return typeof value === 'bigint' ? value : 0n;
+}
+
+function stringField(fields: Decoded, number: number): string {
+  const value = fields.get(number);
+  return typeof value === 'string' ? value : '';
+}
+
+function reportType(value: bigint): GatewayReportType {
+  switch (Number(value)) {
+    case 1: return 'ack';
+    case 2: return 'fill';
+    case 3: return 'cancelled';
+    case 4: return 'cancel_rejected';
+    case 5:
+    case 6: return 'rejected';
+    default: return 'rejected';
+  }
+}
+
+function fixed(value: bigint): string | undefined {
+  return value === 0n ? undefined : value.toString();
+}
+
+/** Decode ReportEvent fields 1..17 from trading.proto. */
+export function decodeGatewayReport(message: Buffer): GatewayExecutionReport {
+  const fields = decodeMessage(message);
+  const account = bigintField(fields, 6);
+  const fillNo = bigintField(fields, 16);
+  const tsNs = bigintField(fields, 17);
+  return {
+    reportSeq: bigintField(fields, 1).toString(),
+    clientOrderId: bigintField(fields, 2).toString(),
+    clOrdId: bigintField(fields, 3).toString(),
+    reportType: reportType(bigintField(fields, 8)),
+    symbol: stringField(fields, 5),
+    acctId: account === 0n ? undefined : `A${account.toString()}`,
+    side: bigintField(fields, 10) === 2n ? 'sell' : 'buy',
+    errorCode: Number(bigintField(fields, 11)),
+    price: fixed(bigintField(fields, 12)),
+    qty: Number(bigintField(fields, 13)),
+    filledQty: Number(bigintField(fields, 14)),
+    avgFillPrice: fixed(bigintField(fields, 15)),
+    fillNo: fillNo === 0n ? undefined : fillNo.toString(),
+    tsNs: tsNs === 0n ? undefined : tsNs.toString(),
+  };
+}
+
+class GrpcFrameDecoder {
+  private pending = Buffer.alloc(0);
+
+  push(chunk: Buffer, onMessage: (message: Buffer) => void): void {
+    this.pending = Buffer.concat([this.pending, chunk]);
+    while (this.pending.length >= 5) {
+      if (this.pending[0] !== 0) throw new Error('compressed gRPC reports are unsupported');
+      const length = this.pending.readUInt32BE(1);
+      if (this.pending.length < length + 5) return;
+      onMessage(this.pending.subarray(5, length + 5));
+      this.pending = this.pending.subarray(length + 5);
+    }
+  }
+}
+
+/** Dependency-free plaintext gRPC server-streaming client for query_gateway. */
+export class TradeGatewayReportStream implements GatewayReportSource {
+  private readonly origin: string;
+  private stopped = true;
+  private reconnectTimer: NodeJS.Timeout | undefined;
+  private session: http2.ClientHttp2Session | undefined;
+  private request: http2.ClientHttp2Stream | undefined;
+  private onReport: ((report: GatewayExecutionReport) => void) | undefined;
+
+  constructor(address: string, private readonly reconnectMs = 500) {
+    const normalized = address.includes('://') ? address : `http://${address}`;
+    const url = new URL(normalized);
+    if (url.protocol !== 'http:') throw new Error('QUERY_GATEWAY_GRPC_ADDR must use plaintext http:// for MVP');
+    this.origin = url.origin;
+  }
+
+  start(onReport: (report: GatewayExecutionReport) => void): void {
+    this.onReport = onReport;
+    this.stopped = false;
+    this.connect();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    this.request?.close();
+    this.session?.close();
+    this.request = undefined;
+    this.session = undefined;
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped || this.reconnectTimer) return;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
+      this.connect();
+    }, this.reconnectMs);
+    this.reconnectTimer.unref();
+  }
+
+  private connect(): void {
+    if (this.stopped || this.session) return;
+    const session = http2.connect(this.origin);
+    this.session = session;
+    const request = session.request({
+      ':method': 'POST',
+      ':path': '/lumin.trading.v1.ReportStream/Subscribe',
+      'content-type': 'application/grpc',
+      te: 'trailers',
+      'grpc-encoding': 'identity',
+    });
+    this.request = request;
+    const decoder = new GrpcFrameDecoder();
+    const closeAndRetry = () => {
+      if (this.request === request) this.request = undefined;
+      if (this.session === session) this.session = undefined;
+      request.close();
+      session.close();
+      this.scheduleReconnect();
+    };
+    session.on('error', closeAndRetry);
+    session.on('close', () => {
+      if (this.session === session) {
+        this.session = undefined;
+        this.scheduleReconnect();
+      }
+    });
+    request.on('response', (headers) => {
+      if (Number(headers[':status'] ?? 0) !== 200) closeAndRetry();
+    });
+    request.on('data', (chunk: Buffer) => {
+      try {
+        decoder.push(Buffer.from(chunk), (message) => {
+          const report = decodeGatewayReport(message);
+          this.onReport?.(report);
+        });
+      } catch {
+        closeAndRetry();
+      }
+    });
+    request.on('error', closeAndRetry);
+    request.on('end', closeAndRetry);
+    const requestBody = Buffer.concat([fieldTag(1, 0), varint(0n)]);
+    request.end(frame(requestBody));
+  }
+}

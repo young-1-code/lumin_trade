@@ -24,5 +24,15 @@
 覆盖；行情、信号和 topic suffix 可分别用 `LUMIN_MVP_SNAPSHOTS`、
 `LUMIN_MVP_SIGNALS`、`LUMIN_MVP_TOPIC_SUFFIX` 覆盖。
 
+需要同时验证 query_gateway 的回报 gRPC 监听时，可传入一个可用地址：
+
+```bash
+LUMIN_MVP_QUERY_GRPC_ADDR=127.0.0.1:55054 ./scripts/run_process_smoke.sh
+```
+
+此模式只校验 query_gateway 成功监听 `ReportStream`；BFF 仍需单独启动，
+并设置 `QUERY_GATEWAY_GRPC_ADDR` 订阅该地址。
+
 这条链路是当前 MVP：已验证行情回放、Shared transport、算法拆单、网关
-MockAdapter 和成交回报。它还没有连接真实 LDP/CTP、Redis、BFF 或生产柜台。
+MockAdapter 和成交回报。脚本默认不启动 BFF；需要验证异步回报接入时，单独启动
+trade-backend 并设置 `QUERY_GATEWAY_GRPC_ADDR`。真实 LDP/CTP、Redis 和生产柜台仍待接入。

@@ -61,7 +61,11 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "[1/4] start query_gateway"
-"${GATEWAY_BUILD}/lumin-query-gw" --topic-suffix "$SUFFIX" >"$LOG_DIR/query.log" 2>&1 &
+query_args=(--topic-suffix "$SUFFIX")
+if [[ -n "${LUMIN_MVP_QUERY_GRPC_ADDR:-}" ]]; then
+  query_args+=(--grpc-addr "$LUMIN_MVP_QUERY_GRPC_ADDR")
+fi
+"${GATEWAY_BUILD}/lumin-query-gw" "${query_args[@]}" >"$LOG_DIR/query.log" 2>&1 &
 pids+=("$!")
 sleep 0.2
 
@@ -84,7 +88,8 @@ pids+=("$!")
 echo "[4/4] replay market_data into the live chain"
 "${MARKET_BUILD}/lumin-market-data" --topic-suffix "$SUFFIX" \
   --replay "$SNAPSHOTS" --signals "$SIGNALS" --once \
-  --interval-ms "${LUMIN_MVP_INTERVAL_MS:-10}" >"$LOG_DIR/market.log" 2>&1 &
+  --interval-ms "${LUMIN_MVP_INTERVAL_MS:-10}" \
+  --start-delay-ms "${LUMIN_MVP_START_DELAY_MS:-500}" >"$LOG_DIR/market.log" 2>&1 &
 MARKET_PID="$!"
 pids+=("$MARKET_PID")
 
@@ -108,6 +113,12 @@ if ! grep -q "strategy-engine shared transport ready" "$LOG_DIR/strategy.log"; t
 fi
 if ! grep -q "query-gateway: ready" "$LOG_DIR/query.log"; then
   echo "error: query_gateway did not become ready" >&2
+  cat "$LOG_DIR/query.log" >&2 || true
+  exit 1
+fi
+if [[ -n "${LUMIN_MVP_QUERY_GRPC_ADDR:-}" ]] && \
+   ! grep -q "ReportStream gRPC ready" "$LOG_DIR/query.log"; then
+  echo "error: query_gateway gRPC endpoint did not become ready" >&2
   cat "$LOG_DIR/query.log" >&2 || true
   exit 1
 fi
@@ -137,5 +148,6 @@ fi
 cat <<MSG
 MVP process smoke passed (Shared IPC, suffix=${SUFFIX}).
   market_data -> strategy_engine -> trade_gateway demo fill -> query_gateway
+  ${LUMIN_MVP_QUERY_GRPC_ADDR:+query_gateway ReportStream -> optional gRPC endpoint ${LUMIN_MVP_QUERY_GRPC_ADDR}}
 Logs: ${LOG_DIR}
 MSG
