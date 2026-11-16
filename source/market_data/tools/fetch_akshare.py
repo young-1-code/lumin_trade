@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Fetch AkShare daily bars into the market_data replay CSV format.
+
+The C++ replay process deliberately has no Python dependency.  This script is
+the optional online edge: it downloads data once, normalizes it, and leaves a
+deterministic CSV fixture for replay and regression tests.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from datetime import datetime, time
+from pathlib import Path
+from typing import Iterable
+from zoneinfo import ZoneInfo
+
+
+FIELDS = (
+    "symbol",
+    "ts_ns",
+    "open",
+    "high",
+    "low",
+    "last",
+    "pre_close",
+    "total_volume",
+    "total_amount",
+)
+
+
+def _number(row: object, key: str) -> float:
+    value = row[key]  # type: ignore[index]
+    if value is None:
+        raise ValueError(f"missing AkShare field: {key}")
+    return float(value)
+
+
+def normalize(symbol: str, frame: object) -> Iterable[dict[str, object]]:
+    """Convert one AkShare DataFrame to rows consumed by ReplaySource."""
+    # Importing pandas here keeps the fetcher usable with the pandas version
+    # selected by AkShare without making it a runtime dependency of C++.
+    rows = frame.to_dict("records")  # type: ignore[union-attr]
+    previous_close: float | None = None
+    shanghai = ZoneInfo("Asia/Shanghai")
+    for row in rows:
+        date_text = str(row["日期"])
+        session_close = datetime.combine(
+            datetime.strptime(date_text, "%Y-%m-%d").date(), time(15, 0), tzinfo=shanghai
+        )
+        close = _number(row, "收盘")
+        yield {
+            "symbol": symbol,
+            "ts_ns": int(session_close.timestamp() * 1_000_000_000),
+            "open": _number(row, "开盘"),
+            "high": _number(row, "最高"),
+            "low": _number(row, "最低"),
+            "last": close,
+            "pre_close": "" if previous_close is None else previous_close,
+            "total_volume": int(round(_number(row, "成交量"))),
+            "total_amount": int(round(_number(row, "成交额"))),
+        }
+        previous_close = close
+
+
+def fetch(codes: Iterable[str], start_date: str, end_date: str, adjust: str) -> list[dict[str, object]]:
+    try:
+        import akshare as ak  # type: ignore
+    except ImportError as exc:  # pragma: no cover - depends on local environment
+        raise SystemExit("AkShare is required for downloading data; install with `pip install akshare`") from exc
+
+    output: list[dict[str, object]] = []
+    for symbol in codes:
+        frame = ak.stock_zh_a_hist(
+            symbol=symbol,
+            period="daily",
+            start_date=start_date,
+            end_date=end_date,
+            adjust=adjust,
+        )
+        output.extend(normalize(symbol, frame))
+    output.sort(key=lambda row: (int(row["ts_ns"]), str(row["symbol"])))
+    return output
+
+
+def write_csv(rows: Iterable[dict[str, object]], path: str | Path) -> None:
+    destination = Path(path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("w", encoding="utf-8", newline="") as fp:
+        writer = csv.DictWriter(fp, fieldnames=FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--codes", nargs="+", required=True, help="A-share codes, for example 600519 000001")
+    parser.add_argument("--start-date", required=True, help="YYYYMMDD")
+    parser.add_argument("--end-date", required=True, help="YYYYMMDD")
+    parser.add_argument("--adjust", default="", choices=("", "qfq", "hfq"))
+    parser.add_argument("--output", required=True, help="normalized replay CSV")
+    args = parser.parse_args()
+    write_csv(fetch(args.codes, args.start_date, args.end_date, args.adjust), args.output)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

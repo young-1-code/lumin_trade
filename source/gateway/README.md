@@ -1,4 +1,4 @@
-# source/gateway — 双进程网关骨架
+# source/gateway — 交易与查询网关
 
 本目录是交易系统网关的唯一实现位置(框架 §1.2):按「交易面 / 查询面」
 拆成两个进程,共用一套 byte_channel 帧平面与 comm 契约。`trade_gateway`
@@ -32,6 +32,11 @@ source/gateway/
 └── tests/                  # 通道平面/两个 App/e2e/业务内核回归
 ```
 
+行情与信号网关位于同级目录 `source/market_data`，由独立的
+`lumin-market-data` 进程负责发布 `lumin.md.snapshot` 和
+`lumin.md.signal`。它先支持 AkShare 生成的离线 CSV/JSONL 回放，后续再把
+真实 LDP/CTP 行情适配器接入同一个发布接口。
+
 ## 构建与测试
 
 ```bash
@@ -52,15 +57,15 @@ ctest --test-dir source/gateway/build --output-on-failure
 | `lumin.eng.evt` | 引擎 | trade_gateway | 1<<21 | 子单/撤单/预占/状态/进度/T0 事件 |
 | `lumin.gw.reports` | trade_gateway | 引擎 | 1<<21 | 回报、控制回执、RESYNC 标记 |
 | `lumin.gw.fanout` | trade_gateway | query_gateway | 1<<21 | 0x0105–0x0107 线级投影 + 网关自产 RESYNC/心跳 |
-| `lumin.md.snapshot` | 行情网关 | trade_gateway | 1<<22 | 行情快照(pop-lock 消费) |
-| `lumin.md.signal` | 行情网关 | (后续接入) | 1<<20 | 行情信号 |
+| `lumin.md.snapshot` | 行情网关 (`lumin-market-data`) | trade_gateway / 策略引擎 | 1<<22 | 行情快照(pop-lock 消费) |
+| `lumin.md.signal` | 行情网关 (`lumin-market-data`) | 策略引擎 | 1<<20 | AI 信号 |
 
 所有通道共用 40B `MsgHeader` + 变长体、CRC32 与通道内单调 seq;
 `boot_id` 变化即对端重启,消费端走「清副本/重订阅 + RESYNC」恢复。
 
 ## 进程与启动顺序
 
-框架 §5.3 的顺序是行情网关 → trade_gateway → query_gateway。`main` 不做
+框架 §5.3 的顺序是行情网关 (`lumin-market-data`) → trade_gateway → query_gateway。`main` 不做
 跨进程等待,由 `subscribe_retry` 的无限重试承担「生产者尚未出现」
 (锚 §2.5);因此 query_gateway 可以先于 trade_gateway 启动。收到
 SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。

@@ -30,7 +30,7 @@ admin-backend (Node.js；API + worker 角色)
 Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 会话    配置版本   + metrics  append-only  + gRPC 兜底
                          │
-       trade_gateway / query_gateway / engine / md-gateway
+       trade_gateway / query_gateway / engine / market-data
 ```
 
 ### 2.1 组件职责

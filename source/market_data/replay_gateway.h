@@ -1,0 +1,90 @@
+#pragma once
+
+#include <cstdint>
+#include <cstddef>
+#include <string>
+
+#include "comm/id_registry.h"
+#include "gateway/common/frame_publisher.h"
+#include "market_data/replay_source.h"
+
+namespace lumin::market_data {
+
+struct ReplayConfig {
+    MemoryType type = MemoryType::Shared;
+    std::string snapshot_topic = lumin::gw::kTopicMdSnapshot;
+    std::string signal_topic = lumin::gw::kTopicMdSignal;
+    std::string snapshot_path;
+    std::string signal_path;
+    int interval_ms = 100;
+    bool once = false;
+    lumin::gw::Timing timing{};
+};
+
+template <typename SnapshotPub, typename SnapshotSub, typename SignalPub, typename SignalSub>
+class ReplayGateway {
+  public:
+    int init(const ReplayConfig& config, std::string* error)
+    {
+        config_ = config;
+        if (source_.load_snapshots(config.snapshot_path, error) != 0) return 1;
+        if (!config.signal_path.empty() && source_.load_signals(config.signal_path, error) != 0) return 1;
+        const auto boot = lumin::gw::generate_boot_id();
+        snapshots_.set_boot_id(boot);
+        signals_.set_boot_id(boot);
+        snapshots_.set_src_id(comm::kSrcMdGateway);
+        signals_.set_src_id(comm::kSrcMdGateway);
+        if (snapshots_.create_or_recover(lumin::gw::kCapMdSnapshot, config.snapshot_topic, config.type, config.timing) != 0) {
+            if (error != nullptr) *error = "cannot create snapshot channel";
+            return 1;
+        }
+        if (signals_.create_or_recover(lumin::gw::kCapMdSignal, config.signal_topic, config.type, config.timing) != 0) {
+            if (error != nullptr) *error = "cannot create signal channel";
+            return 1;
+        }
+        snapshot_index_ = signal_index_ = 0;
+        return 0;
+    }
+
+    int step(uint64_t now_mono_ns)
+    {
+        if (snapshot_index_ < source_.snapshots().size()) {
+            const auto& value = source_.snapshots()[snapshot_index_].value;
+            const int result = snapshots_.push(static_cast<uint16_t>(comm::MsgType::kMdL1Snapshot),
+                                                comm::kSrcMdGateway, &value, sizeof(value));
+            if (result != 0) return result;
+            ++snapshot_index_;
+        }
+        if (signal_index_ < source_.signals().size()) {
+            const auto& value = source_.signals()[signal_index_].value;
+            const int result = signals_.push(static_cast<uint16_t>(comm::MsgType::kMdSignal),
+                                              comm::kSrcMdGateway, &value, sizeof(value));
+            if (result != 0) return result;
+            ++signal_index_;
+        }
+        int result = snapshots_.send_heartbeat_if_due(now_mono_ns);
+        if (result != 0) return result;
+        return signals_.send_heartbeat_if_due(now_mono_ns);
+    }
+
+    bool done() const
+    {
+        return snapshot_index_ >= source_.snapshots().size() && signal_index_ >= source_.signals().size();
+    }
+
+    void* snapshot_shm() const { return snapshots_.shm(); }
+    void* signal_shm() const { return signals_.shm(); }
+    uint64_t snapshot_count() const { return snapshot_index_; }
+    uint64_t signal_count() const { return signal_index_; }
+    const ReplaySource& source() const { return source_; }
+
+  private:
+    ReplayConfig config_{};
+    ReplaySource source_;
+    lumin::gw::FramePublisher<SnapshotPub, SnapshotSub> snapshots_;
+    lumin::gw::FramePublisher<SignalPub, SignalSub> signals_;
+    size_t snapshot_index_ = 0;
+    size_t signal_index_ = 0;
+};
+
+}  // namespace lumin::market_data

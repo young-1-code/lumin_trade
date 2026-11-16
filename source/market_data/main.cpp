@@ -1,0 +1,126 @@
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <thread>
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "channel.hpp"
+#include "spsc_channel.hpp"
+#pragma GCC diagnostic pop
+
+#include "comm/codec/time.h"
+#include "gateway/common/frame_publisher.h"
+#include "market_data/replay_gateway.h"
+
+namespace {
+std::atomic<bool> stop{false};
+void handle_signal(int) { stop.store(true, std::memory_order_relaxed); }
+
+void usage()
+{
+    std::cout << "lumin-market-data --replay FILE [--signals FILE] [--topic-suffix SUFFIX] [--once] [--interval-ms N]\n"
+                 "  --self-check runs a built-in Thread-mode fixture\n";
+}
+
+int run_self_check()
+{
+    const std::string snapshot = "/tmp/lumin-md-self-check.csv";
+    const std::string signals = "/tmp/lumin-md-self-check.jsonl";
+    {
+        std::ofstream out(snapshot);
+        out << "symbol,ts_ns,open,high,low,last,pre_close,total_volume,total_amount\n"
+               "600519,1730000000000000000,1700,1720,1690,1710,1695,100000,171000000\n";
+    }
+    {
+        std::ofstream out(signals);
+        out << "{\"signal_id\":\"00112233445566778899aabbccddeeff\",\"symbol\":\"600519\",\"ts_ns\":1730000000000000000,\"direction\":1,\"confidence_ppm\":900000,\"score\":0.8,\"model_version\":\"fixture-v1\",\"source\":\"timing\"}\n";
+    }
+    lumin::market_data::ReplayConfig config;
+    config.type = MemoryType::Thread;
+    config.snapshot_path = snapshot;
+    config.signal_path = signals;
+    config.snapshot_topic = "md-self-check-snapshot";
+    config.signal_topic = "md-self-check-signal";
+    config.timing.heartbeat_ms = 60'000;
+    lumin::market_data::ReplayGateway<SpscPublisher, SpscSubscriber, SpscPublisher, SpscSubscriber> app;
+    std::string error;
+    if (app.init(config, &error) != 0) {
+        std::cerr << "self-check init failed: " << error << '\n';
+        return 1;
+    }
+    SpscSubscriber snapshot_sub;
+    SpscSubscriber signal_sub;
+    if (snapshot_sub.subscribe(app.snapshot_shm()) != channel_status::kOk ||
+        signal_sub.subscribe(app.signal_shm()) != channel_status::kOk) {
+        return 1;
+    }
+    if (app.step(get_ns_monotonic()) != 0 || !app.done()) return 1;
+    std::remove(snapshot.c_str());
+    std::remove(signals.c_str());
+    std::cout << "self-check ok: snapshots=" << app.snapshot_count() << " signals=" << app.signal_count() << '\n';
+    return 0;
+}
+
+int run(const lumin::market_data::ReplayConfig& config)
+{
+    lumin::market_data::ReplayGateway<Pulisher, Subscriber, Pulisher, Subscriber> app;
+    std::string error;
+    if (app.init(config, &error) != 0) {
+        std::cerr << "lumin-market-data: " << error << '\n';
+        return 1;
+    }
+    while (!stop.load(std::memory_order_relaxed)) {
+        const int result = app.step(get_ns_monotonic());
+        if (result != 0) {
+            std::cerr << "lumin-market-data: publish failed: " << result << '\n';
+            return 1;
+        }
+        if (app.done() && config.once) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(config.interval_ms));
+    }
+    return 0;
+}
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && std::strcmp(argv[1], "--help") == 0) {
+        usage();
+        return 0;
+    }
+    if (argc == 2 && std::strcmp(argv[1], "--self-check") == 0) return run_self_check();
+    lumin::market_data::ReplayConfig config;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--replay" && i + 1 < argc) config.snapshot_path = argv[++i];
+        else if (arg == "--signals" && i + 1 < argc) config.signal_path = argv[++i];
+        else if (arg == "--topic-suffix" && i + 1 < argc) {
+            const std::string suffix = argv[++i];
+            config.snapshot_topic = std::string(lumin::gw::kTopicMdSnapshot) + suffix;
+            config.signal_topic = std::string(lumin::gw::kTopicMdSignal) + suffix;
+        } else if (arg == "--interval-ms" && i + 1 < argc) {
+            try {
+                config.interval_ms = std::stoi(argv[++i]);
+            } catch (...) {
+                usage();
+                return 2;
+            }
+            if (config.interval_ms < 0) {
+                usage();
+                return 2;
+            }
+        }
+        else if (arg == "--once") config.once = true;
+        else { usage(); return 2; }
+    }
+    if (config.snapshot_path.empty()) { usage(); return 2; }
+    std::signal(SIGINT, handle_signal);
+    std::signal(SIGTERM, handle_signal);
+    return run(config);
+}

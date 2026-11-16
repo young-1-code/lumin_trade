@@ -1,0 +1,102 @@
+#include <cassert>
+#include <cstdio>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <string>
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "channel.hpp"
+#include "spsc_channel.hpp"
+#pragma GCC diagnostic pop
+
+#include "comm/id_registry.h"
+#include "comm/wire/md_msgs.h"
+#include "gateway/common/frame_subscriber.h"
+#include "market_data/replay_gateway.h"
+
+namespace {
+using App = lumin::market_data::ReplayGateway<SpscPublisher, SpscSubscriber, SpscPublisher, SpscSubscriber>;
+void test_source(const std::string& snapshots, const std::string& signals)
+{
+    lumin::market_data::ReplayConfig config;
+    config.type = MemoryType::Thread;
+    config.snapshot_path = snapshots;
+    config.signal_path = signals;
+    config.snapshot_topic = "market-data-test-snapshot";
+    config.signal_topic = "market-data-test-signal";
+    config.timing.heartbeat_ms = 60'000;
+
+    App app;
+    std::string error;
+    if (app.init(config, &error) != 0) {
+        std::fprintf(stderr, "md gateway init: %s\\n", error.c_str());
+        assert(false);
+    }
+    SpscSubscriber snapshot_sub;
+    SpscSubscriber signal_sub;
+    assert(snapshot_sub.subscribe(app.snapshot_shm()) == channel_status::kOk);
+    assert(signal_sub.subscribe(app.signal_shm()) == channel_status::kOk);
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(app.done());
+    assert(app.snapshot_count() == 2);
+    assert(app.signal_count() == 1);
+
+    lumin::gw::FrameSubscriber<SpscSubscriber> snapshot_reader;
+    lumin::gw::FrameSubscriber<SpscSubscriber> signal_reader;
+    lumin::gw::Timing timing;
+    timing.silence_ms = 60'000;
+    // FrameSubscriber cannot share a subscriber slot with the raw subscribers;
+    // consume using the already attached raw subscribers below.
+    (void)snapshot_reader;
+    (void)signal_reader;
+    char frame[lumin::wire::kFrameHeaderSize + lumin::gw::kMaxFrameBody]{};
+    lumin::wire::MsgHeader header{};
+    assert(snapshot_sub.try_pop(frame, lumin::wire::kFrameHeaderSize) == channel_status::kOk);
+    std::memcpy(&header, frame, sizeof(header));
+    assert(header.msg_type == static_cast<uint16_t>(lumin::comm::MsgType::kMdL1Snapshot));
+    assert(header.body_len == sizeof(lumin::wire::MdL1Snapshot));
+    assert(snapshot_sub.try_pop(frame + lumin::wire::kFrameHeaderSize, header.body_len) == channel_status::kOk);
+    const char* decoded = nullptr;
+    lumin::wire::MsgHeader checked{};
+    assert(lumin::wire::decode_frame(frame, lumin::wire::kFrameHeaderSize + header.body_len, checked, decoded) == 0);
+    lumin::wire::MdL1Snapshot snapshot{};
+    std::memcpy(&snapshot, decoded, sizeof(snapshot));
+    assert(snapshot.md_seq == 1);
+    assert(snapshot.last == 1710 * 10000);
+
+    assert(signal_sub.try_pop(frame, lumin::wire::kFrameHeaderSize) == channel_status::kOk);
+    std::memcpy(&header, frame, sizeof(header));
+    assert(header.msg_type == static_cast<uint16_t>(lumin::comm::MsgType::kMdSignal));
+    assert(signal_sub.try_pop(frame + lumin::wire::kFrameHeaderSize, header.body_len) == channel_status::kOk);
+    assert(lumin::wire::decode_frame(frame, lumin::wire::kFrameHeaderSize + header.body_len, checked, decoded) == 0);
+    lumin::wire::MdSignal signal{};
+    std::memcpy(&signal, decoded, sizeof(signal));
+    assert(signal.direction == 1);
+    assert(signal.confidence_ppm == 900000);
+    assert(signal.source == 1);
+}
+
+void test_bad_row()
+{
+    const std::string path = "/tmp/market-data-bad.csv";
+    std::ofstream out(path);
+    out << "symbol,ts_ns,open,high,low,last\n600519,bad,1,1,1,1\n";
+    out.close();
+    lumin::market_data::ReplaySource source;
+    std::string error;
+    assert(source.load_snapshots(path, &error) != 0);
+    assert(!error.empty());
+    std::remove(path.c_str());
+}
+}  // namespace
+
+int main(int argc, char** argv)
+{
+    assert(argc == 3);
+    test_source(argv[1], argv[2]);
+    test_bad_row();
+    return 0;
+}

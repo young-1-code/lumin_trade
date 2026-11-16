@@ -1,0 +1,45 @@
+cmake_minimum_required(VERSION 3.22)
+project(lumin_market_data LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(LUMIN_COMM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm ${CMAKE_CURRENT_BINARY_DIR}/lumin_comm)
+
+add_library(lumin_market_data_lib STATIC
+    replay_source.cpp
+)
+add_library(lumin::market_data ALIAS lumin_market_data_lib)
+target_include_directories(lumin_market_data_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+target_link_libraries(lumin_market_data_lib PUBLIC lumin::comm)
+target_include_directories(lumin_market_data_lib PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
+)
+target_compile_features(lumin_market_data_lib PUBLIC cxx_std_17)
+target_compile_options(lumin_market_data_lib PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+add_executable(lumin-market-data main.cpp)
+target_link_libraries(lumin-market-data PRIVATE lumin::market_data)
+target_compile_options(lumin-market-data PRIVATE -Wall -Wextra -Wpedantic -Werror)
+
+option(LUMIN_MARKET_DATA_BUILD_TESTS "Build market data gateway replay tests" ON)
+if(LUMIN_MARKET_DATA_BUILD_TESTS)
+    enable_testing()
+    add_executable(test_market_data tests/test_market_data.cpp)
+    target_link_libraries(test_market_data PRIVATE lumin::market_data)
+    target_include_directories(test_market_data PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../gateway
+        ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
+        ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
+    )
+    target_compile_options(test_market_data PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME test_market_data COMMAND test_market_data
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/snapshots.csv
+             ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/signals.jsonl)
+endif()
