@@ -1,0 +1,368 @@
+#include "lumin/strategy_engine/executor.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cstring>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
+
+#include "comm/id_registry.h"
+
+namespace lumin::strategy {
+namespace {
+
+constexpr int64_t kPpm = 1'000'000;
+std::atomic<uint64_t> g_next_client_order_id{1};
+
+const char* symbol_of(const Config& config) { return config.symbol.c_str(); }
+
+uint8_t state_value(ParentStatus status) { return static_cast<uint8_t>(status); }
+
+int64_t safe_add(int64_t a, int64_t b)
+{
+    if (b > 0 && a > std::numeric_limits<int64_t>::max() - b) return std::numeric_limits<int64_t>::max();
+    if (b < 0 && a < std::numeric_limits<int64_t>::min() - b) return std::numeric_limits<int64_t>::min();
+    return a + b;
+}
+
+class ExecutorBase : public IExecutor {
+public:
+    explicit ExecutorBase(Config config) : config_(std::move(config)) {}
+
+    uint64_t parent_id() const override { return config_.parent_id; }
+    const Config& config() const override { return config_; }
+    ParentStatus status() const override { return status_; }
+
+    bool command(const Command& command) override
+    {
+        switch (command.action) {
+            case Action::Start:
+                if (status_ != ParentStatus::Pending && status_ != ParentStatus::Paused) return false;
+                status_ = ParentStatus::Running;
+                if (next_slice_ns_ == 0) next_slice_ns_ = config_.time_start_ns;
+                emit_state(0);
+                return true;
+            case Action::Pause:
+                if (status_ != ParentStatus::Running) return false;
+                cancel_pending(2);
+                status_ = ParentStatus::Paused;
+                emit_state(1);
+                return true;
+            case Action::Resume:
+                if (status_ != ParentStatus::Paused) return false;
+                status_ = ParentStatus::Running;
+                next_slice_ns_ = 0;
+                emit_state(0);
+                return true;
+            case Action::Stop:
+                if (status_ == ParentStatus::Finished || status_ == ParentStatus::Stopped ||
+                    status_ == ParentStatus::Rejected)
+                    return false;
+                cancel_pending(3);
+                status_ = ParentStatus::Stopped;
+                emit_state(1);
+                return true;
+            case Action::Amend:
+                return amend(command.amendment);
+            case Action::Create:
+                return false;
+        }
+        return false;
+    }
+
+    void on_market(const MarketData& market) override
+    {
+        if (market.symbol != config_.symbol || market.last_e4 <= 0) return;
+        market_ = market;
+        has_market_ = true;
+    }
+
+    void on_fill(const Fill& fill) override
+    {
+        if (fill.parent_id != config_.parent_id || fill.client_order_id == 0) return;
+        if (fill.report_seq != 0 && !processed_reports_.insert(fill.report_seq).second) return;
+        const auto it = pending_.find(fill.client_order_id);
+        if (it == pending_.end()) return;
+
+        if (fill.report_type == static_cast<uint8_t>(lumin::wire::RptType::kFill)) {
+            if (fill.quantity <= 0) return;
+            const int64_t accepted = std::min(fill.quantity, it->second);
+            const int64_t previous = filled_qty_;
+            filled_qty_ = safe_add(filled_qty_, accepted);
+            const int64_t weighted = safe_add(avg_fill_price_e4_ * previous, fill.price_e4 * accepted);
+            avg_fill_price_e4_ = filled_qty_ > 0 ? weighted / filled_qty_ : 0;
+            it->second -= accepted;
+            if (it->second == 0) pending_.erase(it);
+            if (filled_qty_ >= config_.total_qty) {
+                cancel_pending(4);
+                status_ = ParentStatus::Finished;
+                emit_state(4);
+            }
+        } else if (fill.report_type == static_cast<uint8_t>(lumin::wire::RptType::kCancelled) ||
+                   fill.report_type == static_cast<uint8_t>(lumin::wire::RptType::kRejected) ||
+                   fill.report_type == static_cast<uint8_t>(lumin::wire::RptType::kRiskRejected) ||
+                   fill.report_type == static_cast<uint8_t>(lumin::wire::RptType::kExpired)) {
+            pending_.erase(it);
+        }
+        emit_progress(fill.price_e4 > 0 ? fill.price_e4 : market_.last_e4);
+    }
+
+    void on_timer(int64_t now_ns) override
+    {
+        if (status_ != ParentStatus::Running) return;
+        if (config_.time_end_ns > 0 && now_ns >= config_.time_end_ns) {
+            cancel_pending(4);
+            if (filled_qty_ >= config_.total_qty) {
+                status_ = ParentStatus::Finished;
+                emit_state(4);
+            } else {
+                status_ = ParentStatus::Stopped;
+                emit_state(3);
+            }
+            emit_progress(market_.last_e4);
+            return;
+        }
+        if (!has_market_ || config_.total_qty <= filled_qty_ || now_ns < config_.time_start_ns) return;
+        if (next_slice_ns_ != 0 && now_ns < next_slice_ns_) {
+            emit_progress(market_.last_e4);
+            return;
+        }
+        if (next_slice_ns_ == 0) next_slice_ns_ = now_ns;
+        const int64_t remaining = remaining_qty();
+        if (remaining <= 0) {
+            // All target quantity may already be in flight. Completion is
+            // driven by fills, never by accepted-but-unfilled child orders.
+            if (filled_qty_ >= config_.total_qty) {
+                status_ = ParentStatus::Finished;
+                emit_state(4);
+            }
+            emit_progress(market_.last_e4);
+            return;
+        }
+        const int64_t slice_qty = plan_slice(now_ns, remaining);
+        if (slice_qty > 0) emit_orders(slice_qty);
+        const int64_t interval = std::max<int64_t>(1, config_.slice_interval_ns);
+        do {
+            next_slice_ns_ = safe_add(next_slice_ns_, interval);
+        } while (next_slice_ns_ <= now_ns);
+        emit_progress(market_.last_e4);
+    }
+
+    std::vector<Output> drain() override
+    {
+        std::vector<Output> result;
+        result.swap(outputs_);
+        return result;
+    }
+
+    Snapshot snapshot() const override
+    {
+        Snapshot result;
+        result.parent_id = config_.parent_id;
+        result.status = status_;
+        result.target_qty = config_.total_qty;
+        result.filled_qty = filled_qty_;
+        result.avg_fill_price_e4 = avg_fill_price_e4_;
+        result.outstanding_qty = outstanding_qty();
+        result.next_client_order_seq = next_client_order_seq_;
+        return result;
+    }
+
+protected:
+    virtual int64_t plan_slice(int64_t now_ns, int64_t remaining) = 0;
+    virtual uint8_t source() const = 0;
+
+    int64_t remaining_qty() const { return std::max<int64_t>(0, config_.total_qty - filled_qty_ - outstanding_qty()); }
+    int64_t outstanding_qty() const
+    {
+        int64_t result = 0;
+        for (const auto& item : pending_) result = safe_add(result, item.second);
+        return result;
+    }
+
+    int64_t protected_price() const
+    {
+        int64_t price = market_.last_e4;
+        if (config_.price_protect_ppm > 0) {
+            const int64_t band = market_.last_e4 * static_cast<int64_t>(config_.price_protect_ppm) / kPpm;
+            if (config_.side == static_cast<uint8_t>(lumin::wire::Side::kBuy)) {
+                price = std::min(price, safe_add(market_.last_e4, band));
+            } else {
+                price = std::max(price, safe_add(market_.last_e4, -band));
+            }
+        }
+        if (config_.price_lo > 0) price = std::max(price, config_.price_lo);
+        if (config_.price_hi > 0) price = std::min(price, config_.price_hi);
+        return price;
+    }
+
+    const MarketData& market() const { return market_; }
+
+private:
+    bool amend(const Config& amendment)
+    {
+        if (status_ != ParentStatus::Pending && status_ != ParentStatus::Running && status_ != ParentStatus::Paused) return false;
+        if (amendment.parent_id != config_.parent_id || amendment.total_qty < filled_qty_ || amendment.total_qty <= 0)
+            return false;
+        if (!amendment.symbol.empty() && amendment.symbol != config_.symbol) return false;
+        config_.total_qty = amendment.total_qty;
+        if (amendment.price_lo > 0) config_.price_lo = amendment.price_lo;
+        if (amendment.price_hi > 0) config_.price_hi = amendment.price_hi;
+        if (amendment.slice_interval_ns > 0) config_.slice_interval_ns = amendment.slice_interval_ns;
+        if (amendment.max_orders_per_slice > 0) config_.max_orders_per_slice = amendment.max_orders_per_slice;
+        if (amendment.jitter_ppm > 0) config_.jitter_ppm = amendment.jitter_ppm;
+        if (amendment.participation_ppm > 0) config_.participation_ppm = amendment.participation_ppm;
+        if (amendment.depth_cap_ppm > 0) config_.depth_cap_ppm = amendment.depth_cap_ppm;
+        next_slice_ns_ = 0;
+        emit_progress(market_.last_e4);
+        return true;
+    }
+
+    void emit_orders(int64_t quantity)
+    {
+        const uint32_t max_orders = std::max<uint32_t>(1, config_.max_orders_per_slice);
+        int64_t left = quantity;
+        for (uint32_t i = 0; i < max_orders && left > 0; ++i) {
+            const int64_t part = std::max<int64_t>(1, (left + static_cast<int64_t>(max_orders - i) - 1) /
+                                                        static_cast<int64_t>(max_orders - i));
+            lumin::wire::ChildOrderMsg order{};
+            order.parent_id = config_.parent_id;
+            order.intent_id = next_client_order_seq_++;
+            order.client_order_id = g_next_client_order_id.fetch_add(1, std::memory_order_relaxed);
+            order.acct_id = config_.acct_id;
+            order.prod_id = config_.prod_id;
+            std::strncpy(order.symbol, symbol_of(config_), sizeof(order.symbol) - 1);
+            order.biz = static_cast<uint8_t>(lumin::wire::Biz::kSpot);
+            order.side = config_.side;
+            order.type = static_cast<uint8_t>(lumin::wire::OrdType::kLimit);
+            order.source = source();
+            order.price = protected_price();
+            order.qty = part;
+            Output output;
+            output.kind = OutputKind::ChildOrder;
+            output.child_order = order;
+            outputs_.push_back(output);
+            pending_[order.client_order_id] = part;
+            left -= part;
+        }
+    }
+
+    void cancel_pending(uint8_t reason)
+    {
+        for (const auto& item : pending_) {
+            Output output;
+            output.kind = OutputKind::ChildCancel;
+            output.child_cancel.parent_id = config_.parent_id;
+            output.child_cancel.client_order_id = item.first;
+            output.child_cancel.reason = reason;
+            outputs_.push_back(output);
+        }
+    }
+
+    void emit_state(uint8_t term_reason)
+    {
+        Output output;
+        output.kind = OutputKind::ParentState;
+        output.parent_state.parent_id = config_.parent_id;
+        output.parent_state.state = state_value(status_);
+        output.parent_state.term_reason = term_reason;
+        output.parent_state.filled_qty = filled_qty_;
+        output.parent_state.avg_fill_price = avg_fill_price_e4_;
+        output.parent_state.ts_ns = market_.ts_ns;
+        outputs_.push_back(output);
+    }
+
+    void emit_progress(int64_t price)
+    {
+        Output output;
+        output.kind = OutputKind::Progress;
+        output.progress.parent_id = config_.parent_id;
+        output.progress.target_qty = config_.total_qty;
+        output.progress.filled_qty = filled_qty_;
+        output.progress.avg_fill_price = avg_fill_price_e4_;
+        output.progress.progress_ppm = config_.total_qty > 0
+                                           ? static_cast<uint32_t>(std::min<int64_t>(kPpm, filled_qty_ * kPpm / config_.total_qty))
+                                           : 0;
+        output.progress.ts_ns = market_.ts_ns > 0 ? market_.ts_ns : price;
+        outputs_.push_back(output);
+    }
+
+protected:
+    Config config_;
+    ParentStatus status_{ParentStatus::Pending};
+    MarketData market_{};
+    bool has_market_{false};
+    int64_t filled_qty_{0};
+    int64_t avg_fill_price_e4_{0};
+    int64_t next_slice_ns_{0};
+    uint64_t next_client_order_seq_{1};
+    std::unordered_map<uint64_t, int64_t> pending_;
+    std::unordered_set<uint64_t> processed_reports_;
+    std::vector<Output> outputs_;
+};
+
+class TwapExecutor final : public ExecutorBase {
+public:
+    explicit TwapExecutor(Config config) : ExecutorBase(std::move(config)) {}
+
+protected:
+    int64_t plan_slice(int64_t now_ns, int64_t remaining) override
+    {
+        const int64_t interval = std::max<int64_t>(1, config_.slice_interval_ns);
+        const int64_t end = config_.time_end_ns > now_ns ? config_.time_end_ns : safe_add(now_ns, interval);
+        const int64_t slices_left = std::max<int64_t>(1, (end - now_ns + interval - 1) / interval);
+        int64_t quantity = std::max<int64_t>(1, (remaining + slices_left - 1) / slices_left);
+        if (config_.jitter_ppm > 0) {
+            const int64_t jitter = quantity * static_cast<int64_t>(config_.jitter_ppm) / kPpm;
+            if ((next_client_order_seq_ & 1U) != 0U) quantity += jitter;
+            else quantity = std::max<int64_t>(1, quantity - jitter);
+        }
+        return std::min(quantity, remaining);
+    }
+
+    uint8_t source() const override { return static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoTwap); }
+};
+
+class PovExecutor final : public ExecutorBase {
+public:
+    explicit PovExecutor(Config config) : ExecutorBase(std::move(config)) {}
+
+protected:
+    int64_t plan_slice(int64_t, int64_t remaining) override
+    {
+        if (!has_volume_) {
+            last_volume_ = std::max<int64_t>(0, market().total_volume);
+            has_volume_ = true;
+            return 0;
+        }
+        const int64_t previous = last_volume_;
+        if (market().total_volume < previous) {
+            last_volume_ = market().total_volume;
+            return 0;
+        }
+        last_volume_ = market().total_volume;
+        const int64_t volume_delta = std::max<int64_t>(0, market().total_volume - previous);
+        const int64_t target = volume_delta * static_cast<int64_t>(config_.participation_ppm) / kPpm;
+        const int64_t visible = config_.side == static_cast<uint8_t>(lumin::wire::Side::kBuy) ? market().ask_depth : market().bid_depth;
+        const int64_t depth_cap = visible > 0 ? visible * static_cast<int64_t>(config_.depth_cap_ppm) / kPpm : 0;
+        if (target <= 0 || depth_cap <= 0) return 0;
+        return std::min({remaining, target, depth_cap});
+    }
+
+    uint8_t source() const override { return static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoPov); }
+
+private:
+    int64_t last_volume_{0};
+    bool has_volume_{false};
+};
+
+}  // namespace
+
+std::unique_ptr<IExecutor> make_executor(const Config& config)
+{
+    if (config.algo == AlgoKind::Pov) return std::make_unique<PovExecutor>(config);
+    return std::make_unique<TwapExecutor>(config);
+}
+
+}  // namespace lumin::strategy

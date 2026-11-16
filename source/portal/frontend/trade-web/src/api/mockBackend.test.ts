@@ -63,6 +63,40 @@ describe('mock backend', () => {
     expect(parent.signalParams['价格上限']).toBe('99999999');
   });
 
+  test('stores the concrete margin direction and rejects an incomplete direction', async () => {
+    const be = createMockBackend();
+    const parent = await be.api.createParent({
+      name: '融资买入母单',
+      acctId: 'A1002',
+      bizType: 'margin',
+      code: '600519',
+      side: 'buy',
+      marginType: 'fin_buy',
+      targetQty: 1_000,
+      benchmark: 'TWAP',
+      startTime: '09:30',
+      endTime: '14:57',
+      priceLimit: '',
+    });
+
+    expect(parent.marginType).toBe('fin_buy');
+    expect(parent.signalParams['两融方向']).toBe('融资买入');
+    await expect(
+      be.api.createParent({
+        name: '缺少方向',
+        acctId: 'A1002',
+        bizType: 'margin',
+        code: '600519',
+        side: 'buy',
+        targetQty: 1_000,
+        benchmark: 'TWAP',
+        startTime: '09:30',
+        endTime: '14:57',
+        priceLimit: '',
+      }),
+    ).rejects.toMatchObject({ code: 10001 });
+  });
+
   test('rejects illegal parent transition with 40003', async () => {
     const be = createMockBackend();
     const [parent] = await be.api.listParents({});

@@ -1,0 +1,27 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "lumin/strategy_engine/types.hpp"
+
+namespace lumin::strategy {
+
+class IExecutor {
+public:
+    virtual ~IExecutor() = default;
+    virtual uint64_t parent_id() const = 0;
+    virtual const Config& config() const = 0;
+    virtual ParentStatus status() const = 0;
+    virtual bool command(const Command& command) = 0;
+    virtual void on_market(const MarketData& market) = 0;
+    virtual void on_fill(const Fill& fill) = 0;
+    virtual void on_timer(int64_t now_ns) = 0;
+    virtual std::vector<Output> drain() = 0;
+    virtual Snapshot snapshot() const = 0;
+};
+
+std::unique_ptr<IExecutor> make_executor(const Config& config);
+
+}  // namespace lumin::strategy

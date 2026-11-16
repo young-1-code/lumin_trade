@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Button, Descriptions, Drawer, Progress, Tag } from 'antd';
+import { Button, Descriptions, Modal, Progress, Tag } from 'antd';
 import type { ColDef } from 'ag-grid-community';
 import type { EChartsOption } from 'echarts';
 import { useParent } from '../../api/hooks';
@@ -7,6 +7,7 @@ import Chart from '../../components/Chart';
 import DataGrid from '../../components/DataGrid';
 import {
   BIZ_TEXT,
+  MARGIN_TYPE_TEXT,
   ORDER_STATUS_TEXT,
   PARENT_ACTION_TEXT,
   PARENT_STATUS_TEXT,
@@ -98,10 +99,13 @@ export default function ParentDrawer({
   const actions = parent ? allowedActions(parent.status) : [];
 
   return (
-    <Drawer
+    <Modal
       open={Boolean(parentId)}
-      width={760}
-      onClose={onClose}
+      centered
+      width="min(760px, calc(100vw - 24px))"
+      className="parent-detail-modal"
+      onCancel={onClose}
+      footer={null}
       title={parent?.name ?? '母单详情'}
       destroyOnHidden
     >
@@ -117,6 +121,11 @@ export default function ParentDrawer({
               {parent.code} {parent.codeName}
             </Descriptions.Item>
             <Descriptions.Item label="方向">{SIDE_TEXT[parent.side]}</Descriptions.Item>
+            {parent.bizType === 'margin' && parent.marginType && (
+              <Descriptions.Item label="两融方向">
+                {MARGIN_TYPE_TEXT[parent.marginType]}
+              </Descriptions.Item>
+            )}
             <Descriptions.Item label="业务">{BIZ_TEXT[parent.bizType]}</Descriptions.Item>
             <Descriptions.Item label="目标量">
               {formatQty(parent.targetQty)}
@@ -175,6 +184,6 @@ export default function ParentDrawer({
           </Descriptions>
         </div>
       )}
-    </Drawer>
+    </Modal>
   );
 }

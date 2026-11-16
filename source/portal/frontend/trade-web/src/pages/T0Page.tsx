@@ -1,18 +1,245 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { message } from 'antd';
+import {
+  Button,
+  Form,
+  Input,
+  InputNumber,
+  Select,
+  Tabs,
+  message,
+} from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api';
 import { ApiError } from '../api/client';
-import { useT0Instances } from '../api/hooks';
+import { usePositions, useT0Instances } from '../api/hooks';
 import T0Drawer from '../features/t0/T0Drawer';
 import T0Grid from '../features/t0/T0Grid';
 import { describeError } from '../shared/errors';
-import type { T0Action, T0Instance } from '../shared/types';
+import { allowedT0Actions } from '../features/parent-order/stateMachine';
+import type {
+  CreateT0Request,
+  T0Action,
+  T0Instance,
+} from '../shared/types';
+import { useSessionStore } from '../stores/session';
+
+const T0_ACTION_TEXT: Record<T0Action, string> = {
+  start: '启动',
+  pause: '暂停',
+  resume: '继续',
+  stop: '终止',
+};
+const BATCH_ACTIONS: T0Action[] = ['start', 'pause', 'resume', 'stop'];
+
+interface CreateT0FormValues {
+  positionCode?: string;
+  code: string;
+  baseQty: number;
+  effectiveStartDate: string;
+  effectiveEndDate: string;
+  startTime: string;
+  endTime: string;
+  forcedCloseAt: string;
+}
+
+function formatLocalDate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function CreateT0Form({ onCreated }: { onCreated(): void }) {
+  const [form] = Form.useForm<CreateT0FormValues>();
+  const queryClient = useQueryClient();
+  const acctId = useSessionStore((state) => state.acctId);
+  const accounts = useSessionStore((state) => state.accounts);
+  const account = accounts.find((item) => item.acctId === acctId);
+  const { data: positionsData } = usePositions(acctId);
+  const today = formatLocalDate(new Date());
+
+  const create = useMutation({
+    mutationFn: (input: CreateT0Request) => api.createT0(input),
+    onSuccess: () => {
+      message.success('T0 母单已创建');
+      form.resetFields();
+      void queryClient.invalidateQueries({ queryKey: ['t0'] });
+      onCreated();
+    },
+    onError: (error) => {
+      const described =
+        error instanceof ApiError
+          ? describeError(error.code, error.message)
+          : { title: '系统异常', detail: '创建 T0 母单失败' };
+      void message.error(`${described.title}：${described.detail}`);
+    },
+  });
+
+  const submit = (values: CreateT0FormValues) => {
+    if (!acctId) {
+      void message.error('请先选择资金账号');
+      return;
+    }
+    create.mutate({
+      acctId,
+      code: values.code,
+      baseQty: values.baseQty,
+      // 信号细节使用后端默认策略参数，创建页只配置运行时段。
+      buySignalPpm: 1000,
+      sellSignalPpm: 1000,
+      params: {
+        effectiveStartDate: values.effectiveStartDate,
+        effectiveEndDate: values.effectiveEndDate,
+        startTime: values.startTime,
+        endTime: values.endTime,
+        forcedCloseAt: values.forcedCloseAt,
+      },
+    });
+  };
+
+  const positionOptions = (positionsData?.positions ?? [])
+    .filter((position) => position.availableQty > 0)
+    .map((position) => ({
+      value: position.code,
+      label: `${position.code} ${position.codeName} · 可用 ${position.availableQty.toLocaleString()}`,
+      position,
+    }));
+
+  return (
+    <Form<CreateT0FormValues>
+      form={form}
+      layout="vertical"
+      className="algo-create t0-create"
+      initialValues={{
+        effectiveStartDate: today,
+        effectiveEndDate: today,
+        startTime: '09:30',
+        endTime: '14:50',
+        forcedCloseAt: '14:50',
+      }}
+      onFinish={submit}
+    >
+      <div className="t0-create-account">
+        当前资金账号：{account ? `${account.name} · ${account.acctId}` : '未选择'}
+      </div>
+      <Form.Item name="code" hidden rules={[{ required: true, message: '请选择持仓标的' }]}>
+        <Input />
+      </Form.Item>
+      <div className="form-row">
+        <Form.Item
+          label="持仓标的"
+          name="positionCode"
+          rules={[{ required: true, message: '请选择持仓标的' }]}
+        >
+          <Select
+            allowClear
+            placeholder={
+              positionOptions.length > 0 ? '选择当前账号的持仓标的' : '当前账号暂无可用持仓'
+            }
+            disabled={positionOptions.length === 0}
+            options={positionOptions}
+            onChange={(code) => {
+              const selected = positionOptions.find((option) => option.value === code)?.position;
+              form.setFieldsValue({
+                code: selected?.code,
+                baseQty: selected?.availableQty,
+              });
+            }}
+          />
+        </Form.Item>
+        <Form.Item
+          label="底仓数量"
+          name="baseQty"
+          rules={[{ required: true, message: '请输入底仓数量' }]}
+        >
+          <InputNumber min={1} precision={0} style={{ width: '100%' }} />
+        </Form.Item>
+      </div>
+      <div className="form-row">
+        <Form.Item
+          label="生效日期（起）"
+          name="effectiveStartDate"
+          rules={[{ required: true, message: '请选择生效开始日期' }]}
+        >
+          <Input type="date" />
+        </Form.Item>
+        <Form.Item
+          label="生效日期（止）"
+          name="effectiveEndDate"
+          dependencies={['effectiveStartDate']}
+          rules={[
+            { required: true, message: '请选择生效结束日期' },
+            ({ getFieldValue }) => ({
+              validator(_: unknown, value: string) {
+                const start = getFieldValue('effectiveStartDate');
+                if (start && value && value < start) {
+                  return Promise.reject(new Error('结束日期不能早于开始日期'));
+                }
+                return Promise.resolve();
+              },
+            }),
+          ]}
+        >
+          <Input type="date" />
+        </Form.Item>
+      </div>
+      <div className="form-row">
+        <Form.Item
+          label="开始时间"
+          name="startTime"
+          rules={[
+            { required: true, message: '请输入开始时间' },
+            { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式应为 HH:mm' },
+          ]}
+        >
+          <Input type="time" step={300} />
+        </Form.Item>
+        <Form.Item
+          label="结束时间"
+          name="endTime"
+          rules={[
+            { required: true, message: '请输入结束时间' },
+            { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式应为 HH:mm' },
+            ({ getFieldValue }) => ({
+              validator(_: unknown, value: string) {
+                const start = getFieldValue('startTime');
+                if (start && value && value <= start) {
+                  return Promise.reject(new Error('结束时间必须晚于开始时间，按单个交易日执行'));
+                }
+                return Promise.resolve();
+              },
+            }),
+          ]}
+        >
+          <Input type="time" step={300} />
+        </Form.Item>
+      </div>
+      <Form.Item
+        label="强平时间"
+        name="forcedCloseAt"
+        rules={[
+          { required: true, message: '请输入强平时间' },
+          { pattern: /^([01]\d|2[0-3]):[0-5]\d$/, message: '格式应为 HH:mm' },
+        ]}
+      >
+        <Input type="time" step={300} />
+      </Form.Item>
+      <Button type="primary" htmlType="submit" loading={create.isPending}>
+        提交
+      </Button>
+    </Form>
+  );
+}
 
 export default function T0Page() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
   const { data: instances = [] } = useT0Instances();
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const tab = searchParams.get('tab') === 'create' ? 'create' : 'list';
 
   const actionMutation = useMutation({
     mutationFn: ({ instanceId, action }: { instanceId: string; action: T0Action }) =>
@@ -29,19 +256,108 @@ export default function T0Page() {
     },
   });
 
-  const openDetail = (instance: T0Instance) => setDetailId(instance.instanceId);
+  const openDetail = useCallback(
+    (instance: T0Instance) => setDetailId(instance.instanceId),
+    [],
+  );
+  const selectedInstances = instances.filter((instance) =>
+    selectedIds.includes(instance.instanceId),
+  );
+  const commonActions = BATCH_ACTIONS.filter(
+    (action) =>
+      selectedInstances.length > 0 &&
+      selectedInstances.every((instance) => allowedT0Actions(instance.status).includes(action)),
+  );
+
+  const runBatchAction = async (action: T0Action) => {
+    const targets = selectedInstances.filter((instance) =>
+      allowedT0Actions(instance.status).includes(action),
+    );
+    if (targets.length === 0) {
+      return;
+    }
+    setBatchBusy(true);
+    const results = await Promise.allSettled(
+      targets.map((instance) =>
+        actionMutation.mutateAsync({ instanceId: instance.instanceId, action }),
+      ),
+    );
+    setBatchBusy(false);
+    const failed = results.filter((result) => result.status === 'rejected').length;
+    if (failed > 0) {
+      void message.warning(`${failed} 个 T0 实例操作失败，请刷新后重试`);
+    }
+  };
 
   return (
     <div className="page t0-page">
-      <div className="grid-toolbar">
-        <span className="muted">共 {instances.length} 个 T0 实例</span>
-        <span className="muted">强平截止 14:50</span>
-      </div>
-      <T0Grid instances={instances} onRowClick={openDetail} />
+      <Tabs
+        activeKey={tab}
+        onChange={(key) => setSearchParams(key === 'list' ? {} : { tab: key })}
+        items={[
+          {
+            key: 'list',
+            label: 'T0 实例列表',
+            children: (
+              <>
+                <div className="grid-toolbar">
+                  <div className="grid-toolbar-summary">
+                    <span className="muted">
+                      共 {instances.length} 个 T0 实例
+                      {selectedInstances.length > 0
+                        ? ` · 已选 ${selectedInstances.length} 个`
+                        : ''}
+                    </span>
+                    <span className="grid-toolbar-hint">点击蓝色实例号查看详情</span>
+                    <span className="grid-toolbar-hint">勾选后批量操作</span>
+                  </div>
+                  <div className="toolbar-actions">
+                    {BATCH_ACTIONS.map((action) => (
+                      <Button
+                        key={action}
+                        size="small"
+                        disabled={
+                          selectedInstances.length === 0 ||
+                          !commonActions.includes(action)
+                        }
+                        danger={action === 'stop'}
+                        type={
+                          action === 'start' || action === 'resume'
+                            ? 'primary'
+                            : 'default'
+                        }
+                        loading={batchBusy}
+                        onClick={() => void runBatchAction(action)}
+                      >
+                        {selectedInstances.length > 1
+                          ? `批量${T0_ACTION_TEXT[action]}`
+                          : T0_ACTION_TEXT[action]}
+                      </Button>
+                    ))}
+                    <span className="muted">强平截止 14:50</span>
+                  </div>
+                </div>
+                <T0Grid
+                  instances={instances}
+                  onInstanceClick={openDetail}
+                  onSelectionChanged={(rows) =>
+                    setSelectedIds(rows.map((row) => row.instanceId))
+                  }
+                />
+              </>
+            ),
+          },
+          {
+            key: 'create',
+            label: '创建母单',
+            children: <CreateT0Form onCreated={() => setSearchParams({})} />,
+          },
+        ]}
+      />
 
       <T0Drawer
         instanceId={detailId}
-        busy={actionMutation.isPending}
+        busy={actionMutation.isPending || batchBusy}
         onClose={() => setDetailId(null)}
         onAction={(instanceId, action) => actionMutation.mutate({ instanceId, action })}
       />

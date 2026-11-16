@@ -1,4 +1,15 @@
-export { formatMoney, formatPpm, formatPrice, formatQty } from './fixedpoint';
+import { formatMoney, formatPpm, formatPrice, formatQty } from './fixedpoint';
+
+export { formatMoney, formatPpm, formatPrice, formatQty };
+
+/** 1e-4 定点金额的带符号展示；正数带 +，便于在盈亏列快速识别方向。 */
+export function formatSignedMoney(raw: string): string {
+  const value = formatMoney(raw);
+  if (value === '—' || raw === '0') {
+    return value;
+  }
+  return raw.startsWith('-') ? value : `+${value}`;
+}
 
 export function formatDateTime(ts: number): string {
   const date = new Date(ts);

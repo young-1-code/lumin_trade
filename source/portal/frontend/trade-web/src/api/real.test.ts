@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { ApiError } from './client';
 import { createRealApi } from './real';
+import { useSessionStore } from '../stores/session';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  useSessionStore.setState({ token: null });
 });
 
 describe('real API response handling', () => {
@@ -31,5 +33,25 @@ describe('real API response handling', () => {
       message: 'HTTP 502',
     });
     await expect(createRealApi().boot()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  test('adds the session token to authenticated requests', async () => {
+    useSessionStore.setState({ token: 'session-token' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        status: 200,
+        ok: true,
+        json: async () => ({ code: 0, message: 'ok', data: { accounts: [], codes: [], watchlist: [], orders: [], serverTime: 0 } }),
+      }),
+    );
+
+    await createRealApi().boot();
+    expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/boot'),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer session-token' }),
+      }),
+    );
   });
 });

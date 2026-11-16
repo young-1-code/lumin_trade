@@ -4,3 +4,5 @@
 /source/base
 /source/test
 /.serena
+__pycache__/
+*.py[cod]

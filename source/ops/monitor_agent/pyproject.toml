@@ -1,0 +1,11 @@
+[project]
+name = "ops-monitor-agent"
+version = "0.2.0"
+description = "交易日只读监控与诊断 Agent"
+requires-python = ">=3.11"
+
+[project.scripts]
+ops-monitor-agent = "ops_monitor_agent.server:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

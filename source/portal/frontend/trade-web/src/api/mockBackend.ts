@@ -6,7 +6,9 @@ import type {
   ChildOrder,
   CodeInfo,
   CreateParentRequest,
+  CreateT0Request,
   Fill,
+  MarginType,
   Order,
   OrderQuery,
   ParentAction,
@@ -20,6 +22,7 @@ import type {
   T0Action,
   T0Detail,
   T0Instance,
+  T0Params,
   T0Signal,
 } from '../shared/types';
 import { ApiError, type EventListener, type EventSource, type RestApi } from './client';
@@ -31,9 +34,9 @@ import {
 } from '../features/parent-order/stateMachine';
 
 const ACCOUNTS: Account[] = [
-  { acctId: 'A1001', name: '自营现货账户', type: 'cash' },
-  { acctId: 'A1002', name: '两融信用账户', type: 'margin' },
-  { acctId: 'A1003', name: '期货账户', type: 'cash' },
+  { acctId: 'A1001', name: '自营现货账户', type: 'cash', bizType: 'spot' },
+  { acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' },
+  { acctId: 'A1003', name: '期货账户', type: 'future', bizType: 'future' },
 ];
 
 const CODES: CodeInfo[] = [
@@ -69,6 +72,56 @@ const PRICE_BASE: Record<string, number> = {
 };
 
 const codeName = (code: string) => CODES.find((item) => item.code === code)?.name ?? code;
+
+const MARGIN_TYPE_VALUES: readonly MarginType[] = [
+  'collat_buy',
+  'collat_sell',
+  'fin_buy',
+  'sec_sell',
+  'buy_to_cover',
+  'direct_repay',
+];
+
+const MARGIN_BUY_TYPES: ReadonlySet<MarginType> = new Set([
+  'collat_buy',
+  'fin_buy',
+  'buy_to_cover',
+]);
+
+const MARGIN_TYPE_TEXT: Record<MarginType, string> = {
+  collat_buy: '担保品买入',
+  collat_sell: '担保品卖出',
+  fin_buy: '融资买入',
+  sec_sell: '融券卖出',
+  buy_to_cover: '买券还券',
+  direct_repay: '直接还款',
+};
+
+function isMarginType(value: unknown): value is MarginType {
+  return typeof value === 'string' && MARGIN_TYPE_VALUES.includes(value as MarginType);
+}
+
+function makeT0Params(overrides: Partial<T0Params> = {}): T0Params {
+  return {
+    effectiveStartDate: '2000-01-01',
+    effectiveEndDate: '2099-12-31',
+    startTime: '09:30',
+    endTime: '14:50',
+    buySignalPpm: 1_000,
+    sellSignalPpm: 1_000,
+    qtyPerLevel: 100,
+    maxDeviationQty: 1_000,
+    bandStepPpm: 10_000,
+    bandLevels: 3,
+    confidenceLowPpm: 600_000,
+    confidenceHighPpm: 750_000,
+    signalStaleSeconds: 180,
+    panicMovePpm: 20_000,
+    forcedCloseAt: '14:50',
+    signalSource: 'builtin',
+    ...overrides,
+  };
+}
 
 function makeEvents() {
   const listeners = new Set<EventListener>();
@@ -359,8 +412,10 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 1_000,
       exposureLimit: 5_000,
       tReturnPpm: 0,
+      pnl: '0',
       signalCount: 0,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 1_000 }),
       updatedAt: base - 60_000,
     },
     {
@@ -375,8 +430,10 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 21_500,
       exposureLimit: 20_000,
       tReturnPpm: 8_420,
+      pnl: '128000000',
       signalCount: 17,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 20_000 }),
       updatedAt: base - 5_000,
     },
     {
@@ -391,8 +448,10 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 600,
       exposureLimit: 5_000,
       tReturnPpm: -1_250,
+      pnl: '-25600000',
       signalCount: 9,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 5_000 }),
       updatedAt: base - 30_000,
     },
     {
@@ -407,8 +466,10 @@ function seedInstances(base: number): T0Instance[] {
       netExposure: 5_000,
       exposureLimit: 10_000,
       tReturnPpm: 3_100,
+      pnl: '480000000',
       signalCount: 24,
       forcedCloseAt: '14:50',
+      params: makeT0Params({ maxDeviationQty: 10_000 }),
       updatedAt: base - 900_000,
     },
   ];
@@ -749,6 +810,16 @@ export function createMockBackend(): MockBackend {
       if (!CODES.some((item) => item.code === input.code)) {
         throw new ApiError(10002, '标的不存在');
       }
+      if (input.bizType === 'future') {
+        throw new ApiError(10001, '期货账号暂不支持算法拆单');
+      }
+      const marginType = input.bizType === 'margin' ? input.marginType : null;
+      if (input.bizType === 'margin' && !isMarginType(marginType)) {
+        throw new ApiError(10001, '两融母单必须选择交易方向');
+      }
+      if (marginType && input.side !== (MARGIN_BUY_TYPES.has(marginType) ? 'buy' : 'sell')) {
+        throw new ApiError(10001, '母单方向与两融交易方向不一致');
+      }
       const stamp = Date.now();
       orderCounter += 1;
       const parent: ParentOrder = {
@@ -759,6 +830,7 @@ export function createMockBackend(): MockBackend {
         code: input.code,
         codeName: codeName(input.code),
         side: input.side,
+        marginType,
         targetQty: input.targetQty,
         filledQty: 0,
         progressPpm: 0,
@@ -772,6 +844,7 @@ export function createMockBackend(): MockBackend {
           算法: input.benchmark,
           时间窗: `${input.startTime}-${input.endTime}`,
           价格上限: input.priceLimit || '未设置',
+          ...(marginType ? { 两融方向: MARGIN_TYPE_TEXT[marginType] } : {}),
         },
       };
       parents = [parent, ...parents];
@@ -821,6 +894,98 @@ export function createMockBackend(): MockBackend {
     async listInstances(date?: string) {
       void date;
       return instances.map((item) => ({ ...item }));
+    },
+
+    async createT0(input: CreateT0Request) {
+      if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+        throw new ApiError(10004, '账户不存在');
+      }
+      if (!CODES.some((item) => item.code === input.code)) {
+        throw new ApiError(10002, '标的不存在');
+      }
+      if (!Number.isInteger(input.baseQty) || input.baseQty <= 0) {
+        throw new ApiError(10001, '底仓数量必须为正整数');
+      }
+      if (!Number.isInteger(input.buySignalPpm) || input.buySignalPpm < 0) {
+        throw new ApiError(10001, '买入信号阈值必须为非负整数');
+      }
+      if (!Number.isInteger(input.sellSignalPpm) || input.sellSignalPpm < 0) {
+        throw new ApiError(10001, '卖出信号阈值必须为非负整数');
+      }
+      const params = makeT0Params({
+        ...input.params,
+        buySignalPpm: input.buySignalPpm,
+        sellSignalPpm: input.sellSignalPpm,
+      });
+      if (!Number.isInteger(params.qtyPerLevel) || params.qtyPerLevel <= 0) {
+        throw new ApiError(10001, '单档下单量必须为正整数');
+      }
+      if (!Number.isInteger(params.maxDeviationQty) || params.maxDeviationQty < 0) {
+        throw new ApiError(10001, '日内敞口上限必须为非负整数');
+      }
+      if (!Number.isInteger(params.bandStepPpm) || params.bandStepPpm <= 0) {
+        throw new ApiError(10001, '价格保护带必须为正整数');
+      }
+      if (!Number.isInteger(params.bandLevels) || params.bandLevels < 1 || params.bandLevels > 20) {
+        throw new ApiError(10001, '网格档位必须为 1 到 20');
+      }
+      if (
+        !Number.isInteger(params.confidenceLowPpm) ||
+        !Number.isInteger(params.confidenceHighPpm) ||
+        params.confidenceLowPpm < 0 ||
+        params.confidenceHighPpm > 1_000_000 ||
+        params.confidenceLowPpm > params.confidenceHighPpm
+      ) {
+        throw new ApiError(10001, '信号置信度区间无效');
+      }
+      if (!Number.isInteger(params.signalStaleSeconds) || params.signalStaleSeconds <= 0) {
+        throw new ApiError(10001, '信号有效期必须为正整数');
+      }
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.forcedCloseAt)) {
+        throw new ApiError(10001, '强平时间格式应为 HH:mm');
+      }
+      if (
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.startTime) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.endTime)
+      ) {
+        throw new ApiError(10001, '开始/结束时间格式应为 HH:mm');
+      }
+      if (params.endTime <= params.startTime) {
+        throw new ApiError(10001, '结束时间必须晚于开始时间，按单个交易日执行');
+      }
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(params.effectiveStartDate) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(params.effectiveEndDate) ||
+        params.effectiveEndDate < params.effectiveStartDate
+      ) {
+        throw new ApiError(10001, '生效日期区间无效');
+      }
+      if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
+        throw new ApiError(10001, '信号源类型无效');
+      }
+      const stamp = Date.now();
+      orderCounter += 1;
+      const instance: T0Instance = {
+        instanceId: makeId('T0', orderCounter),
+        code: input.code,
+        codeName: codeName(input.code),
+        acctId: input.acctId,
+        status: 'LOADED',
+        baseQty: input.baseQty,
+        buyQty: 0,
+        sellQty: 0,
+        netExposure: input.baseQty,
+        exposureLimit: params.maxDeviationQty,
+        tReturnPpm: 0,
+        pnl: '0',
+        signalCount: 0,
+        forcedCloseAt: params.forcedCloseAt,
+        params,
+        updatedAt: stamp,
+      };
+      instances = [instance, ...instances];
+      emit(`t0:${instance.instanceId}`, { ...instance });
+      return { ...instance };
     },
 
     async getInstance(instanceId: string): Promise<T0Detail> {

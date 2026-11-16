@@ -5,7 +5,6 @@ import { api } from '../api';
 import { ApiError } from '../api/client';
 import { describeError } from '../shared/errors';
 import { useSessionStore } from '../stores/session';
-import { useUiStore } from '../stores/ui';
 
 interface LoginForm {
   username: string;
@@ -25,8 +24,6 @@ export default function LoginPage() {
     try {
       const result = await api.login(values);
       login(result);
-      // 登录时应用设置页保存的默认业务，否则 logout 重置的 spot 会覆盖偏好。
-      useSessionStore.getState().setBiz(useUiStore.getState().prefs.defaultBiz);
       navigate('/order', { replace: true });
     } catch (caught) {
       if (caught instanceof ApiError) {

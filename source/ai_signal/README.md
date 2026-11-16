@@ -1,6 +1,6 @@
 # AI signal source MVP
 
-This package implements the architecture baseline in `product/AI模型信号源架构设计.md`.
+This package implements the architecture baseline in `product/architecture/AI模型信号源架构设计.md`.
 
 The two model families are isolated:
 

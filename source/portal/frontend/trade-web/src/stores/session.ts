@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import type { Account, BizType, LoginResult } from '../shared/types';
+import { accountBizType } from '../shared/accounts';
 
 export const SESSION_STORAGE_KEY = 'lumin.session';
 
@@ -13,13 +14,14 @@ export interface SessionState {
   bizType: BizType;
   login(result: LoginResult): void;
   logout(): void;
+  syncAccounts(accounts: Account[]): void;
   setAcct(acctId: string): void;
   setBiz(bizType: BizType): void;
 }
 
 export const useSessionStore = create<SessionState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       user: null,
       token: null,
       wsToken: null,
@@ -28,12 +30,14 @@ export const useSessionStore = create<SessionState>()(
       bizType: 'spot',
 
       login(result) {
+        const firstAccount = result.accounts[0];
         set({
           user: result.user,
           token: result.token,
           wsToken: result.wsToken,
           accounts: result.accounts,
-          acctId: result.accounts[0]?.acctId ?? null,
+          acctId: firstAccount?.acctId ?? null,
+          bizType: accountBizType(firstAccount),
         });
       },
 
@@ -51,12 +55,38 @@ export const useSessionStore = create<SessionState>()(
         }
       },
 
+      syncAccounts(accounts) {
+        const current = get().accounts;
+        const merged = new Map(current.map((account) => [account.acctId, account]));
+        for (const account of accounts) {
+          merged.set(account.acctId, account);
+        }
+        const nextAccounts = [...merged.values()];
+        if (
+          nextAccounts.length === current.length &&
+          nextAccounts.every((account, index) => account === current[index])
+        ) {
+          return;
+        }
+        set({ accounts: nextAccounts });
+      },
+
       setAcct(acctId) {
-        set({ acctId });
+        const account = get().accounts.find((item) => item.acctId === acctId);
+        set(account ? { acctId, bizType: accountBizType(account) } : { acctId });
       },
 
       setBiz(bizType) {
-        set({ bizType });
+        const accounts = get().accounts;
+        const current = accounts.find((item) => item.acctId === get().acctId);
+        const firstForType = accounts.find((item) => accountBizType(item) === bizType);
+        // Keep the selected funding account when it already belongs to the requested
+        // type; otherwise move to the first account available for that type.
+        set(
+          current && accountBizType(current) === bizType
+            ? { bizType }
+            : { bizType, acctId: firstForType?.acctId ?? get().acctId },
+        );
       },
     }),
     {

@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # 自带测试再引入, 避免 comm 的测试目标混进 gateway 构建树; 二进制目录名固定
 # lumin_comm, 不依赖默认命名
 set(LUMIN_COMM_BUILD_TESTS OFF)
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../core/comm lumin_comm)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm lumin_comm)
 
 # 三告警旗只作用于 gateway 自身: 目录级编译选项只影响其后创建的目标/子目录,
 # 放在 add_subdirectory(lumin_comm) 之后, 不给契约模块的构建口径加码
@@ -32,8 +32,8 @@ target_link_libraries(lumin_gw_common INTERFACE lumin_comm)
 # 在 core/ —— 两个 include 根都挂 INTERFACE, 后续 frame_publisher/subscriber
 # 头直接可用, 测试亦然
 target_include_directories(lumin_gw_common INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core/ipc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../base/byte_channel/core)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core)
 
 # 双进程入口(运维口径命名):trade_gateway 建 reports/fanout,
 # query_gateway 只读 fanout。App 逻辑已由 tests 内的 T4/T5 用例覆盖,
@@ -46,7 +46,11 @@ add_executable(lumin-query-gw query_gateway/main.cpp)
 target_link_libraries(lumin-query-gw PRIVATE lumin::gw)
 target_compile_options(lumin-query-gw PRIVATE -Wall -Wextra -Wpedantic)
 
-# trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Journal/基础风控。
+# Redis 封装由工程内 source/comm_base/redis_cache 提供；网关状态镜像只依赖其
+# Client/RedisCache 抽象，不把 hiredis 直接带入业务层。
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/redis_cache lumin_redis_cache)
+
+# trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Redis 状态镜像/基础风控。
 # 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。
 add_subdirectory(trade_gateway/business)
 

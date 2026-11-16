@@ -16,12 +16,14 @@ export type ParentStatus = 'PENDING' | 'RUNNING' | 'PAUSED' | 'FINISHED';
 export type ParentAction = 'start' | 'pause' | 'resume' | 'stop' | 'amend';
 export type T0Status = 'LOADED' | 'RUNNING' | 'PAUSED' | 'FINISHED';
 export type T0Action = 'start' | 'pause' | 'resume' | 'stop';
+export type T0SignalSource = 'builtin' | 'ai' | 'hybrid';
 export type AlertLevel = 'D0' | 'D1' | 'D2' | 'D5';
 
 export interface Account {
   acctId: string;
   name: string;
-  type: 'cash' | 'margin';
+  type: 'cash' | 'margin' | 'future';
+  bizType?: BizType;
 }
 
 export interface CodeInfo {
@@ -130,6 +132,8 @@ export interface ParentOrder {
   code: string;
   codeName: string;
   side: Side;
+  /** 两融母单的具体委托方向；现货母单为空。 */
+  marginType?: MarginType | null;
   targetQty: number;
   filledQty: number;
   progressPpm: number;
@@ -170,9 +174,31 @@ export interface T0Instance {
   netExposure: number;
   exposureLimit: number;
   tReturnPpm: number;
+  /** T0 策略累计盈亏，使用 1e-4 定点金额。 */
+  pnl: string;
   signalCount: number;
   forcedCloseAt: string;
+  params: T0Params;
   updatedAt: number;
+}
+
+export interface T0Params {
+  effectiveStartDate: string;
+  effectiveEndDate: string;
+  startTime: string;
+  endTime: string;
+  buySignalPpm: number;
+  sellSignalPpm: number;
+  qtyPerLevel: number;
+  maxDeviationQty: number;
+  bandStepPpm: number;
+  bandLevels: number;
+  confidenceLowPpm: number;
+  confidenceHighPpm: number;
+  signalStaleSeconds: number;
+  panicMovePpm: number;
+  forcedCloseAt: string;
+  signalSource: T0SignalSource;
 }
 
 export interface T0Signal {
@@ -238,6 +264,8 @@ export interface CreateParentRequest {
   bizType: BizType;
   code: string;
   side: Side;
+  /** 两融母单的具体委托方向；现货母单不传。 */
+  marginType?: MarginType | null;
   targetQty: number;
   benchmark: 'TWAP' | 'VWAP';
   startTime: string;
@@ -251,6 +279,7 @@ export interface CreateT0Request {
   baseQty: number;
   buySignalPpm: number;
   sellSignalPpm: number;
+  params?: Partial<T0Params>;
 }
 
 /** 下行帧，字段与前端 `Envelope` 一致。 */

@@ -7,12 +7,35 @@ import type {
   ParentOrder,
   RiskAlert,
   T0Instance,
+  T0Params,
 } from './types.js';
 
+function makeT0Params(overrides: Partial<T0Params> = {}): T0Params {
+  return {
+    effectiveStartDate: '2000-01-01',
+    effectiveEndDate: '2099-12-31',
+    startTime: '09:30',
+    endTime: '14:50',
+    buySignalPpm: 1_000,
+    sellSignalPpm: 1_000,
+    qtyPerLevel: 100,
+    maxDeviationQty: 1_000,
+    bandStepPpm: 10_000,
+    bandLevels: 3,
+    confidenceLowPpm: 600_000,
+    confidenceHighPpm: 750_000,
+    signalStaleSeconds: 180,
+    panicMovePpm: 20_000,
+    forcedCloseAt: '14:55',
+    signalSource: 'builtin',
+    ...overrides,
+  };
+}
+
 export const ACCOUNTS: Account[] = [
-  { acctId: 'A1001', name: '自营现货账户', type: 'cash' },
-  { acctId: 'A1002', name: '两融信用账户', type: 'margin' },
-  { acctId: 'A1003', name: '期货账户', type: 'cash' },
+  { acctId: 'A1001', name: '自营现货账户', type: 'cash', bizType: 'spot' },
+  { acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' },
+  { acctId: 'A1003', name: '期货账户', type: 'future', bizType: 'future' },
 ];
 
 export const CODES: CodeInfo[] = [
@@ -30,7 +53,9 @@ export const CODES: CodeInfo[] = [
   { code: 'IH2412', name: '上证50股指2512', market: 'CFFEX', lotSize: 1 },
 ];
 
-export const WATCHLIST = ['600519', '000001', '300750', 'IF2412'];
+// Captured symbols are the default replay universe. IF2412 remains available
+// in the code catalog for order-flow tests, but has no captured sample.
+export const WATCHLIST = ['600519', '000001', '300750', '601318', '000858', '510300'];
 
 /** 基准价，万分之一定点。 */
 export const PRICE_BASE: Record<string, string> = {
@@ -244,8 +269,10 @@ export function seedInstances(base: number): T0Instance[] {
       netExposure: 0,
       exposureLimit: 0,
       tReturnPpm: 19_200,
+      pnl: '384000000',
       signalCount: 32,
       forcedCloseAt: '14:55',
+      params: makeT0Params({ maxDeviationQty: 2_000 }),
       updatedAt: base - 30_000,
     },
     {
@@ -260,8 +287,10 @@ export function seedInstances(base: number): T0Instance[] {
       netExposure: 200,
       exposureLimit: 300,
       tReturnPpm: -4_500,
+      pnl: '-115200000',
       signalCount: 8,
       forcedCloseAt: '14:55',
+      params: makeT0Params({ maxDeviationQty: 300 }),
       updatedAt: base - 900_000,
     },
   ];

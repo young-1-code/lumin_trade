@@ -1,0 +1,111 @@
+const DEFAULT_INTERVAL_MS = 5_000;
+const WORKER_ROLES = new Set(['worker', 'all']);
+
+const isoNow = () => new Date().toISOString();
+
+export function roleHasWorker(role) {
+  return WORKER_ROLES.has(role);
+}
+
+export function createControlPlaneWorker({ state, intervalMs = DEFAULT_INTERVAL_MS, now = isoNow } = {}) {
+  if (!state) throw new TypeError('control-plane worker requires state');
+  let timer = null;
+
+  const ensureState = () => {
+    state.controlPlane ??= {};
+    state.controlPlane.worker ??= {
+      state: 'STOPPED',
+      runCount: 0,
+      lastRunAt: null,
+      lastError: null,
+      observed: null,
+    };
+    return state.controlPlane.worker;
+  };
+
+  const runOnce = () => {
+    const worker = ensureState();
+    const observedAt = now();
+    const accounts = Array.isArray(state.accounts) ? state.accounts : [];
+    const alerts = Array.isArray(state.alerts) ? state.alerts : [];
+    const dispatches = Array.isArray(state.dispatches) ? state.dispatches : [];
+    const riskVersions = Array.isArray(state.riskVersions) ? state.riskVersions : [];
+    const observed = {
+      observedAt,
+      accountCount: accounts.length,
+      abnormalAccountCount: accounts.filter((item) => item.status !== 'ok').length,
+      openAlertCount: alerts.filter((item) => !['RESOLVED', 'CLOSED'].includes(String(item.state || '').toUpperCase())).length,
+      dispatchCount: dispatches.length,
+      activeRiskVersion: riskVersions.find((item) => item.state === '生效中')?.id || null,
+    };
+
+    worker.state = 'READY';
+    worker.runCount = Number(worker.runCount || 0) + 1;
+    worker.lastRunAt = observedAt;
+    worker.lastError = null;
+    worker.observed = observed;
+    state.metrics ??= {};
+    state.metrics.controlPlane = observed;
+    return worker;
+  };
+
+  const runSafely = () => {
+    try {
+      return runOnce();
+    } catch (err) {
+      const worker = ensureState();
+      worker.state = 'ERROR';
+      worker.lastError = String(err?.message || err);
+      return worker;
+    }
+  };
+
+  const start = () => {
+    if (timer) return ensureState();
+    runSafely();
+    timer = setInterval(runSafely, Math.max(250, Number(intervalMs) || DEFAULT_INTERVAL_MS));
+    return ensureState();
+  };
+
+  const stop = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+    const worker = ensureState();
+    worker.state = 'STOPPED';
+    return worker;
+  };
+
+  return {
+    runOnce: runSafely,
+    start,
+    stop,
+    isRunning: () => Boolean(timer),
+    snapshot: () => ({ ...ensureState() }),
+  };
+}
+
+export function controlPlaneReadiness({ role, state }) {
+  if (!roleHasWorker(role)) return { ready: true, role, worker: state.controlPlane?.worker || null };
+  const worker = state.controlPlane?.worker;
+  const ready = worker?.state === 'READY' && Boolean(worker.lastRunAt);
+  return { ready, role, worker: worker || null };
+}
+
+export function controlPlaneMetrics({ role, state }) {
+  const roleLabel = String(role || 'unknown').replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const worker = state.controlPlane?.worker || {};
+  const ready = worker.state === 'READY' ? 1 : 0;
+  const running = worker.state === 'STOPPED' ? 0 : 1;
+  const lines = [
+    '# HELP lumin_admin_control_plane_worker_ready Whether the admin-backend control-plane worker is ready.',
+    '# TYPE lumin_admin_control_plane_worker_ready gauge',
+    `lumin_admin_control_plane_worker_ready{role="${roleLabel}"} ${ready}`,
+    '# HELP lumin_admin_control_plane_worker_running Whether the admin-backend control-plane worker is running.',
+    '# TYPE lumin_admin_control_plane_worker_running gauge',
+    `lumin_admin_control_plane_worker_running{role="${roleLabel}"} ${running}`,
+    '# HELP lumin_admin_control_plane_worker_runs_total Number of completed control-plane aggregation runs.',
+    '# TYPE lumin_admin_control_plane_worker_runs_total counter',
+    `lumin_admin_control_plane_worker_runs_total{role="${roleLabel}"} ${Number(worker.runCount || 0)}`,
+  ];
+  return `${lines.join('\n')}\n`;
+}

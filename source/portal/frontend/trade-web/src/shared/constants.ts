@@ -1,5 +1,6 @@
 import type {
   BizType,
+  MarginType,
   OrderStatus,
   ParentAction,
   ParentStatus,
@@ -27,6 +28,15 @@ export const SIDE_TEXT: Record<Side, string> = {
   sell: '卖出',
 };
 
+export const MARGIN_TYPE_TEXT: Record<MarginType, string> = {
+  collat_buy: '担保品买入',
+  collat_sell: '担保品卖出',
+  fin_buy: '融资买入',
+  sec_sell: '融券卖出',
+  buy_to_cover: '买券还券',
+  direct_repay: '直接还款',
+};
+
 export const PARENT_STATUS_TEXT: Record<ParentStatus, string> = {
   PENDING: '待启动',
   RUNNING: '运行中',
@@ -50,8 +60,8 @@ export const T0_STATUS_TEXT: Record<T0Status, string> = {
 };
 
 export const NAV_ITEMS = [
-  { key: 'order', path: '/order', label: '普通委托' },
-  { key: 'algo', path: '/algo', label: '算法拆单' },
+  { key: 'order', path: '/order', label: '普通交易' },
+  { key: 'algo', path: '/algo', label: '拆单交易' },
   { key: 't0', path: '/t0', label: 'T0 交易' },
 ] as const;
 

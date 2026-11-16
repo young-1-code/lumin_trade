@@ -1,12 +1,12 @@
 # source/portal
 
-面向人的入口层，和 `source/core`、`source/gateway` 的交易核心分开。按使用面拆成前端和后端，每边再区分交易面与管控面，四者分别部署。
+面向人的入口层，和 `source/comm_base`、`source/gateway` 的交易核心分开。按使用面拆成前端和后端，每边再区分交易面与管控面，四者分别部署。
 
 ```
 source/portal
 ├─ frontend
-│  ├─ trade-web      # 交易终端（交易面）  product/web交易终端设计.md
-│  └─ admin-web      # 运维管理后台（管控面） product/运维管理后台系统.md
+│  ├─ trade-web      # 交易终端（交易面）  product/portal/web交易终端设计.md
+│  └─ admin-web      # 运维管理后台（管控面） product/portal/运维管理后台系统.md
 └─ backend
    ├─ trade-backend  # 交易 BFF，只服务 trade-web
    └─ admin-backend  # 管理 BFF，只服务 admin-web，不直连交易核心下单链路

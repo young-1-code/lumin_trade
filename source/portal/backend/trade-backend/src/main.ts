@@ -5,18 +5,50 @@ import { IdempotencyStore } from './http/idempotency.js';
 import { registerRoutes } from './http/routes.js';
 import { PushGateway } from './push/gateway.js';
 import { registerPush } from './push/server.js';
+import { MarketReplay } from './replay/marketReplay.js';
+import { MARKET_REPLAY_DATA } from './replay/marketReplayData.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
   liveQuotes?: boolean;
+  /** 使用抓取的公开日线样本循环回放。默认由 MARKET_REPLAY=1 开启。 */
+  marketReplay?: boolean;
+  /** 覆盖行情推送间隔，单位毫秒。 */
+  marketReplayIntervalMs?: number;
+}
+
+function positiveInterval(value: number | undefined, fallback: number): number {
+  return value && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
 export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: false });
+  const localWebOrigins = new Set([
+    'http://localhost:9990',
+    'http://127.0.0.1:9990',
+  ]);
+
+  // trade-web 与 BFF 本地开发时分别运行在 9990/19990，需要允许跨端口请求。
+  // 仅允许本地交易终端来源。
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = request.headers.origin;
+    if (origin && localWebOrigins.has(origin)) {
+      reply.header('Access-Control-Allow-Origin', origin);
+      reply.header('Access-Control-Allow-Credentials', 'true');
+      reply.header('Vary', 'Origin');
+      reply.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, Idempotency-Key');
+      reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    }
+    if (request.method === 'OPTIONS') {
+      return reply.status(204).send();
+    }
+  });
   const push = new PushGateway();
+  const replayEnabled = options.marketReplay ?? process.env.MARKET_REPLAY === '1';
+  const replay = replayEnabled ? new MarketReplay(MARKET_REPLAY_DATA) : undefined;
   const ledger = new Ledger((event) => {
     push.publish(event);
-  });
+  }, { replay });
   const auth = new AuthService();
   const idempotency = new IdempotencyStore();
 
@@ -26,6 +58,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     auth,
     push,
     liveQuotes: options.liveQuotes,
+    quoteIntervalMs: positiveInterval(
+      options.marketReplayIntervalMs,
+      positiveInterval(Number(process.env.MARKET_REPLAY_INTERVAL_MS), 3_000),
+    ),
     onAudit: (actor, action, target, detail) => ledger.audit(actor, action, target, detail),
   });
   return app;
@@ -33,7 +69,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
 
 async function main(): Promise<void> {
   const app = await buildApp();
-  const port = Number(process.env.PORT ?? 8080);
+  const port = Number(process.env.PORT ?? 19990);
   const host = process.env.HOST ?? '0.0.0.0';
   await app.listen({ port, host });
   app.log.info(`trade-backend listening on ${host}:${port}`);

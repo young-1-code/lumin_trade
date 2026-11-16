@@ -20,6 +20,7 @@ import {
   type CreateParentRequest,
   type CreateT0Request,
   type Fill,
+  type MarginType,
   type Order,
   type ParentAction,
   type ParentDetail,
@@ -33,7 +34,9 @@ import {
   type T0Action,
   type T0Detail,
   type T0Instance,
+  type T0Params,
 } from './types.js';
+import type { MarketReplay } from '../replay/marketReplay.js';
 
 export interface DomainEvent {
   topic: string;
@@ -43,9 +46,70 @@ export interface DomainEvent {
 
 export type EventSink = (event: DomainEvent) => void;
 
+const MARGIN_TYPE_VALUES: readonly MarginType[] = [
+  'collat_buy',
+  'collat_sell',
+  'fin_buy',
+  'sec_sell',
+  'buy_to_cover',
+  'direct_repay',
+];
+
+const MARGIN_BUY_TYPES: ReadonlySet<MarginType> = new Set([
+  'collat_buy',
+  'fin_buy',
+  'buy_to_cover',
+]);
+
+const MARGIN_TYPE_TEXT: Record<MarginType, string> = {
+  collat_buy: '担保品买入',
+  collat_sell: '担保品卖出',
+  fin_buy: '融资买入',
+  sec_sell: '融券卖出',
+  buy_to_cover: '买券还券',
+  direct_repay: '直接还款',
+};
+
+function isMarginType(value: unknown): value is MarginType {
+  return typeof value === 'string' && MARGIN_TYPE_VALUES.includes(value as MarginType);
+}
+
+export interface LedgerOptions {
+  /** Optional deterministic captured-market provider used by local experiments. */
+  replay?: MarketReplay;
+}
+
 /** 价格定点（万分之一）相乘，结果仍是定点字符串，全程不用浮点。 */
 function mulFixed(price: string, qty: number): string {
   return (BigInt(price) * BigInt(qty)).toString();
+}
+
+function resolveT0Params(input: CreateT0Request): T0Params {
+  const params: T0Params = {
+    effectiveStartDate: '2000-01-01',
+    effectiveEndDate: '2099-12-31',
+    startTime: '09:30',
+    endTime: '14:50',
+    buySignalPpm: input.buySignalPpm,
+    sellSignalPpm: input.sellSignalPpm,
+    qtyPerLevel: 100,
+    maxDeviationQty: 1_000,
+    bandStepPpm: 10_000,
+    bandLevels: 3,
+    confidenceLowPpm: 600_000,
+    confidenceHighPpm: 750_000,
+    signalStaleSeconds: 180,
+    panicMovePpm: 20_000,
+    forcedCloseAt: '14:55',
+    signalSource: 'builtin',
+    ...input.params,
+  };
+  return {
+    ...params,
+    // Keep the legacy top-level thresholds authoritative when both shapes are sent.
+    buySignalPpm: input.buySignalPpm,
+    sellSignalPpm: input.sellSignalPpm,
+  };
 }
 
 /** 把 `today` 或 `YYYY-MM-DD` 解析成当天的毫秒区间，解析不了返回 null。 */
@@ -120,8 +184,10 @@ export class Ledger {
   private audits: AuditLog[];
   private counter = 1000;
   private readonly lastQuote = new Map<string, Quote>();
+  private readonly replay?: MarketReplay;
 
-  constructor(private readonly sink: EventSink = () => {}) {
+  constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
+    this.replay = options.replay;
     const base = Date.now();
     this.orders = seedOrders(base);
     this.fills = seedFills(base);
@@ -173,7 +239,7 @@ export class Ledger {
     if (!CODES.some((item) => item.code === code)) {
       throw new ApiError(10002, '标的不存在', 404);
     }
-    const quote = quoteFor(code, Date.now());
+    const quote = this.replay?.quote(code) ?? quoteFor(code, Date.now());
     this.lastQuote.set(code, quote);
     return quote;
   }
@@ -183,6 +249,14 @@ export class Ledger {
    * 返回需要推送的帧，调用方决定发给谁。
    */
   tick(code: string): { quote: Quote; tick: QuoteTick | null } {
+    if (!CODES.some((item) => item.code === code)) {
+      throw new ApiError(10002, '标的不存在', 404);
+    }
+    const replayTick = this.replay?.tick(code, this.lastQuote.get(code));
+    if (replayTick) {
+      this.lastQuote.set(code, replayTick.quote);
+      return replayTick;
+    }
     const prev = this.lastQuote.get(code) ?? quoteFor(code, Date.now());
     const base = BigInt(PRICE_BASE[code] ?? '1000000');
     const swing = BigInt((this.counter % 9) - 4) * 1000n;
@@ -436,6 +510,16 @@ export class Ledger {
     if (!CODES.some((item) => item.code === input.code)) {
       throw new ApiError(10002, '标的不存在');
     }
+    if (input.bizType === 'future') {
+      throw new ApiError(10001, '期货账号暂不支持算法拆单');
+    }
+    const marginType = input.bizType === 'margin' ? input.marginType : null;
+    if (input.bizType === 'margin' && !isMarginType(marginType)) {
+      throw new ApiError(10001, '两融母单必须选择交易方向');
+    }
+    if (marginType && input.side !== (MARGIN_BUY_TYPES.has(marginType) ? 'buy' : 'sell')) {
+      throw new ApiError(10001, '母单方向与两融交易方向不一致');
+    }
     const stamp = Date.now();
     const parent: ParentOrder = {
       parentId: this.nextId('P'),
@@ -445,6 +529,7 @@ export class Ledger {
       code: input.code,
       codeName: codeName(input.code),
       side: input.side,
+      marginType,
       targetQty: input.targetQty,
       filledQty: 0,
       progressPpm: 0,
@@ -458,6 +543,7 @@ export class Ledger {
         算法: input.benchmark,
         时间窗: `${input.startTime}-${input.endTime}`,
         价格上限: input.priceLimit || '未设置',
+        ...(marginType ? { 两融方向: MARGIN_TYPE_TEXT[marginType] } : {}),
       },
     };
     this.parents = [parent, ...this.parents];
@@ -555,6 +641,59 @@ export class Ledger {
     if (!Number.isInteger(input.baseQty) || input.baseQty <= 0) {
       throw new ApiError(10001, '底仓数量必须为正整数');
     }
+    if (!Number.isInteger(input.buySignalPpm) || input.buySignalPpm < 0) {
+      throw new ApiError(10001, '买入信号阈值必须为非负整数');
+    }
+    if (!Number.isInteger(input.sellSignalPpm) || input.sellSignalPpm < 0) {
+      throw new ApiError(10001, '卖出信号阈值必须为非负整数');
+    }
+    const params = resolveT0Params(input);
+    if (!Number.isInteger(params.qtyPerLevel) || params.qtyPerLevel <= 0) {
+      throw new ApiError(10001, '单档下单量必须为正整数');
+    }
+    if (!Number.isInteger(params.maxDeviationQty) || params.maxDeviationQty < 0) {
+      throw new ApiError(10001, '日内敞口上限必须为非负整数');
+    }
+    if (!Number.isInteger(params.bandStepPpm) || params.bandStepPpm <= 0) {
+      throw new ApiError(10001, '价格保护带必须为正整数');
+    }
+    if (!Number.isInteger(params.bandLevels) || params.bandLevels < 1 || params.bandLevels > 20) {
+      throw new ApiError(10001, '网格档位必须为 1 到 20');
+    }
+    if (
+      !Number.isInteger(params.confidenceLowPpm) ||
+      !Number.isInteger(params.confidenceHighPpm) ||
+      params.confidenceLowPpm < 0 ||
+      params.confidenceHighPpm > 1_000_000 ||
+      params.confidenceLowPpm > params.confidenceHighPpm
+    ) {
+      throw new ApiError(10001, '信号置信度区间无效');
+    }
+    if (!Number.isInteger(params.signalStaleSeconds) || params.signalStaleSeconds <= 0) {
+      throw new ApiError(10001, '信号有效期必须为正整数');
+    }
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(params.forcedCloseAt)) {
+      throw new ApiError(10001, '强平时间格式应为 HH:mm');
+    }
+    if (
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.startTime) ||
+      !/^([01]\d|2[0-3]):[0-5]\d$/.test(params.endTime)
+    ) {
+      throw new ApiError(10001, '开始/结束时间格式应为 HH:mm');
+    }
+    if (params.endTime <= params.startTime) {
+      throw new ApiError(10001, '结束时间必须晚于开始时间，按单个交易日执行');
+    }
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(params.effectiveStartDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(params.effectiveEndDate) ||
+      params.effectiveEndDate < params.effectiveStartDate
+    ) {
+      throw new ApiError(10001, '生效日期区间无效');
+    }
+    if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
+      throw new ApiError(10001, '信号源类型无效');
+    }
     const instance: T0Instance = {
       instanceId: this.nextId('T0'),
       code: input.code,
@@ -565,10 +704,12 @@ export class Ledger {
       buyQty: 0,
       sellQty: 0,
       netExposure: 0,
-      exposureLimit: 0,
+      exposureLimit: params.maxDeviationQty,
       tReturnPpm: 0,
+      pnl: '0',
       signalCount: 0,
-      forcedCloseAt: '14:55',
+      forcedCloseAt: params.forcedCloseAt,
+      params,
       updatedAt: Date.now(),
     };
     this.instances = [instance, ...this.instances];

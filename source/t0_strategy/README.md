@@ -14,7 +14,7 @@ ctest --test-dir /tmp/lumin_t0_build --output-on-failure
 
 - `t0_instance_id` 是策略业务中的母单主键；线上 `parent_id` 字段承载该值。
 - 子单通过 `client_order_id` 定位，进入任一终态后从在场表移除，成交结果汇总到母单。
-- 通信结构全部复用 `source/core/comm`，不在本模块重复定义线上协议。
+- 通信结构全部复用 `source/comm_base/comm`，不在本模块重复定义线上协议。
 - 外部母单状态/控制消息提供当日 `available_trade_qty` 快照。
 - `grid` 需要 E1/E2/E3；`flat` 和 `protect` 不受 E3 约束。
 - `DORMANT`、`CLOSE_ONLY`、`SAFE` 禁止新增 `grid`；行情心跳连续 3 秒超时进入 `SAFE`。

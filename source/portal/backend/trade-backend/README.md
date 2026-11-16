@@ -4,7 +4,7 @@ lumin 交易 BFF，只服务 `source/portal/frontend/trade-web`。
 
 ## 职责
 
-- 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/web交易终端设计.md`。
+- 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/portal/web交易终端设计.md`。
 - 鉴权、幂等、推送扇出与聚合在本服务完成。
 - 下单、撤单、母单与 T0 实例目前由内存账本 `src/domain/ledger.ts` 承接。它的方法签名就是将来替换成交易核心 gRPC 适配器的边界，账本发出的领域事件由推送网关按 topic 下发。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
@@ -16,12 +16,24 @@ lumin 交易 BFF，只服务 `source/portal/frontend/trade-web`。
 ```bash
 cd source/portal/backend/trade-backend
 pnpm install --registry https://registry.npmmirror.com
-pnpm dev        # tsx watch，默认 0.0.0.0:8080
+pnpm dev        # tsx watch，默认 0.0.0.0:19990
 pnpm test       # vitest
 pnpm typecheck  # tsc --noEmit
 ```
 
 端口与地址用 `PORT`、`HOST` 覆盖。
+
+## 本地行情回放
+
+`src/replay/marketReplayData.ts` 内置了 2026-11-13 从腾讯财经公开接口抓取的 6 个标的日线样本：贵州茅台、平安银行、宁德时代、中国平安、五粮液和沪深 300 ETF。样本只用于本地测试实验，不代表实时行情或交易建议。
+
+开启回放后，行情每隔一段时间推进一根样本 K 线，播完会循环到第一根：
+
+```bash
+MARKET_REPLAY=1 MARKET_REPLAY_INTERVAL_MS=1000 pnpm dev
+```
+
+`MARKET_REPLAY_INTERVAL_MS` 默认为 3000 毫秒。关闭 `MARKET_REPLAY` 或不设置时，继续使用原有的合成行情。
 
 ## 演示账号
 
@@ -32,5 +44,5 @@ pnpm typecheck  # tsc --noEmit
 `source/portal/frontend/trade-web` 默认 `VITE_API_MODE=mock`。指向本服务时：
 
 ```bash
-VITE_API_MODE=real VITE_API_BASE=http://127.0.0.1:8080 VITE_WS_URL=ws://127.0.0.1:8080/ws pnpm dev
+VITE_API_MODE=real VITE_API_BASE=http://127.0.0.1:19990 VITE_WS_URL=ws://127.0.0.1:19990/ws pnpm dev
 ```

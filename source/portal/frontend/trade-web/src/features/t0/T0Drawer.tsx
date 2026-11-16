@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button, Descriptions, Drawer, Tag } from 'antd';
+import { Button, Descriptions, Modal, Tag } from 'antd';
 import type { ColDef } from 'ag-grid-community';
 import type { EChartsOption } from 'echarts';
 import { useT0Instance } from '../../api/hooks';
 import Chart from '../../components/Chart';
 import DataGrid from '../../components/DataGrid';
 import { ORDER_STATUS_TEXT, T0_STATUS_TEXT } from '../../shared/constants';
-import { formatDateTime, formatPpm, formatPrice, formatQty } from '../../shared/format';
+import {
+  formatDateTime,
+  formatPpm,
+  formatPrice,
+  formatQty,
+  formatSignedMoney,
+  signClass,
+} from '../../shared/format';
 import type { ChildOrder, T0Action, T0Status } from '../../shared/types';
 import { allowedT0Actions } from '../parent-order/stateMachine';
 import { formatCountdown, msUntilForcedClose } from './countdown';
@@ -24,6 +31,12 @@ const STATUS_COLOR: Record<T0Status, string> = {
   PAUSED: 'warning',
   FINISHED: 'success',
 };
+
+const SIGNAL_SOURCE_TEXT = {
+  builtin: '系统内置信号',
+  ai: 'AI 外部信号',
+  hybrid: '内置 + AI',
+} as const;
 
 const CHILD_COLUMNS: ColDef<ChildOrder>[] = [
   { headerName: '委托号', field: 'orderId', minWidth: 110 },
@@ -70,7 +83,7 @@ export default function T0Drawer({
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    // 抽屉关闭时不跑秒表；打开时立即对齐一次，避免首秒显示旧值。
+    // 弹窗关闭时不跑秒表；打开时立即对齐一次，避免首秒显示旧值。
     if (!instanceId) {
       return;
     }
@@ -140,10 +153,13 @@ export default function T0Drawer({
   const actions = instance ? allowedT0Actions(instance.status) : [];
 
   return (
-    <Drawer
+    <Modal
       open={Boolean(instanceId)}
-      width={760}
-      onClose={onClose}
+      centered
+      width="min(760px, calc(100vw - 24px))"
+      className="t0-detail-modal"
+      onCancel={onClose}
+      footer={null}
       title={instance ? `${instance.code} ${instance.codeName}` : 'T0 详情'}
       destroyOnHidden
     >
@@ -160,11 +176,63 @@ export default function T0Drawer({
             </Descriptions.Item>
             <Descriptions.Item label="买入">{formatQty(instance.buyQty)}</Descriptions.Item>
             <Descriptions.Item label="卖出">{formatQty(instance.sellQty)}</Descriptions.Item>
-            <Descriptions.Item label="净敞口">
-              {formatQty(instance.netExposure)}（上限 {formatQty(instance.exposureLimit)}）
+            <Descriptions.Item label="敞口">
+              <span className={signClass(instance.netExposure)}>
+                {formatQty(Math.abs(instance.netExposure))}
+              </span>
+              （上限 {formatQty(instance.exposureLimit)}）
             </Descriptions.Item>
             <Descriptions.Item label="T 收益">
               {formatPpm(instance.tReturnPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="盈亏">
+              <span className={signClass(instance.pnl.startsWith('-') ? -1 : instance.pnl === '0' ? 0 : 1)}>
+                {formatSignedMoney(instance.pnl)}
+              </span>
+            </Descriptions.Item>
+          </Descriptions>
+
+          <h3>策略参数</h3>
+          <Descriptions column={2} size="small" bordered>
+            <Descriptions.Item label="生效日期">
+              {instance.params.effectiveStartDate} 至 {instance.params.effectiveEndDate}
+            </Descriptions.Item>
+            <Descriptions.Item label="运行时段">
+              {instance.params.startTime} - {instance.params.endTime}
+            </Descriptions.Item>
+            <Descriptions.Item label="强平时间">
+              {instance.params.forcedCloseAt}
+            </Descriptions.Item>
+            <Descriptions.Item label="单档下单量">
+              {formatQty(instance.params.qtyPerLevel)}
+            </Descriptions.Item>
+            <Descriptions.Item label="日内敞口上限">
+              {formatQty(instance.params.maxDeviationQty)}
+            </Descriptions.Item>
+            <Descriptions.Item label="买入信号阈值">
+              {formatPpm(instance.params.buySignalPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="卖出信号阈值">
+              {formatPpm(instance.params.sellSignalPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="价格保护带">
+              {formatPpm(instance.params.bandStepPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="网格档位">
+              {instance.params.bandLevels}
+            </Descriptions.Item>
+            <Descriptions.Item label="置信度区间">
+              {formatPpm(instance.params.confidenceLowPpm)} -{' '}
+              {formatPpm(instance.params.confidenceHighPpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="信号有效期">
+              {instance.params.signalStaleSeconds} 秒
+            </Descriptions.Item>
+            <Descriptions.Item label="保护触发幅度">
+              {formatPpm(instance.params.panicMovePpm)}
+            </Descriptions.Item>
+            <Descriptions.Item label="信号源">
+              {SIGNAL_SOURCE_TEXT[instance.params.signalSource]}
             </Descriptions.Item>
           </Descriptions>
 
@@ -206,6 +274,6 @@ export default function T0Drawer({
           />
         </div>
       )}
-    </Drawer>
+    </Modal>
   );
 }

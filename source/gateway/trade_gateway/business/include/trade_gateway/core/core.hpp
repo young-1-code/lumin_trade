@@ -5,12 +5,12 @@
 #include <vector>
 
 #include "trade_gateway/adapter/adapter.hpp"
-#include "trade_gateway/journal/journal.hpp"
 #include "trade_gateway/risk/risk.hpp"
+#include "trade_gateway/state/state.hpp"
 namespace lumin::trade_gateway {
 class GatewayCore {
  public:
-    explicit GatewayCore(std::shared_ptr<ITradingAdapter>, std::shared_ptr<Journal> = std::make_shared<Journal>(),
+    explicit GatewayCore(std::shared_ptr<ITradingAdapter>, std::shared_ptr<IStateStore> = std::make_shared<MemoryStateStore>(),
                          std::shared_ptr<IRiskChecker> = std::make_shared<BasicRiskChecker>());
     void start();
     void stop();
@@ -19,13 +19,15 @@ class GatewayCore {
     const Order* find(uint64_t) const;
     uint64_t idempotent_result(uint64_t, const std::string&) const;
     const std::vector<ExecutionReport>& reports() const { return reports_; }
-    const Journal& journal() const { return *journal_; }
+    bool persistence_healthy() const { return persistence_healthy_; }
 
  private:
     void on_report(const ExecutionReport&);
     bool valid(const OrderRequest&) const;
+    StateSnapshot snapshot() const;
+    bool commit(StateSnapshot);
     std::shared_ptr<ITradingAdapter> adapter_;
-    std::shared_ptr<Journal> journal_;
+    std::shared_ptr<IStateStore> state_;
     std::shared_ptr<IRiskChecker> risk_;
     uint64_t next_cl_ord_id_{1};
     uint64_t gateway_seq_{0};
@@ -33,5 +35,8 @@ class GatewayCore {
     std::unordered_map<std::string, uint64_t> idempotency_;
     std::unordered_set<uint64_t> processed_reports_;
     std::vector<ExecutionReport> reports_;
+    uint64_t state_revision_{0};
+    StateEvent last_state_event_{StateEvent::kNone};
+    bool persistence_healthy_{true};
 };
 }  // namespace lumin::trade_gateway

@@ -3,6 +3,7 @@ import type {
   BootData,
   CancelBatchFilter,
   CreateParentRequest,
+  CreateT0Request,
   Fill,
   LoginResult,
   Order,
@@ -20,6 +21,7 @@ import type {
   T0Instance,
 } from '../shared/types';
 import { ApiError, type LoginInput, type RestApi } from './client';
+import { useSessionStore } from '../stores/session';
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
 const PREFIX = `${API_BASE}/api/v1`;
@@ -39,6 +41,10 @@ async function request<T>(
     'Content-Type': 'application/json',
     ...(init.headers as Record<string, string> | undefined),
   };
+  const token = useSessionStore.getState().token;
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
   if (options.idempotent) {
     headers['Idempotency-Key'] = crypto.randomUUID();
   }
@@ -135,6 +141,13 @@ export function createRealApi(): RestApi {
     },
     getInstance(instanceId: string) {
       return request<T0Detail>(`/t0-instances/${encodeURIComponent(instanceId)}`);
+    },
+    createT0(input: CreateT0Request) {
+      return request<T0Instance>(
+        '/t0-instances',
+        { method: 'POST', body: JSON.stringify(input) },
+        { idempotent: true },
+      );
     },
     instanceAction(instanceId: string, action: T0Action) {
       return request<T0Instance>(

@@ -15,6 +15,19 @@ function login(): void {
   });
 }
 
+function loginWithTradingAccounts(): void {
+  useSessionStore.getState().login({
+    user: { userId: 'U1', name: 'trader01', roles: ['trader'] },
+    token: 'token-1',
+    wsToken: 'ws-1',
+    accounts: [
+      { acctId: 'A1001', name: '自营现货账户', type: 'cash', bizType: 'spot' },
+      { acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' },
+      { acctId: 'A1003', name: '期货账户', type: 'future', bizType: 'future' },
+    ],
+  });
+}
+
 beforeEach(() => {
   backend.reset();
   sessionStorage.clear();
@@ -26,12 +39,28 @@ describe('AlgoPage', () => {
     const user = userEvent.setup();
     renderWithProviders(<AlgoPage />, { route: '/algo' });
 
+    expect(await screen.findByText('点击蓝色母单名称查看详情')).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: '查看母单 茅台建仓-1112 详情' }),
+    ).toBeInTheDocument();
     await user.click(await screen.findByText('茅台建仓-1112'));
     const drawer = await screen.findByRole('dialog');
 
+    expect(document.querySelector('.parent-detail-modal')).toBeInTheDocument();
     expect(within(drawer).getByText('执行轨迹')).toBeInTheDocument();
     expect(within(drawer).getByTestId('chart-progress')).toBeInTheDocument();
     expect(within(drawer).getByText('子单')).toBeInTheDocument();
+  });
+
+  test('opens details only from the highlighted parent name', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AlgoPage />, { route: '/algo' });
+
+    await user.click(await screen.findByText('600519'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: '查看母单 茅台建仓-1112 详情' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   test('pauses a running parent and hides actions for finished ones', async () => {
@@ -64,12 +93,12 @@ describe('AlgoPage', () => {
     const toolbar = screen.getByTestId('algo-toolbar');
     expect(within(toolbar).getByRole('button', { name: /暂\s*停/ })).toBeDisabled();
 
-    await user.click(await screen.findByText('平安银行减仓'));
-    const drawer = await screen.findByRole('dialog');
-    await user.click(within(drawer).getByRole('button', { name: 'Close' }));
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const parentName = await screen.findByRole('button', {
+      name: '查看母单 平安银行减仓 详情',
     });
+    const parentRow = parentName.closest('[role="row"]');
+    expect(parentRow).not.toBeNull();
+    await user.click(within(parentRow as HTMLElement).getByRole('checkbox'));
 
     await waitFor(() => {
       expect(within(toolbar).getByRole('button', { name: /暂\s*停/ })).toBeEnabled();
@@ -80,6 +109,35 @@ describe('AlgoPage', () => {
     await user.click(within(toolbar).getByRole('button', { name: /暂\s*停/ }));
     await waitFor(() => {
       expect(screen.getAllByText('已暂停').length).toBeGreaterThan(0);
+    });
+  });
+
+  test('batch actions apply to the selected parents', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AlgoPage />, { route: '/algo' });
+
+    const selectParent = async (name: string) => {
+      const nameButton = await screen.findByRole('button', {
+        name: `查看母单 ${name} 详情`,
+      });
+      const row = nameButton.closest('[role="row"]');
+      expect(row).not.toBeNull();
+      await user.click(within(row as HTMLElement).getByRole('checkbox'));
+    };
+
+    await selectParent('茅台建仓-1112');
+    await selectParent('平安银行减仓');
+    const batchStop = await screen.findByRole('button', { name: /批量终\s*止/ });
+    await waitFor(() => expect(batchStop).toBeEnabled());
+    await user.click(batchStop);
+
+    await waitFor(async () => {
+      const parents = await backend.api.listParents({});
+      expect(
+        parents
+          .filter((parent) => ['茅台建仓-1112', '平安银行减仓'].includes(parent.name))
+          .every((parent) => parent.status === 'FINISHED'),
+      ).toBe(true);
     });
   });
 
@@ -126,6 +184,29 @@ describe('AlgoPage', () => {
 
     expect(await screen.findByText('测试母单-01')).toBeInTheDocument();
     expect(screen.getAllByText('待启动').length).toBeGreaterThan(0);
+  });
+
+  test('switches the create form to margin directions and persists the selected type', async () => {
+    const user = userEvent.setup();
+    loginWithTradingAccounts();
+    useSessionStore.getState().setAcct('A1002');
+    renderWithProviders(<AlgoPage />, { route: '/algo?tab=create' });
+
+    const marginDirection = await screen.findByLabelText('两融方向');
+    await user.click(marginDirection);
+    await user.click(await screen.findByText('融资买入'));
+    await user.type(screen.getByLabelText('名称'), '融资买入拆单');
+    await user.type(screen.getByLabelText('代码'), '600519');
+    await user.type(screen.getByLabelText('目标数量'), '1000');
+    await user.click(screen.getByRole('button', { name: /提\s*交/ }));
+
+    await waitFor(async () => {
+      const parents = await backend.api.listParents({});
+      const parent = parents.find((item) => item.name === '融资买入拆单');
+      expect(parent?.bizType).toBe('margin');
+      expect(parent?.marginType).toBe('fin_buy');
+      expect(parent?.side).toBe('buy');
+    });
   });
 
   test('import wizard flags an invalid row and skips it on submit', async () => {
