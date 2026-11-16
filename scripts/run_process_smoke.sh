@@ -71,7 +71,11 @@ pids+=("$!")
 sleep 0.2
 
 echo "[3/4] start trade_gateway demo MockAdapter"
-"${GATEWAY_BUILD}/lumin-trade-gw" --demo --topic-suffix "$SUFFIX" >"$LOG_DIR/trade.log" 2>&1 &
+gateway_args=(--demo --topic-suffix "$SUFFIX")
+if [[ -n "${LUMIN_MVP_GRPC_ADDR:-}" ]]; then
+  gateway_args+=(--grpc-addr "$LUMIN_MVP_GRPC_ADDR")
+fi
+"${GATEWAY_BUILD}/lumin-trade-gw" "${gateway_args[@]}" >"$LOG_DIR/trade.log" 2>&1 &
 pids+=("$!")
 
 # TradeGwApp waits for md.snapshot during init, so start the replay producer

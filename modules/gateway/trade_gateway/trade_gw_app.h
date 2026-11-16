@@ -1,7 +1,7 @@
 // trade_gateway 应用骨架(锚《通信数据结构设计》§2.4 通道拓扑、§2.5 恢复):
 // 三通道接线 + 引擎事件到 fanout 的线级投影 + 引擎 boot 变化触发 RESYNC。
-// 业务内核(GatewayCore)由后续任务桥接,本任务只固化通道平面与恢复协议;
-// 0x0101–0x0104 仅计数占位,避免骨架阶段做半截业务。
+// gRPC 写入口通过外部回报队列接入业务内核;本文件仍负责通道平面与恢复协议。
+// 引擎侧 0x0101–0x0104 继续保留为业务引擎桥接占位,避免在通道线程内重复生产。
 //
 // 线程模型:单线程 step() 驱动 —— 排空 eng.evt、排空 md.snapshot、补两路
 // 心跳;生产者 push 为短自旋(拥塞超时 51002),消费为两段式零等待。
@@ -12,6 +12,8 @@
 
 #include <cstdint>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
 
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
@@ -89,11 +91,15 @@ class TradeGwApp {
     void* reports_shm() const { return reports_.shm(); }
     void* fanout_shm() const { return fanout_.shm(); }
 
-    // 单轮驱动:排空引擎事件 → 排空行情快照 → 补两路心跳。
+    // 单轮驱动:发布外部回报 → 排空引擎事件 → 排空行情快照 → 补两路心跳。
     // 帧校验/订阅类致命码(51xxx)上抛,调用方停循环并拒绝继续(锚 §2.5)。
     int step(uint64_t now_mono_ns)
     {
-        int result = drain_engine();
+        int result = drain_external_reports();
+        if (result != 0) {
+            return result;
+        }
+        result = drain_engine();
         if (result != 0) {
             return result;
         }
@@ -118,6 +124,15 @@ class TradeGwApp {
     bool md_silent(uint64_t now_mono_ns) const { return md_.silent(now_mono_ns); }
     uint64_t demo_order_count() const { return demo_order_count_; }
     uint64_t demo_report_count() const { return demo_report_count_; }
+
+    // 外部写入口(例如 gRPC)运行在 RPC 工作线程，不能直接操作 reports_
+    // 的 SPSC producer。先入队，再由 step() 所在线程统一发布两路回报。
+    int enqueue_external_report(const wire::ExecutionReport& report)
+    {
+        std::lock_guard<std::mutex> lock(external_reports_mutex_);
+        external_reports_.push_back(ExternalReport{report, false});
+        return 0;
+    }
 
     // MVP-only control injection. The gateway is the sole producer of the
     // reports channel, so the demo order enters the same path as a future BFF
@@ -155,6 +170,32 @@ class TradeGwApp {
     }
 
  private:
+    int drain_external_reports()
+    {
+        std::lock_guard<std::mutex> lock(external_reports_mutex_);
+        while (!external_reports_.empty()) {
+            ExternalReport& pending = external_reports_.front();
+            if (!pending.reports_sent) {
+                const int result = reports_.push(static_cast<uint16_t>(comm::MsgType::kExecReport),
+                                                 comm::kSrcGateway, &pending.report, sizeof(pending.report));
+                if (result != 0) {
+                    return result;
+                }
+                // Keep the item until fanout succeeds. This prevents a
+                // transient fanout stall from dropping the engine report;
+                // the flag also prevents duplicate reports on retry.
+                pending.reports_sent = true;
+            }
+            const int result = fanout_.push(static_cast<uint16_t>(comm::MsgType::kExecReport),
+                                            comm::kSrcGateway, &pending.report, sizeof(pending.report));
+            if (result != 0) {
+                return result;
+            }
+            external_reports_.pop_front();
+        }
+        return 0;
+    }
+
     int drain_engine()
     {
         Frame frame{};
@@ -309,6 +350,12 @@ class TradeGwApp {
     bool demo_started_ = false;
     uint64_t demo_order_count_ = 0;
     uint64_t demo_report_count_ = 0;
+    struct ExternalReport {
+        wire::ExecutionReport report{};
+        bool reports_sent = false;
+    };
+    std::mutex external_reports_mutex_;
+    std::deque<ExternalReport> external_reports_;
 };
 
 }  // namespace lumin::gw

@@ -2,7 +2,10 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <string>
+
+#include "comm/codec/time.h"
 
 namespace lumin::gw {
 namespace {
@@ -27,6 +30,19 @@ const char* status_name(lumin::trade_gateway::OrderStatus status)
         case OrderStatus::kCancelRejected: return "rejected";
     }
     return "rejected";
+}
+
+const char* report_type_name(lumin::trade_gateway::ReportType type)
+{
+    using lumin::trade_gateway::ReportType;
+    switch (type) {
+        case ReportType::kAck: return "ack";
+        case ReportType::kFill: return "fill";
+        case ReportType::kCancelled: return "cancelled";
+        case ReportType::kCancelRejected: return "cancel_rejected";
+        case ReportType::kReject: return "rejected";
+    }
+    return "unknown";
 }
 
 }  // namespace
@@ -82,6 +98,10 @@ grpc::Status TradeGatewayGrpcService::place_order(const lumin::trading::v1::Plac
             .count()));
     response.set_filled_qty(stored->cum_qty);
     response.set_avg_price_e4(stored->avg_price_e4);
+    const grpc::Status report_status = publish_new_reports();
+    if (!report_status.ok()) {
+        return report_status;
+    }
     log_rpc("PlaceOrder", "cl_ord_id=" + std::to_string(cl_ord_id) +
                               " status=" + status_name(stored->status));
     return grpc::Status::OK;
@@ -101,6 +121,10 @@ grpc::Status TradeGatewayGrpcService::CancelOrder(grpc::ServerContext* context,
     response->set_cancelled(accepted ? 1 : 0);
     response->set_error_code(accepted ? 0 : 20002);
     response->set_error_message(accepted ? "" : "order cannot be cancelled");
+    const grpc::Status report_status = publish_new_reports();
+    if (!report_status.ok()) {
+        return report_status;
+    }
     log_rpc("CancelOrder", "cl_ord_id=" + std::to_string(request->cl_ord_id()) +
                               " accepted=" + (accepted ? "true" : "false"));
     return grpc::Status::OK;
@@ -124,8 +148,89 @@ grpc::Status TradeGatewayGrpcService::CancelBatch(grpc::ServerContext* context,
     response->set_cancelled(cancelled);
     response->set_error_code(cancelled == requested ? 0 : 20002);
     response->set_error_message(cancelled == requested ? "" : "one or more orders cannot be cancelled");
+    const grpc::Status report_status = publish_new_reports();
+    if (!report_status.ok()) {
+        return report_status;
+    }
     log_rpc("CancelBatch", "requested=" + std::to_string(requested) +
                               " cancelled=" + std::to_string(cancelled));
+    return grpc::Status::OK;
+}
+
+wire::ExecutionReport TradeGatewayGrpcService::to_wire_report(
+    const lumin::trade_gateway::ExecutionReport& report, const lumin::trade_gateway::Order& order)
+{
+    wire::ExecutionReport result{};
+    // 普通订单没有引擎分配的子单引用；两处都使用网关委托号，保证
+    // reports/fanout 的消费者可以用同一个键回查订单。
+    result.client_order_id = report.cl_ord_id;
+    result.cl_ord_id = report.cl_ord_id;
+    result.parent_id = 0;
+    result.report_seq = report.report_seq;
+    std::strncpy(result.symbol, order.request.symbol.c_str(), sizeof(result.symbol) - 1);
+    result.acct_id = static_cast<uint32_t>(order.request.account_id);
+    result.prod_id = 0;
+    switch (report.type) {
+        case lumin::trade_gateway::ReportType::kAck:
+            result.rpt_type = static_cast<uint8_t>(wire::RptType::kAck);
+            break;
+        case lumin::trade_gateway::ReportType::kFill:
+            result.rpt_type = static_cast<uint8_t>(wire::RptType::kFill);
+            break;
+        case lumin::trade_gateway::ReportType::kCancelled:
+            result.rpt_type = static_cast<uint8_t>(wire::RptType::kCancelled);
+            break;
+        case lumin::trade_gateway::ReportType::kCancelRejected:
+            result.rpt_type = static_cast<uint8_t>(wire::RptType::kCancelRejected);
+            break;
+        case lumin::trade_gateway::ReportType::kReject:
+            result.rpt_type = static_cast<uint8_t>(wire::RptType::kRejected);
+            break;
+    }
+    result.biz = static_cast<uint8_t>(wire::Biz::kSpot);
+    result.side = static_cast<uint8_t>(order.request.side == lumin::trade_gateway::Side::kSell
+                                           ? wire::Side::kSell
+                                           : wire::Side::kBuy);
+    result.reject_source = 0;
+    result.err_code = report.error_code;
+    result.price = report.price_e4;
+    result.qty = report.quantity;
+    result.filled_qty = report.type == lumin::trade_gateway::ReportType::kAck ? 0 : order.cum_qty;
+    result.avg_fill_price = report.type == lumin::trade_gateway::ReportType::kAck ? 0 : order.avg_price_e4;
+    result.fill_no = report.type == lumin::trade_gateway::ReportType::kFill ? report.report_seq : 0;
+    result.ts_ns = static_cast<int64_t>(lumin::codec::epoch_ns_now());
+    result.exch_ts_ns = 0;
+    return result;
+}
+
+grpc::Status TradeGatewayGrpcService::publish_new_reports()
+{
+    const auto& reports = core_.reports();
+    if (published_report_count_ >= reports.size()) {
+        return grpc::Status::OK;
+    }
+    if (!report_sink_) {
+        // 允许业务库单测复用该 service 而不要求通道平面；主进程总是注入 sink。
+        published_report_count_ = reports.size();
+        return grpc::Status::OK;
+    }
+    while (published_report_count_ < reports.size()) {
+        const auto& report = reports[published_report_count_];
+        const auto* order = core_.find(report.cl_ord_id);
+        if (order == nullptr) {
+            return grpc::Status(grpc::StatusCode::INTERNAL, "report order disappeared");
+        }
+        const wire::ExecutionReport wire_report = to_wire_report(report, *order);
+        const int result = report_sink_(wire_report);
+        if (result != 0) {
+            return grpc::Status(grpc::StatusCode::UNAVAILABLE,
+                                "gateway report channel is unavailable");
+        }
+        log_rpc("report", "queued type=" + std::string(report_type_name(report.type)) +
+                              " cl_ord_id=" + std::to_string(report.cl_ord_id) +
+                              " report_seq=" + std::to_string(report.report_seq));
+        ++published_report_count_;
+    }
     return grpc::Status::OK;
 }
 

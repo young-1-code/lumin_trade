@@ -96,7 +96,10 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
         grpc_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
         grpc_core = std::make_unique<lumin::trade_gateway::GatewayCore>(grpc_adapter);
         grpc_core->start();
-        grpc_service = std::make_unique<lumin::gw::TradeGatewayGrpcService>(*grpc_core);
+        grpc_service = std::make_unique<lumin::gw::TradeGatewayGrpcService>(
+            *grpc_core, [&app](const lumin::wire::ExecutionReport& report) {
+                return app.enqueue_external_report(report);
+            });
         grpc::ServerBuilder builder;
         builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
         builder.RegisterService(grpc_service.get());

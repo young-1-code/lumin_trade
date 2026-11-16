@@ -178,10 +178,54 @@ void test_fanout_projection_and_resync()
     assert(hdr.seq == 4);  // fanout: 投影 1 → RESYNC 2/3 → 到期心跳 4
 }
 
+void test_external_report_bridge()
+{
+    SpscPublisher engine_pub;
+    assert(engine_pub.create(kCapacity, "gw-trade-app-external-engine", MemoryType::Thread) == channel_status::kOk);
+    Pulisher md_pub;
+    assert(md_pub.create(kCapacity, "gw-trade-app-external-md", MemoryType::Thread) == channel_status::kOk);
+
+    TradeGwApp app;
+    app.attach_engine(engine_pub.shared_memory());
+    app.attach_md(md_pub.shared_memory());
+    TradeGwConfig cfg;
+    cfg.type = MemoryType::Thread;
+    assert(app.init(cfg) == 0);
+
+    SpscSubscriber reports_sub;
+    assert(reports_sub.subscribe(app.reports_shm()) == channel_status::kOk);
+    Subscriber fanout_sub;
+    assert(fanout_sub.subscribe(app.fanout_shm()) == channel_status::kOk);
+
+    lumin::wire::ExecutionReport report{};
+    report.client_order_id = 9;
+    report.cl_ord_id = 9;
+    report.report_seq = 1;
+    report.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kAck);
+    report.biz = static_cast<uint8_t>(lumin::wire::Biz::kSpot);
+    report.side = static_cast<uint8_t>(lumin::wire::Side::kBuy);
+    report.qty = 100;
+    assert(app.enqueue_external_report(report) == 0);
+    assert(app.step(get_ns_monotonic()) == 0);
+
+    MsgHeader hdr{};
+    char body[lumin::gw::kMaxFrameBody];
+    uint16_t body_len = 0;
+    assert(pop_and_decode(reports_sub, hdr, body, body_len));
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kExecReport));
+    assert(body_len == sizeof(report));
+    assert(std::memcmp(body, &report, sizeof(report)) == 0);
+    assert(pop_and_decode(fanout_sub, hdr, body, body_len));
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kExecReport));
+    assert(body_len == sizeof(report));
+    assert(std::memcmp(body, &report, sizeof(report)) == 0);
+}
+
 }  // namespace
 
 int main()
 {
     test_fanout_projection_and_resync();
+    test_external_report_bridge();
     return 0;
 }

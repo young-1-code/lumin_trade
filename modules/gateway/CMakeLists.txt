@@ -16,6 +16,8 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm lumin_comm)
 # 放在 add_subdirectory(lumin_comm) 之后, 不给契约模块的构建口径加码
 add_compile_options(-Wall -Wextra -Wpedantic)
 
+option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
+
 # gateway 公共库 header-only: include 根 = modules/, 头文件一律以
 # "gateway/common/xxx.h" 引用(与 comm 模块 "comm/xxx.h" 同一上移一级风格)
 add_library(lumin_gw_common INTERFACE)
@@ -90,13 +92,21 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_c
     target_compile_options(lumin_gateway_grpc PRIVATE -Wall -Wextra -Wpedantic)
     target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_grpc lumin_trade_core)
     target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC=1)
+
+    if(LUMIN_GATEWAY_BUILD_TESTS)
+        add_executable(test_trade_gateway_grpc_bridge tests/test_trade_gateway_grpc_bridge.cc)
+        target_link_libraries(test_trade_gateway_grpc_bridge PRIVATE lumin_gateway_grpc)
+        target_compile_options(test_trade_gateway_grpc_bridge PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
 else()
     message(STATUS "gRPC C++ runtime not found; lumin-trade-gw will build without --grpc-addr")
 endif()
 
-option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
 if(LUMIN_GATEWAY_BUILD_TESTS)
     enable_testing()
+    if(TARGET test_trade_gateway_grpc_bridge)
+        add_test(NAME test_trade_gateway_grpc_bridge COMMAND test_trade_gateway_grpc_bridge)
+    endif()
     # 进程级冒烟:main 只做接线,自检自建 pid 后缀的模拟生产者跑几轮 step
     add_test(NAME trade_gateway_self_check COMMAND lumin-trade-gw --self-check)
     add_test(NAME query_gateway_self_check COMMAND lumin-query-gw --self-check)
