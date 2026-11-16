@@ -83,6 +83,7 @@ class QueryGwApp {
     uint64_t holes() const { return fanout_.holes(); }
     uint64_t trade_boot_id() const { return fanout_.boot_id(); }
     const ReplicaStore& replica() const { return replica_; }
+    size_t fill_count() const { return replica_.fill_count(); }
 
  private:
     int resubscribe_fanout()

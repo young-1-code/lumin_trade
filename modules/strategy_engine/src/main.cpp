@@ -3,9 +3,12 @@
 #include <csignal>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <unistd.h>
+
+#include "lumin/strategy_engine/shared_transport.hpp"
 
 namespace {
 lumin::strategy::StrategyProcess* g_process = nullptr;
@@ -230,13 +233,47 @@ int self_check() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--help") {
-        std::cout << "lumin-strategy-engine [--self-check]\n"
+        std::cout << "lumin-strategy-engine [--self-check|--shared [--topic-suffix SUFFIX]]\n"
+                     "  --shared subscribes lumin.gw.reports/lumin.md.snapshot and publishes lumin.eng.evt\n"
+                     "  --topic-suffix SUFFIX isolates one Shared-memory integration run\n"
                      "stdin commands: create/start/pause/resume/stop/market/fill\n";
         return 0;
     }
     if (argc > 1 && std::string(argv[1]) == "--self-check") return self_check();
 
-    lumin::strategy::StrategyProcess process(std::make_unique<StdinTransport>());
+    bool shared = false;
+    std::string topic_suffix;
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--shared") {
+            shared = true;
+        } else if (arg == "--topic-suffix" && i + 1 < argc) {
+            topic_suffix = argv[++i];
+        } else {
+            std::cerr << "unknown argument: " << arg << "\n";
+            return 2;
+        }
+    }
+
+    std::unique_ptr<lumin::strategy::IProcessTransport> transport;
+    if (shared) {
+        auto shared_transport = std::make_unique<lumin::strategy::SharedTransport>(
+            lumin::strategy::SharedTransport::Config{topic_suffix, {}});
+        std::string error;
+        const int result = shared_transport->init(&error);
+        if (result != 0) {
+            std::cerr << "strategy-engine shared transport init failed: " << error << "\n";
+            return 1;
+        }
+        std::cerr << "strategy-engine shared transport ready";
+        if (!topic_suffix.empty()) std::cerr << " suffix=" << topic_suffix;
+        std::cerr << "\n";
+        transport = std::move(shared_transport);
+    } else {
+        transport = std::make_unique<StdinTransport>();
+    }
+
+    lumin::strategy::StrategyProcess process(std::move(transport));
     g_process = &process;
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);

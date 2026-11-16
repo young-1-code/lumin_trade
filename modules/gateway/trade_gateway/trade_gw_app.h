@@ -11,6 +11,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
@@ -33,6 +34,7 @@ namespace lumin::gw {
 struct TradeGwConfig {
     MemoryType type = MemoryType::Shared;
     std::string topic_suffix;  // Shared 测试防串台(主进程留空)
+    bool demo_mode = false;    // MVP: inject one parent order and fill child orders
     Timing timing;
 };
 
@@ -114,6 +116,43 @@ class TradeGwApp {
     uint64_t md_frame_count() const { return md_frame_count_; }
     uint64_t fanout_congestion() const { return fanout_.congestion_count(); }
     bool md_silent(uint64_t now_mono_ns) const { return md_.silent(now_mono_ns); }
+    uint64_t demo_order_count() const { return demo_order_count_; }
+    uint64_t demo_report_count() const { return demo_report_count_; }
+
+    // MVP-only control injection. The gateway is the sole producer of the
+    // reports channel, so the demo order enters the same path as a future BFF
+    // EntityCtrl request without introducing a second producer.
+    int start_demo(uint64_t now_epoch_ns)
+    {
+        if (!cfg_.demo_mode || demo_started_) return 0;
+        wire::EntityCtrl create{};
+        create.ctrl_id = 1;
+        create.entity_id = 1001;
+        create.acct_id = 7;
+        create.prod_id = 1;
+        std::strncpy(create.symbol, "600519", sizeof(create.symbol) - 1);
+        create.entity = 1;
+        create.action = 1;  // create
+        create.biz = static_cast<uint8_t>(wire::Biz::kSpot);
+        create.side = static_cast<uint8_t>(wire::Side::kBuy);
+        create.algo = 1;  // TWAP
+        create.total_qty = 100;
+        create.time_start_ns = static_cast<int64_t>(now_epoch_ns - 1'000'000'000ULL);
+        create.time_end_ns = static_cast<int64_t>(now_epoch_ns + 60'000'000'000ULL);
+        create.params[0] = {static_cast<uint16_t>(comm::ParamKey::kSliceInterval), 1, 0, 1};
+        create.params[1] = {static_cast<uint16_t>(comm::ParamKey::kMaxOrderPerSlice), 1, 0, 1};
+        if (reports_.push(static_cast<uint16_t>(comm::MsgType::kEntityCtrl), comm::kSrcGateway, &create, sizeof(create)) != 0) {
+            return comm::kErrChannelUnavailable;
+        }
+        wire::EntityCtrl start = create;
+        start.ctrl_id = 2;
+        start.action = 2;  // start
+        if (reports_.push(static_cast<uint16_t>(comm::MsgType::kEntityCtrl), comm::kSrcGateway, &start, sizeof(start)) != 0) {
+            return comm::kErrChannelUnavailable;
+        }
+        demo_started_ = true;
+        return 0;
+    }
 
  private:
     int drain_engine()
@@ -167,6 +206,13 @@ class TradeGwApp {
             case comm::MsgType::kT0Event:
                 return project_to_fanout(frame.hdr, frame.body, frame.body_len);
             case comm::MsgType::kChildOrder:
+                if (cfg_.demo_mode && frame.body_len == sizeof(wire::ChildOrderMsg)) {
+                    wire::ChildOrderMsg order{};
+                    std::memcpy(&order, frame.body, sizeof(order));
+                    return emit_demo_fill(order);
+                }
+                ++engine_msg_count_;
+                return 0;
             case comm::MsgType::kChildCancel:
             case comm::MsgType::kCtrlAck:
             case comm::MsgType::kResvRequest:
@@ -175,6 +221,43 @@ class TradeGwApp {
             default:
                 return 0;  // heartbeat 已在 FrameSubscriber 内跟踪
         }
+    }
+
+    int emit_demo_fill(const wire::ChildOrderMsg& order)
+    {
+        wire::ExecutionReport ack{};
+        ack.client_order_id = order.client_order_id;
+        ack.cl_ord_id = order.client_order_id;
+        ack.parent_id = order.parent_id;
+        ack.report_seq = ++demo_report_count_;
+        std::memcpy(ack.symbol, order.symbol, sizeof(ack.symbol));
+        ack.acct_id = order.acct_id;
+        ack.prod_id = order.prod_id;
+        ack.rpt_type = static_cast<uint8_t>(wire::RptType::kAck);
+        ack.biz = order.biz;
+        ack.side = order.side;
+        ack.price = order.price;
+        ack.qty = order.qty;
+        ack.ts_ns = static_cast<int64_t>(lumin::codec::epoch_ns_now());
+        int result = publish_demo_report(ack);
+        if (result != 0) return result;
+
+        wire::ExecutionReport fill = ack;
+        fill.report_seq = ++demo_report_count_;
+        fill.rpt_type = static_cast<uint8_t>(wire::RptType::kFill);
+        fill.filled_qty = order.qty;
+        fill.avg_fill_price = order.price;
+        fill.fill_no = fill.report_seq;
+        result = publish_demo_report(fill);
+        if (result == 0) ++demo_order_count_;
+        return result;
+    }
+
+    int publish_demo_report(const wire::ExecutionReport& report)
+    {
+        int result = reports_.push(static_cast<uint16_t>(comm::MsgType::kExecReport), comm::kSrcGateway, &report, sizeof(report));
+        if (result != 0) return result;
+        return fanout_.push(static_cast<uint16_t>(comm::MsgType::kExecReport), comm::kSrcGateway, &report, sizeof(report));
     }
 
     // 投影保留 msg_type/src_id/ts_ns,只重编本通道 seq 并重算 CRC。
@@ -223,6 +306,9 @@ class TradeGwApp {
     uint64_t engine_boot_changes_ = 0;
     uint64_t engine_msg_count_ = 0;
     uint64_t md_frame_count_ = 0;
+    bool demo_started_ = false;
+    uint64_t demo_order_count_ = 0;
+    uint64_t demo_report_count_ = 0;
 };
 
 }  // namespace lumin::gw

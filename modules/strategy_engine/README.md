@@ -9,7 +9,7 @@
 - 母单生命周期：create/start/pause/resume/stop/amend；
 - 子单生成、成交累计、部分成交、完成/到期、暂停和终止撤单；
 - `ParentStateMsg`、`ProgressSnapshotMsg`、`ChildOrderMsg`、`ChildCancelMsg` 和 `CtrlAck` 输出；
-- `StrategyProcess` 输入/输出传输抽象，以及可用于本地联调的 stdin 文本协议。
+- `StrategyProcess` 输入/输出传输抽象，以及可用于本地联调的 stdin 文本协议；`--shared` 接入真实 byte_channel Shared 通道。
 
 进程构建和测试：
 
@@ -20,6 +20,14 @@ ctest --test-dir /tmp/lumin_strategy_engine_build --output-on-failure
 /tmp/lumin_strategy_engine_build/lumin-strategy-engine --self-check
 ```
 
+Linux 进程级联调使用 `--shared`：策略引擎订阅 `lumin.gw.reports` 与
+`lumin.md.snapshot`，并发布 `lumin.eng.evt`。可用 `--topic-suffix` 隔离
+并行回放；Shared 模式需要可写的 `/dev/shm`。
+
+```bash
+/tmp/lumin_strategy_engine_build/lumin-strategy-engine --shared --topic-suffix --mvp-001
+```
+
 默认进程从 stdin 读取命令并向 stdout 输出事件。示例：
 
 ```text
@@ -28,4 +36,7 @@ start 42
 market 600519 1 16880000 10000 1000 1000 1000 1000 1000 1000 1000
 ```
 
-`IProcessTransport` 是 byte_channel 的接入边界；当前仓库缺少外部 `modules/comm_base/byte_channel`，因此本模块不把该依赖写死在核心库中。
+`IProcessTransport` 仍是算法层的传输边界；`SharedTransport` 已将线上
+`EntityCtrl`/`ExecutionReport`/`MdL1Snapshot` 映射到该接口，并将执行器输出
+编码到 `lumin.eng.evt`。交易网关的业务 MockAdapter 和 BFF 桥接仍按后续 MVP
+阶段接入。

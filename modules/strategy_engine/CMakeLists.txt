@@ -14,14 +14,21 @@ endif()
 add_library(lumin_strategy_engine STATIC
     src/executor.cpp
     src/process.cpp
+    src/shared_transport.cpp
 )
 add_library(lumin::strategy_engine ALIAS lumin_strategy_engine)
 target_compile_features(lumin_strategy_engine PUBLIC cxx_std_17)
 target_include_directories(lumin_strategy_engine
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
 )
 target_link_libraries(lumin_strategy_engine PUBLIC lumin::comm)
+target_include_directories(lumin_strategy_engine PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
+)
 target_compile_options(lumin_strategy_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(lumin-strategy-engine src/main.cpp)

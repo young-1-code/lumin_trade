@@ -48,17 +48,20 @@ void print_help()
         "lumin-trade-gw: trade_gateway 骨架(双进程拆分)\n"
         "  subscribe: %s, %s\n"
         "  publish:   %s, %s\n"
-        "  usage:     lumin-trade-gw [--help|--self-check]\n"
+        "  usage:     lumin-trade-gw [--help|--self-check] [--topic-suffix SUFFIX] [--demo]\n"
         "  defaults:  heartbeat=1000ms silence=3000ms push_timeout=200ms retry=100ms\n",
         lumin::gw::kTopicEngEvt, lumin::gw::kTopicMdSnapshot, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout);
 }
 
-int run_default()
+int run_default(const std::string& topic_suffix = {}, bool demo = false)
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
+    cfg.topic_suffix = topic_suffix;
+    cfg.demo_mode = demo;
 
-    log_line("trade-gateway", "starting (Shared; waiting for engine/md via subscribe retry)");
+    log_line("trade-gateway", "starting (Shared; waiting for engine/md via subscribe retry)" +
+                                  (topic_suffix.empty() ? std::string{} : " suffix=" + topic_suffix));
     lumin::gw::TradeGwApp app;
     const int init_result = app.init(cfg);
     if (init_result != 0) {
@@ -66,6 +69,14 @@ int run_default()
         return 1;
     }
     log_line("trade-gateway", "ready");
+    if (demo) {
+        const int demo_result = app.start_demo(lumin::codec::epoch_ns_now());
+        if (demo_result != 0) {
+            log_line("trade-gateway", "demo control injection failed: " + std::to_string(demo_result));
+            return 1;
+        }
+        log_line("trade-gateway", "demo order injected");
+    }
 
     while (!g_stop.load(std::memory_order_relaxed)) {
         const int step_result = app.step(get_ns_monotonic());
@@ -75,7 +86,10 @@ int run_default()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    log_line("trade-gateway", "stopped by signal");
+    log_line("trade-gateway", "stopped by signal; md_frames=" + std::to_string(app.md_frame_count()) +
+                                  " engine_messages=" + std::to_string(app.engine_msg_count()) +
+                                  " demo_orders=" + std::to_string(app.demo_order_count()) +
+                                  " demo_reports=" + std::to_string(app.demo_report_count()));
     return 0;
 }
 
@@ -134,13 +148,21 @@ int main(int argc, char** argv)
     if (argc > 1 && std::strcmp(argv[1], "--self-check") == 0) {
         return run_self_check();
     }
-    if (argc > 1) {
-        std::fprintf(stderr, "unknown argument: %s\n", argv[1]);
-        print_help();
-        return 2;
+    std::string topic_suffix;
+    bool demo = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--topic-suffix") == 0 && i + 1 < argc) {
+            topic_suffix = argv[++i];
+        } else if (std::strcmp(argv[i], "--demo") == 0) {
+            demo = true;
+        } else {
+            std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
+            print_help();
+            return 2;
+        }
     }
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    return run_default();
+    return run_default(topic_suffix, demo);
 }

@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# Run the process-level MVP smoke chain with real Shared byte_channel IPC.
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+BUILD_DIR="${LUMIN_PROCESS_SMOKE_BUILD_DIR:-/tmp/lumin_process_smoke_build}"
+MARKET_BUILD="${BUILD_DIR}/market_data"
+GATEWAY_BUILD="${BUILD_DIR}/gateway"
+STRATEGY_BUILD="${BUILD_DIR}/strategy_engine"
+LOG_DIR="${BUILD_DIR}/logs"
+SUFFIX="${LUMIN_MVP_TOPIC_SUFFIX:---mvp-${$}}"
+
+if [[ "$(uname -s)" != "Linux" ]]; then
+  cat >&2 <<'MSG'
+lumin process smoke requires Linux Shared IPC.
+The byte_channel Shared implementation maps files under /dev/shm; macOS can
+run module unit tests, but cannot run this cross-process launcher.
+MSG
+  exit 2
+fi
+if [[ ! -d /dev/shm || ! -w /dev/shm ]]; then
+  echo "error: /dev/shm is missing or not writable" >&2
+  exit 2
+fi
+
+SNAPSHOTS="${LUMIN_MVP_SNAPSHOTS:-${ROOT_DIR}/data/market_data/snapshots.csv}"
+SIGNALS="${LUMIN_MVP_SIGNALS:-${ROOT_DIR}/data/market_data/signals.jsonl}"
+for path in "$SNAPSHOTS" "$SIGNALS"; do
+  if [[ ! -f "$path" ]]; then
+    echo "error: replay fixture not found: $path" >&2
+    exit 2
+  fi
+done
+
+cmake -S "${ROOT_DIR}/modules/market_data" -B "$MARKET_BUILD" -DLUMIN_MARKET_DATA_BUILD_TESTS=OFF
+cmake --build "$MARKET_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
+cmake -S "${ROOT_DIR}/modules/gateway" -B "$GATEWAY_BUILD" -DLUMIN_GATEWAY_BUILD_TESTS=OFF
+cmake --build "$GATEWAY_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
+cmake -S "${ROOT_DIR}/modules/strategy_engine" -B "$STRATEGY_BUILD" -DLUMIN_STRATEGY_BUILD_TESTS=OFF
+cmake --build "$STRATEGY_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
+
+mkdir -p "$LOG_DIR"
+rm -f "$LOG_DIR"/*.log
+pids=()
+cleanup() {
+  trap - EXIT INT TERM
+  for pid in "${pids[@]:-}"; do
+    kill -TERM "$pid" 2>/dev/null || true
+  done
+  for pid in "${pids[@]:-}"; do
+    wait "$pid" 2>/dev/null || true
+  done
+}
+trap cleanup EXIT INT TERM
+
+echo "[1/4] start query_gateway"
+"${GATEWAY_BUILD}/lumin-query-gw" --topic-suffix "$SUFFIX" >"$LOG_DIR/query.log" 2>&1 &
+pids+=("$!")
+sleep 0.2
+
+echo "[2/4] start strategy_engine Shared transport"
+"${STRATEGY_BUILD}/lumin-strategy-engine" --shared --topic-suffix "$SUFFIX" >"$LOG_DIR/strategy.log" 2>&1 &
+pids+=("$!")
+sleep 0.2
+
+echo "[3/4] start trade_gateway demo MockAdapter"
+"${GATEWAY_BUILD}/lumin-trade-gw" --demo --topic-suffix "$SUFFIX" >"$LOG_DIR/trade.log" 2>&1 &
+pids+=("$!")
+
+# TradeGwApp waits for md.snapshot during init, so start the replay producer
+# before waiting for the gateway ready log.  Keep a small interval so both
+# consumers attach before the fixture is exhausted.
+echo "[4/4] replay market_data into the live chain"
+"${MARKET_BUILD}/lumin-market-data" --topic-suffix "$SUFFIX" \
+  --replay "$SNAPSHOTS" --signals "$SIGNALS" --once \
+  --interval-ms "${LUMIN_MVP_INTERVAL_MS:-10}" >"$LOG_DIR/market.log" 2>&1 &
+MARKET_PID="$!"
+pids+=("$MARKET_PID")
+
+for _ in $(seq 1 100); do
+  if grep -q "trade-gateway: ready" "$LOG_DIR/trade.log" && \
+     grep -q "strategy-engine shared transport ready" "$LOG_DIR/strategy.log" && \
+     grep -q "query-gateway: ready" "$LOG_DIR/query.log"; then
+    break
+  fi
+  sleep 0.1
+done
+if ! grep -q "trade-gateway: ready" "$LOG_DIR/trade.log"; then
+  echo "error: trade_gateway did not become ready" >&2
+  cat "$LOG_DIR/trade.log" >&2 || true
+  exit 1
+fi
+if ! grep -q "strategy-engine shared transport ready" "$LOG_DIR/strategy.log"; then
+  echo "error: strategy_engine did not become ready" >&2
+  cat "$LOG_DIR/strategy.log" >&2 || true
+  exit 1
+fi
+if ! grep -q "query-gateway: ready" "$LOG_DIR/query.log"; then
+  echo "error: query_gateway did not become ready" >&2
+  cat "$LOG_DIR/query.log" >&2 || true
+  exit 1
+fi
+
+wait "$MARKET_PID"
+
+sleep "${LUMIN_MVP_DRAIN_SECONDS:-1}"
+cleanup
+trap - EXIT INT TERM
+
+if ! grep -Eq 'demo_orders=[1-9][0-9]*' "$LOG_DIR/trade.log"; then
+  echo "error: no demo child order reached trade_gateway" >&2
+  cat "$LOG_DIR/trade.log" >&2
+  exit 1
+fi
+if ! grep -Eq 'demo_reports=[2-9][0-9]*' "$LOG_DIR/trade.log"; then
+  echo "error: no execution reports were emitted" >&2
+  cat "$LOG_DIR/trade.log" >&2
+  exit 1
+fi
+if ! grep -Eq 'fills=[1-9][0-9]*' "$LOG_DIR/query.log"; then
+  echo "error: query_gateway did not receive fanout fills" >&2
+  cat "$LOG_DIR/query.log" >&2
+  exit 1
+fi
+
+cat <<MSG
+MVP process smoke passed (Shared IPC, suffix=${SUFFIX}).
+  market_data -> strategy_engine -> trade_gateway demo fill -> query_gateway
+Logs: ${LOG_DIR}
+MSG

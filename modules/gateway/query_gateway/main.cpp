@@ -46,7 +46,7 @@ void print_help()
     std::printf(
         "lumin-query-gw: query_gateway 骨架(只读副本)\n"
         "  subscribe: %s\n"
-        "  usage:     lumin-query-gw [--help|--self-check]\n"
+        "  usage:     lumin-query-gw [--help|--self-check] [--topic-suffix SUFFIX]\n"
         "  defaults:  silence=3000ms retry=100ms\n",
         lumin::gw::kTopicGwFanout);
 }
@@ -73,7 +73,7 @@ int run_default()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    log_line("query-gateway", "stopped by signal");
+    log_line("query-gateway", "stopped by signal; fills=" + std::to_string(app.fill_count()));
     return 0;
 }
 
@@ -124,13 +124,45 @@ int main(int argc, char** argv)
     if (argc > 1 && std::strcmp(argv[1], "--self-check") == 0) {
         return run_self_check();
     }
-    if (argc > 1) {
-        std::fprintf(stderr, "unknown argument: %s\n", argv[1]);
-        print_help();
-        return 2;
+    std::string topic_suffix;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--topic-suffix") == 0 && i + 1 < argc) {
+            topic_suffix = argv[++i];
+        } else {
+            std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
+            print_help();
+            return 2;
+        }
     }
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+    if (!topic_suffix.empty()) {
+        // The process entry points use a small local override so parallel
+        // replay runs cannot share a live byte_channel topic by accident.
+        return [&topic_suffix]() {
+            lumin::gw::QueryGwConfig cfg;
+            cfg.type = MemoryType::Shared;
+            cfg.topic_suffix = topic_suffix;
+            log_line("query-gateway", "starting (Shared; topic suffix=" + topic_suffix + ")");
+            lumin::gw::QueryGwApp app;
+            const int init_result = app.init(cfg);
+            if (init_result != 0) {
+                log_line("query-gateway", "init failed, refusing to start: " + std::to_string(init_result));
+                return 1;
+            }
+            log_line("query-gateway", "ready");
+            while (!g_stop.load(std::memory_order_relaxed)) {
+                const int step_result = app.step(get_ns_monotonic());
+                if (step_result != 0) {
+                    log_line("query-gateway", "fatal step error, stopping: " + std::to_string(step_result));
+                    return 1;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            log_line("query-gateway", "stopped by signal; fills=" + std::to_string(app.fill_count()));
+            return 0;
+        }();
+    }
     return run_default();
 }
