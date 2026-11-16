@@ -18,6 +18,12 @@ class GatewayCore {
     bool cancel(uint64_t);
     const Order* find(uint64_t) const;
     uint64_t idempotent_result(uint64_t, const std::string&) const;
+    // Reserve the next gateway report sequence for a report that is produced
+    // outside the adapter callback (for example a gateway-side risk or cancel
+    // rejection). The reservation is persisted together with the state
+    // snapshot so subsequent adapter reports cannot reuse the sequence after
+    // a restart.
+    uint64_t allocate_report_seq();
     const std::vector<ExecutionReport>& reports() const { return reports_; }
     bool persistence_healthy() const { return persistence_healthy_; }
 

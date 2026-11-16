@@ -44,3 +44,9 @@ add_executable(test_trade_core test_trade_core.cc)
 target_link_libraries(test_trade_core PRIVATE lumin_trade_core)
 target_compile_options(test_trade_core PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_trade_core COMMAND test_trade_core)
+
+# 算法拆单子单桥接:引擎 ChildOrder/ChildCancel → GatewayCore → reports/fanout。
+add_executable(test_child_order_bridge test_child_order_bridge.cc)
+target_link_libraries(test_child_order_bridge PRIVATE lumin::gw lumin::comm lumin_trade_core)
+target_compile_options(test_child_order_bridge PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_child_order_bridge COMMAND test_child_order_bridge)

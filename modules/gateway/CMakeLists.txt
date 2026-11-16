@@ -47,7 +47,7 @@ target_include_directories(lumin_gw_common INTERFACE
 # query_gateway 只读 fanout。App 逻辑已由 tests 内的 T4/T5 用例覆盖,
 # 这里只做进程接线;--self-check 作为冒烟用例注册。
 add_executable(lumin-trade-gw trade_gateway/main.cpp)
-target_link_libraries(lumin-trade-gw PRIVATE lumin::gw)
+target_link_libraries(lumin-trade-gw PRIVATE lumin::gw lumin_trade_core)
 target_compile_options(lumin-trade-gw PRIVATE -Wall -Wextra -Wpedantic)
 
 add_executable(lumin-query-gw query_gateway/main.cpp)
@@ -99,7 +99,7 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_c
         lumin_trade_core lumin::gw gRPC::grpc++ protobuf::libprotobuf)
     target_compile_features(lumin_gateway_grpc PUBLIC cxx_std_20)
     target_compile_options(lumin_gateway_grpc PRIVATE -Wall -Wextra -Wpedantic)
-    target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_grpc lumin_trade_core)
+    target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_grpc)
     target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC=1)
     target_link_libraries(lumin-query-gw PRIVATE lumin_gateway_grpc)
     target_compile_definitions(lumin-query-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC_QUERY=1)

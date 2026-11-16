@@ -1,5 +1,6 @@
 #include "trade_gateway/core/core.hpp"
 
+#include <limits>
 #include <utility>
 
 namespace lumin::trade_gateway {
@@ -149,6 +150,16 @@ uint64_t GatewayCore::idempotent_result(uint64_t account, const std::string& key
 {
     const auto i = idempotency_.find(std::to_string(account) + ":" + key);
     return i == idempotency_.end() ? 0 : i->second;
+}
+
+uint64_t GatewayCore::allocate_report_seq()
+{
+    if (!persistence_healthy_ || gateway_seq_ == std::numeric_limits<uint64_t>::max()) return 0;
+    auto next = snapshot();
+    next.gateway_seq = gateway_seq_ + 1;
+    if (!commit(next)) return 0;
+    gateway_seq_ = next.gateway_seq;
+    return gateway_seq_;
 }
 
 void GatewayCore::on_report(const ExecutionReport& report)

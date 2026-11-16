@@ -13,8 +13,10 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
+#include <utility>
 
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
 #pragma GCC diagnostic push
@@ -37,11 +39,18 @@ struct TradeGwConfig {
     MemoryType type = MemoryType::Shared;
     std::string topic_suffix;  // Shared 测试防串台(主进程留空)
     bool demo_mode = false;    // MVP: inject one parent order and fill child orders
+    // A process can have separate business cores for engine child orders and
+    // gRPC orders. Re-sequence their wire reports at this single gateway
+    // ingress so reports/fanout expose one monotonic report sequence.
+    bool resequence_external_reports = false;
     Timing timing;
 };
 
 class TradeGwApp {
  public:
+    using ChildOrderHandler = std::function<int(const wire::ChildOrderMsg&)>;
+    using ChildCancelHandler = std::function<int(const wire::ChildCancelMsg&)>;
+
     // Thread 模式必须先 attach_engine/attach_md;Shared 模式按 topic 订阅,
     // 引擎/行情未启动时阻塞重试(锚 §2.5「重试直至出现」),返回 0。
     int init(const TradeGwConfig& cfg)
@@ -91,19 +100,21 @@ class TradeGwApp {
     void* reports_shm() const { return reports_.shm(); }
     void* fanout_shm() const { return fanout_.shm(); }
 
-    // 单轮驱动:发布外部回报 → 排空引擎事件 → 排空行情快照 → 补两路心跳。
+    // 单轮驱动:排空引擎事件/行情快照 → 发布外部回报 → 补两路心跳。
+    // Child handlers enqueue reports while draining eng.evt; publishing the
+    // queue afterwards keeps the child-order path observable in this step.
     // 帧校验/订阅类致命码(51xxx)上抛,调用方停循环并拒绝继续(锚 §2.5)。
     int step(uint64_t now_mono_ns)
     {
-        int result = drain_external_reports();
-        if (result != 0) {
-            return result;
-        }
-        result = drain_engine();
+        int result = drain_engine();
         if (result != 0) {
             return result;
         }
         result = drain_md();
+        if (result != 0) {
+            return result;
+        }
+        result = drain_external_reports();
         if (result != 0) {
             return result;
         }
@@ -125,12 +136,32 @@ class TradeGwApp {
     uint64_t demo_order_count() const { return demo_order_count_; }
     uint64_t demo_report_count() const { return demo_report_count_; }
 
+    // The strategy engine emits child orders on the same single-consumer step
+    // loop. The business bridge is injected by the process host so this
+    // channel-plane class remains independent from GatewayCore.
+    void set_child_order_handler(ChildOrderHandler handler) { child_order_handler_ = std::move(handler); }
+    void set_child_cancel_handler(ChildCancelHandler handler) { child_cancel_handler_ = std::move(handler); }
+
     // 外部写入口(例如 gRPC)运行在 RPC 工作线程，不能直接操作 reports_
     // 的 SPSC producer。先入队，再由 step() 所在线程统一发布两路回报。
     int enqueue_external_report(const wire::ExecutionReport& report)
     {
         std::lock_guard<std::mutex> lock(external_reports_mutex_);
-        external_reports_.push_back(ExternalReport{report, false});
+        ExternalReport pending{report, false};
+        if (cfg_.resequence_external_reports) {
+            pending.report.report_seq = ++external_report_seq_;
+            if (pending.report.rpt_type == static_cast<uint8_t>(wire::RptType::kFill)) {
+                pending.report.fill_no = pending.report.report_seq;
+            }
+        } else if (pending.report.report_seq > external_report_seq_) {
+            external_report_seq_ = pending.report.report_seq;
+        }
+        if (cfg_.demo_mode &&
+            (pending.report.rpt_type == static_cast<uint8_t>(wire::RptType::kAck) ||
+             pending.report.rpt_type == static_cast<uint8_t>(wire::RptType::kFill))) {
+            ++demo_report_count_;
+        }
+        external_reports_.push_back(std::move(pending));
         return 0;
     }
 
@@ -250,11 +281,28 @@ class TradeGwApp {
                 if (cfg_.demo_mode && frame.body_len == sizeof(wire::ChildOrderMsg)) {
                     wire::ChildOrderMsg order{};
                     std::memcpy(&order, frame.body, sizeof(order));
+                    if (child_order_handler_) {
+                        const int result = child_order_handler_(order);
+                        if (result == 0) ++demo_order_count_;
+                        return result;
+                    }
                     return emit_demo_fill(order);
+                }
+                if (frame.body_len == sizeof(wire::ChildOrderMsg) && child_order_handler_) {
+                    wire::ChildOrderMsg order{};
+                    std::memcpy(&order, frame.body, sizeof(order));
+                    return child_order_handler_(order);
                 }
                 ++engine_msg_count_;
                 return 0;
             case comm::MsgType::kChildCancel:
+                if (frame.body_len == sizeof(wire::ChildCancelMsg) && child_cancel_handler_) {
+                    wire::ChildCancelMsg cancel{};
+                    std::memcpy(&cancel, frame.body, sizeof(cancel));
+                    return child_cancel_handler_(cancel);
+                }
+                ++engine_msg_count_;
+                return 0;
             case comm::MsgType::kCtrlAck:
             case comm::MsgType::kResvRequest:
                 ++engine_msg_count_;
@@ -350,6 +398,9 @@ class TradeGwApp {
     bool demo_started_ = false;
     uint64_t demo_order_count_ = 0;
     uint64_t demo_report_count_ = 0;
+    uint64_t external_report_seq_ = 0;
+    ChildOrderHandler child_order_handler_;
+    ChildCancelHandler child_cancel_handler_;
     struct ExternalReport {
         wire::ExecutionReport report{};
         bool reports_sent = false;

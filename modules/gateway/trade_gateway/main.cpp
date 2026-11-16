@@ -29,15 +29,16 @@
 #include "comm/codec/time.h"
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/topics.h"
+#include "gateway/trade_gateway/child_bridge.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
+#include "trade_gateway/adapter/adapter.hpp"
+#include "trade_gateway/core/core.hpp"
 #ifdef LUMIN_GATEWAY_HAS_GRPC
 #include <grpcpp/grpcpp.h>
 
 #include <memory>
 
 #include "gateway/trade_gateway/grpc_service.h"
-#include "trade_gateway/adapter/adapter.hpp"
-#include "trade_gateway/core/core.hpp"
 #endif
 
 namespace {
@@ -79,6 +80,7 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
     cfg.type = MemoryType::Shared;
     cfg.topic_suffix = topic_suffix;
     cfg.demo_mode = demo;
+    cfg.resequence_external_reports = true;
 
     log_line("trade-gateway", "starting (Shared; waiting for engine/md via subscribe retry)" +
                                   (topic_suffix.empty() ? std::string{} : " suffix=" + topic_suffix));
@@ -88,6 +90,17 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
         log_line("trade-gateway", "init failed, refusing to start: " + std::to_string(init_result));
         return 1;
     }
+    auto child_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
+    if (demo) child_adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kFill);
+    auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(child_adapter);
+    child_core->start();
+    lumin::gw::ChildOrderBridge child_bridge(app, *child_core);
+    app.set_child_order_handler([&child_bridge](const lumin::wire::ChildOrderMsg& child) {
+        return child_bridge.on_child_order(child);
+    });
+    app.set_child_cancel_handler([&child_bridge](const lumin::wire::ChildCancelMsg& child) {
+        return child_bridge.on_child_cancel(child);
+    });
     log_line("trade-gateway", "ready");
     if (demo) {
         const int demo_result = app.start_demo(lumin::codec::epoch_ns_now());
@@ -144,6 +157,7 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
     if (grpc_server) grpc_server->Shutdown();
     if (grpc_core) grpc_core->stop();
 #endif
+    child_core->stop();
     return 0;
 }
 
