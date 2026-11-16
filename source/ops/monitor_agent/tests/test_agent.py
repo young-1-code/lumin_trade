@@ -2,6 +2,7 @@ import asyncio
 import json
 import time
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 
 from ops_monitor_agent.agent import OpsMonitorAgent, create_default_agent
@@ -182,6 +183,32 @@ class TestOpsMonitorAgent(unittest.TestCase):
 
         asyncio.run(check())
 
+    def test_provider_from_env_uses_safe_defaults_for_invalid_values(self):
+        values = {
+            "OPS_AGENT_ENABLE_AI": "true",
+            "ANTHROPIC_BASE_URL": "https://llm.example",
+            "ANTHROPIC_MODEL": "grok-4.7",
+            "ANTHROPIC_AUTH_TOKEN": "secret",
+            "OPS_AGENT_LLM_TIMEOUT_SECONDS": "not-a-number",
+            "OPS_AGENT_LLM_MAX_TOKENS": "999999",
+        }
+        with patch.dict("os.environ", values, clear=False):
+            provider = OpenAICompatibleDiagnosisProvider.from_env()
+        self.assertIsNotNone(provider)
+        self.assertEqual(provider.timeout_seconds, 8.0)
+        self.assertEqual(provider.max_tokens, 4000)
+
+    def test_provider_from_env_returns_none_without_credentials(self):
+        with patch.dict("os.environ", {
+            "ANTHROPIC_BASE_URL": "",
+            "OPENAI_BASE_URL": "",
+            "ANTHROPIC_MODEL": "",
+            "OPENAI_MODEL": "",
+            "ANTHROPIC_AUTH_TOKEN": "",
+            "OPENAI_API_KEY": "",
+        }, clear=False):
+            self.assertIsNone(OpenAICompatibleDiagnosisProvider.from_env())
+
     def test_openai_compatible_provider_streams_sse_deltas(self):
         calls = []
 
@@ -265,5 +292,27 @@ class TestOpsMonitorAgent(unittest.TestCase):
             self.assertEqual(result["mode"], "rules-fast")
             self.assertFalse(calls)
             self.assertIn("Agent 状态", result["text"])
+
+        asyncio.run(check())
+
+    def test_health_fast_path_requires_explicit_command_shape(self):
+        self.assertTrue(OpsMonitorAgent._is_fast_health_prompt("检查当前 Agent 是否健康"))
+        self.assertTrue(OpsMonitorAgent._is_fast_health_prompt("报告当前 Agent 状态和数据源状态"))
+        self.assertTrue(OpsMonitorAgent._is_fast_health_prompt("healthcheck"))
+        self.assertFalse(OpsMonitorAgent._is_fast_health_prompt("查询网关状态"))
+        self.assertFalse(OpsMonitorAgent._is_fast_health_prompt("检查最近 5 分钟的健康情况"))
+        self.assertFalse(OpsMonitorAgent._is_fast_health_prompt("解释 Agent 异常原因"))
+
+        calls = []
+
+        async def provider(_context):
+            calls.append(True)
+            return {"summary": "网关状态诊断"}
+
+        async def check():
+            agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[], diagnosis_provider=provider)
+            result = await agent.debug_chat("查询网关状态")
+            self.assertEqual(result["mode"], "llm")
+            self.assertEqual(calls, [True])
 
         asyncio.run(check())

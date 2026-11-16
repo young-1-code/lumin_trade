@@ -19,3 +19,19 @@ PYTHONPATH=. python -m ops_monitor_agent.server
 `create_default_agent(query=...)` 会通过只读查询客户端建立默认观察桥；业务字段不一致时可注入 `observe(check, context)`，返回 `metrics`、`source_status` 和证据引用。AI 诊断通过可选 `diagnosis_provider` 注入，模型不可用时规则检查仍会继续。
 
 启用 OpenAI 兼容诊断 Provider 时设置 `OPS_AGENT_ENABLE_AI=true`，并提供 `ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`、`ANTHROPIC_AUTH_TOKEN`。Provider 调用固定的 `/v1/chat/completions`、使用 Bearer 鉴权，并强制 `action_taken=false`。流式诊断默认等待上限为 8 秒，可通过 `OPS_AGENT_LLM_TIMEOUT_SECONDS` 调整；`OPS_AGENT_LLM_MAX_TOKENS` 默认 300。
+
+## 配置示例
+
+复制 `.env.example` 到部署环境后再注入实际值。示例默认关闭 AI（`OPS_AGENT_ENABLE_AI=false`），Agent 仍会执行规则监控和只读查询；启用 AI 前请确认代理的出站访问、脱敏策略和数据合规要求。不要把 `ANTHROPIC_AUTH_TOKEN`、`OPENAI_API_KEY` 或 `OPS_AGENT_SERVICE_TOKEN` 写入仓库、日志或前端代码。
+
+诊断 Provider 的环境变量支持 `ANTHROPIC_*` 和对应的 `OPENAI_*` 别名。`OPS_AGENT_LLM_TIMEOUT_SECONDS` 会限制在 1–120 秒，`OPS_AGENT_LLM_MAX_TOKENS` 会限制在 16–4000；值非法时回退到 8 秒和 300 token，避免错误配置阻止只读监控启动。
+
+本地启动（不启用外部模型）：
+
+```bash
+cd source/ops/monitor_agent
+set -a; . ./.env.example; set +a
+PYTHONPATH=. python -m ops_monitor_agent.server
+```
+
+生产环境建议由 Secret 管理器注入 token，并使用 mTLS 或内网 ACL 保护 Agent 与管理端、数据源之间的连接。

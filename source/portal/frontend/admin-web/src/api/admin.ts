@@ -95,10 +95,10 @@ const command = <T>(path: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', b
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
 });
 
-async function streamRequest(path: string, body: unknown, onEvent: (event: OpsStreamEvent) => void): Promise<void> {
+async function streamRequest(path: string, body: unknown, onEvent: (event: OpsStreamEvent) => void, signal?: AbortSignal): Promise<void> {
   const headers = new Headers({ 'content-type': 'application/json', 'accept': 'text/event-stream', 'idempotency-key': `admin-web-${Date.now()}-${Math.random().toString(36).slice(2)}` });
   if (accessToken) headers.set('authorization', `Bearer ${accessToken}`);
-  const response = await fetch(`${baseUrl}${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  const response = await fetch(`${baseUrl}${path}`, { method: 'POST', headers, body: JSON.stringify(body), signal });
   if (!response.ok || !response.body) {
     const payload = await response.json().catch(() => ({})) as ApiEnvelope<unknown>;
     throw Object.assign(new Error(payload.message || `管理端请求失败 (${response.status})`), { status: response.status, code: payload.code }) as AdminApiError;
@@ -226,7 +226,7 @@ export const adminApi = {
   tradeFills: (query: { parentId?: string } = {}) => request<{ items: TradeFill[]; total: number }>(`/admin/trades/fills${toQuery(query)}`),
   opsMessages: () => request<{ items: OpsMessage[]; total: number }>('/admin/ops/agent/messages'),
   sendOpsMessage: (text: string) => command<{ message: OpsMessage; reply: OpsMessage }>('/admin/ops/agent/messages', 'POST', { text }),
-  sendOpsMessageStream: (text: string, onEvent: (event: OpsStreamEvent) => void) => streamRequest('/admin/ops/agent/messages/stream', { text }, onEvent),
+  sendOpsMessageStream: (text: string, onEvent: (event: OpsStreamEvent) => void, signal?: AbortSignal) => streamRequest('/admin/ops/agent/messages/stream', { text }, onEvent, signal),
   overview: () => request<AdminOverview>('/admin/monitor/overview'),
   brokerConnections: () => request<AdminAccount[]>('/admin/monitor/broker-connections'),
   accounts: () => request<AdminAccount[]>('/admin/accounts'),

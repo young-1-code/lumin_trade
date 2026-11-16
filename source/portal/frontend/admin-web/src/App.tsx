@@ -457,6 +457,8 @@ function Ops({ section }: { section: OpsSection }) {
   const [activeSessionId, setActiveSessionId] = useState(() => readOpsChatSessions()[0]?.id || '');
   const chatListRef = useRef<HTMLDivElement>(null);
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
+  const streamCancelledRef = useRef(false);
   const importedServerMessages = useRef(false);
   const rows = Array.isArray(incidents.data) ? incidents.data : incidents.data?.items || [];
 
@@ -534,6 +536,12 @@ function Ops({ section }: { section: OpsSection }) {
     setText('');
   };
 
+  const stopStream = () => {
+    if (!busy || !streamAbortRef.current) return;
+    streamCancelledRef.current = true;
+    streamAbortRef.current.abort();
+  };
+
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const prompt = text.trim();
@@ -553,12 +561,16 @@ function Ops({ section }: { section: OpsSection }) {
     setStreamingSessionId(sessionId);
     setStreamingText('');
     setText('');
+    const streamController = new AbortController();
+    streamAbortRef.current = streamController;
+    streamCancelledRef.current = false;
 
     let accumulated = '';
     let finalState = 'acknowledged';
     let model = '';
     let finalReply: OpsMessage | undefined;
     let streamError = '';
+    let completed = false;
     try {
       await adminApi.sendOpsMessageStream(prompt, (event) => {
         if (event.type === 'delta') {
@@ -578,7 +590,8 @@ function Ops({ section }: { section: OpsSection }) {
           // Keep transport details such as "timeout" out of the global error banner.
           if (event.type === 'error' && !reply?.text) streamError = 'Agent 暂时无法完成诊断';
         }
-      });
+      }, streamController.signal);
+      completed = true;
       const assistantMessage: OpsMessage = {
         id: finalReply?.id || 'local-reply-' + Date.now(),
         actor: finalReply?.actor || 'ops-agent',
@@ -596,8 +609,24 @@ function Ops({ section }: { section: OpsSection }) {
       else setNotice('Agent 已回复' + (model ? '（' + model + '）' : ''));
       messages.reload();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : '消息发送失败');
+      const aborted = streamCancelledRef.current || (caught instanceof Error && caught.name === 'AbortError');
+      if (aborted && !completed) {
+        const cancelledMessage: OpsMessage = {
+          id: 'local-cancelled-' + Date.now(),
+          actor: 'ops-agent',
+          direction: 'from-agent',
+          text: accumulated || '已停止生成。',
+          createdAt: new Date().toISOString(),
+          state: 'cancelled',
+          actionTaken: false,
+        };
+        updateSession(sessionId, (session) => ({ ...session, updatedAt: cancelledMessage.createdAt, messages: [...session.messages, cancelledMessage].slice(-200) }));
+        setNotice('已停止生成，保留已输出内容');
+      } else {
+        setError(caught instanceof Error ? caught.message : '消息发送失败');
+      }
     } finally {
+      if (streamAbortRef.current === streamController) streamAbortRef.current = null;
       setBusy(false);
       setStreamingSessionId('');
       setStreamingText('');
@@ -661,11 +690,11 @@ function Ops({ section }: { section: OpsSection }) {
           <div className={'chat-mode-switch' + (!activeMessages.length && !busy ? ' is-landing' : '')}><button className={'chat-mode' + (chatMode === 'chat' ? ' active' : '')} type="button" onClick={() => setChatMode('chat')}>对话</button><button className={'chat-mode' + (chatMode === 'diagnose' ? ' active' : '')} type="button" onClick={() => { setChatMode('diagnose'); sendPreset('请从监控视角梳理当前服务状态、异常和建议检查项。'); }}>诊断</button></div>
           <div className={'chat-toolbar' + (!activeMessages.length && !busy ? ' chat-toolbar-hidden' : '')}><button className="text-button" type="button" onClick={() => sendPreset('报告当前 Agent 状态、数据源状态和最近一次检查。')}>查询状态</button><button className="text-button" type="button" onClick={() => sendPreset('检查最近 5 分钟的监控健康情况，并列出需要人工确认的异常。')}>检查最近健康度</button><button className="text-button" type="button" onClick={() => sendPreset('解释当前未关闭 Incident 的可能原因和建议检查项。')}>诊断 Incident</button></div>
           <div className="chat-list" ref={chatListRef}>
-            {activeMessages.map((message) => <div className={'chat-message ' + (message.direction === 'to-agent' ? 'mine' : '')} key={message.id}><div><strong>{message.direction === 'to-agent' ? '我' : 'OPS Agent'}</strong><span>{message.modelName ? message.modelName + ' · ' : ''}{time(message.createdAt)}</span></div>{message.direction === 'from-agent' ? <MarkdownContent value={message.text || (message.state === 'streaming' ? 'Agent 正在生成回复…' : 'Agent 未返回诊断内容')} /> : <p>{message.text}</p>}{message.state === 'unavailable' && <small className="chat-state">Agent 未连接</small>}{message.state === 'degraded' && <small className="chat-state">诊断暂不可用</small>}</div>)}
+            {activeMessages.map((message) => <div className={'chat-message ' + (message.direction === 'to-agent' ? 'mine' : '')} key={message.id}><div><strong>{message.direction === 'to-agent' ? '我' : 'OPS Agent'}</strong><span>{message.modelName ? message.modelName + ' · ' : ''}{time(message.createdAt)}</span></div>{message.direction === 'from-agent' ? <MarkdownContent value={message.text || (message.state === 'streaming' ? 'Agent 正在生成回复…' : 'Agent 未返回诊断内容')} /> : <p>{message.text}</p>}{message.state === 'unavailable' && <small className="chat-state">Agent 未连接</small>}{message.state === 'degraded' && <small className="chat-state">诊断暂不可用</small>}{message.state === 'cancelled' && <small className="chat-state">已停止生成，以上为已输出内容</small>}</div>)}
             {busy && streamingSessionId === activeSession?.id && <div className="chat-message streaming-message"><div><strong>OPS Agent</strong><span>实时输出</span></div><MarkdownContent value={streamingText || 'Agent 正在分析…'} /><small className="chat-state">流式诊断中</small></div>}
             {!activeMessages.length && !busy && <div className="chat-landing"><h2>有什么我能帮你的吗？</h2><p>描述服务、时间范围或异常现象，Agent 会给出只读分析。</p><div className="landing-suggestions"><button type="button" onClick={() => sendPreset('报告当前 Agent 状态、数据源状态和最近一次检查。')}>查询当前 Agent 状态</button><button type="button" onClick={() => sendPreset('检查最近 5 分钟的监控健康情况，并列出需要人工确认的异常。')}>检查最近健康度</button><button type="button" onClick={() => sendPreset('解释当前未关闭 Incident 的可能原因和建议检查项。')}>诊断未关闭 Incident</button></div></div>}
           </div>
-          <form className="chat-form" onSubmit={send}><textarea ref={textAreaRef} aria-label="发送给 Agent 的调试消息" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} rows={3} placeholder="发消息或按空格说话…" /><div className="chat-composer-footer"><div className="chat-tools"><button className="chat-tool" type="button" aria-label="添加上下文">＋</button><button className="chat-tool chat-tool-label" type="button" onClick={() => sendPreset('请基于当前监控上下文给出只读诊断。')}>监控上下文</button><span className="chat-hint">Ctrl/⌘ + Enter 发送</span></div><button className="chat-send" type="submit" aria-label="发送给 Agent" disabled={busy || !text.trim() || !activeSession}>{busy ? '…' : '↑'}</button></div></form>
+          <form className="chat-form" onSubmit={send}><textarea ref={textAreaRef} aria-label="发送给 Agent 的调试消息" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} rows={3} placeholder="发消息或按空格说话…" /><div className="chat-composer-footer"><div className="chat-tools"><button className="chat-tool" type="button" aria-label="添加上下文">＋</button><button className="chat-tool chat-tool-label" type="button" onClick={() => sendPreset('请基于当前监控上下文给出只读诊断。')}>监控上下文</button><span className="chat-hint">Ctrl/⌘ + Enter 发送</span></div>{busy ? <button className="chat-send chat-stop" type="button" aria-label="停止生成" title="停止生成" onClick={stopStream}>■</button> : <button className="chat-send" type="submit" aria-label="发送给 Agent" disabled={!text.trim() || !activeSession}>↑</button>}</div></form>
         </Panel>
       </div>
 

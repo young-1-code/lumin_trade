@@ -41,4 +41,15 @@ describe('ops monitor admin API adapter', () => {
     expect(result.reply).toMatchObject({ state: 'unavailable', text: 'Agent 当前未连接' });
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/ops/agent/messages'), expect.objectContaining({ method: 'POST' }));
   });
+
+  it('forwards an AbortSignal to the streaming debug request', async () => {
+    const fetchMock = vi.mocked(fetch);
+    const controller = new AbortController();
+    fetchMock.mockResolvedValueOnce(new Response('data: {"type":"end"}\n\n', {
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+    }));
+    await adminApi.sendOpsMessageStream('检查状态', () => {}, controller.signal);
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/admin/ops/agent/messages/stream'), expect.objectContaining({ signal: controller.signal }));
+  });
 });

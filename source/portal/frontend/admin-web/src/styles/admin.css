@@ -499,6 +499,8 @@
 .chat-send { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--fg); color: var(--surface); font-size: 20px; line-height: 1; }
 .chat-send:hover { background: var(--accent); }
 .chat-send:disabled { opacity: .3; cursor: not-allowed; }
+.chat-stop { background: var(--warn); color: var(--surface); font-size: 12px; }
+.chat-stop:hover { background: color-mix(in oklch, var(--warn) 82%, var(--fg)); }
 @media (max-width: 900px) {
   .ops-chat-workspace { grid-template-columns: 1fr; }
   .chat-sidebar { height: auto; min-height: 0; max-height: 210px; border-right: 1px solid var(--border); border-radius: 16px 16px 0 0; }

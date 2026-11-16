@@ -54,9 +54,14 @@ class OpenAICompatibleDiagnosisProvider:
         token = os.getenv("ANTHROPIC_AUTH_TOKEN") or os.getenv("OPENAI_API_KEY")
         if not base_url or not model or not token:
             return None
+        # Treat deployment environment variables as untrusted input. A malformed
+        # value should fall back to a safe default instead of preventing the
+        # read-only monitor from starting, while bounds keep a bad value from
+        # creating an effectively unbounded request.
+        timeout_seconds = _env_float("OPS_AGENT_LLM_TIMEOUT_SECONDS", 8.0, minimum=1.0, maximum=120.0)
+        max_tokens = _env_int("OPS_AGENT_LLM_MAX_TOKENS", 300, minimum=16, maximum=4000)
         return cls(base_url=base_url, model=model, token=token,
-                   timeout_seconds=float(os.getenv("OPS_AGENT_LLM_TIMEOUT_SECONDS", "8")),
-                   max_tokens=int(os.getenv("OPS_AGENT_LLM_MAX_TOKENS", "300")))
+                   timeout_seconds=timeout_seconds, max_tokens=max_tokens)
 
     def enabled(self) -> bool:
         return bool(self.base_url and self.model and self.token)
@@ -211,6 +216,22 @@ class OpenAICompatibleDiagnosisProvider:
 
     async def __call__(self, context: dict[str, Any]) -> dict[str, Any]:
         return await asyncio.to_thread(self._call_sync, context)
+
+
+def _env_float(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(maximum, value))
+
+
+def _env_int(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        value = default
+    return max(minimum, min(maximum, value))
 
 
 def create_env_diagnosis_provider() -> OpenAICompatibleDiagnosisProvider | None:

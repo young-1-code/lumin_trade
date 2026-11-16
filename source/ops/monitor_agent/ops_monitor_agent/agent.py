@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 import threading
 from datetime import datetime
 from typing import Any, Awaitable, Callable
@@ -209,11 +210,53 @@ class OpsMonitorAgent:
         return {**dict(context or {}), "health": health_snapshot, "message": prompt}
 
     @staticmethod
+    def _debug_intent(prompt: str) -> str | None:
+        """Classify only explicit, bounded health commands for the fast path.
+
+        The fast path is deliberately narrow: a health/status response must be
+        the complete intent of the message.  Broad keyword matching made a
+        request such as ``查询网关状态`` look like an Agent health query and
+        could silently skip the configured diagnostic provider.  Unknown,
+        service-specific, time-windowed, or analytical requests continue to
+        the normal read-only provider path.
+        """
+        text = re.sub(r"\s+", "", str(prompt or "").lower()).strip("。！？!?.,，；;：:")
+        if not text:
+            return None
+
+        # Anything that asks for explanation, an incident, a time window, or a
+        # concrete service is analysis rather than a point-in-time health read.
+        if re.search(r"原因|为什么|解释|诊断|分析|建议|检查项|异常|问题|日志|incident|网关|mysql|redis|交易|订单|最近|过去|分钟|小时|today|recent|last|why|explain|diagnos|incident|gateway", text):
+            return None
+
+        # Bare canonical commands are useful for keyboard shortcuts and API
+        # clients.  Keep this allowlist intentionally small and auditable.
+        if text in {"健康", "健康检查", "健康状态", "agent健康", "agent健康状态", "agent状态",
+                    "代理健康", "代理健康状态", "代理状态", "health", "healthcheck", "status", "agentstatus"}:
+            return "health"
+
+        verb = r"(?:请)?(?:报告|汇报|查看|查询|获取|显示|检查|确认|report|show|check|get)"
+        qualifier = r"(?:当前|现在|目前)?"
+        agent = r"(?:agent|opsagent|ops-agent|代理)"
+        source = r"(?:数据源|数据来源|sources?|datasources?)"
+        health = r"(?:健康|健康度|健康状态|状态|ready|health|status|healthcheck)"
+        join = r"(?:和|、|及|以及|与|and)"
+
+        # Examples: 检查当前 Agent 是否健康; 查询 Agent 状态和数据源状态.
+        if re.fullmatch(rf"{verb}{qualifier}{agent}(?:是否)?{health}", text):
+            return "health"
+        if re.fullmatch(rf"{verb}{qualifier}{source}{health}", text):
+            return "health"
+        if re.fullmatch(rf"{verb}{qualifier}{agent}{health}{join}{source}{health}", text):
+            return "health"
+        if re.fullmatch(rf"{verb}{qualifier}{source}{health}{join}{agent}{health}", text):
+            return "health"
+        return None
+
+    @staticmethod
     def _is_fast_health_prompt(prompt: str) -> bool:
-        text = str(prompt or "").lower()
-        health_words = ("agent", "健康", "数据源", "ready", "health", "status", "healthcheck")
-        analysis_words = ("原因", "为什么", "解释", "诊断", "分析", "hypothes", "建议检查", "异常", "问题", "incident")
-        return any(word in text for word in health_words) and not any(word in text for word in analysis_words)
+        """Backward-compatible predicate used by integrations and tests."""
+        return OpsMonitorAgent._debug_intent(prompt) == "health"
 
     def _health_debug_result(self, prompt: str, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
         health = snapshot or self._debug_provider_context(prompt).get("health") or {}
