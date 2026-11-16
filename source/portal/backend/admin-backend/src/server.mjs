@@ -153,19 +153,25 @@ async function askOpsAgent({ text, actorId, requestId, idempotencyKey }) {
       model: null,
       actionTaken: false,
       source: 'admin-backend',
-      detail: error?.name === 'AbortError' ? 'timeout' : String(error?.message || error),
+      detail: error?.name === 'AbortError' ? 'timeout' : 'connection_failed',
     };
   } finally {
     clearTimeout(timer);
   }
 }
 
-async function relayOpsAgentStream({ text, actorId, requestId, idempotencyKey, onEvent }) {
+async function relayOpsAgentStream({ text, actorId, requestId, idempotencyKey, onEvent, signal: callerSignal }) {
   const controller = new AbortController();
+  const signal = controller.signal;
+  const abortFromCaller = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener('abort', abortFromCaller, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), Math.max(1_000, OPS_AGENT_TIMEOUT_MS));
   try {
     const response = await fetch(`${OPS_AGENT_URL}/internal/ops/debug/chat/stream`, {
-      method: 'POST', signal: controller.signal,
+      method: 'POST', signal,
       headers: {
         'content-type': 'application/json', 'accept': 'text/event-stream',
         'x-ops-agent-token': OPS_AGENT_TOKEN, 'x-request-id': requestId,
@@ -193,6 +199,7 @@ async function relayOpsAgentStream({ text, actorId, requestId, idempotencyKey, o
     consume(decoder.decode());
   } finally {
     clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', abortFromCaller);
   }
 }
 
@@ -200,7 +207,13 @@ function beginSse(res) {
   res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
 }
 function sendSse(res, event) {
-  if (!res.writableEnded) res.write(`data: ${JSON.stringify(event)}\n\n`);
+  if (res.writableEnded || res.destroyed) return false;
+  try {
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+    return true;
+  } catch {
+    return false;
+  }
 }
 function itemsFrom(body, key) {
   const items = Array.isArray(body) ? body : body?.[key] ?? body?.items;
@@ -503,14 +516,25 @@ async function dispatch(req, res) {
     if (!text) throw error(42201, '消息不能为空');
     if (text.length > 4000) throw error(42201, '消息长度不能超过 4000 个字符');
     const idem = idempotent(req, user);
-    if (idem.data) return send(res, 200, idem.data);
+    if (idem.data) {
+      beginSse(res);
+      const replay = idem.data.data || {};
+      sendSse(res, { type: 'start', message: replay.message, reply: replay.reply });
+      sendSse(res, { type: 'done', reply: replay.reply, readOnly: true, actionTaken: false });
+      sendSse(res, { type: 'end', reply: replay.reply });
+      if (!res.destroyed && !res.writableEnded) res.end();
+      return;
+    }
     const message = { id: randomUUID(), actor: user.id, direction: 'to-agent', text, createdAt: now(), state: 'sent' };
     const reply = { id: randomUUID(), actor: 'ops-agent', direction: 'from-agent', text: '', createdAt: now(), state: 'streaming', modelName: null, source: 'ops-monitor-agent', actionTaken: false };
     state.ops.messages.unshift(reply); state.ops.messages.unshift(message);
+    const clientAbort = new AbortController();
+    const onClientClose = () => clientAbort.abort();
+    res.once('close', onClientClose);
     beginSse(res); sendSse(res, { type: 'start', message, reply });
     let accumulated = '';
     try {
-      await relayOpsAgentStream({ text, actorId: user.id, requestId, idempotencyKey: req.headers['idempotency-key'], onEvent: (event) => {
+      await relayOpsAgentStream({ text, actorId: user.id, requestId, idempotencyKey: req.headers['idempotency-key'], signal: clientAbort.signal, onEvent: (event) => {
         if (event.type === 'delta') {
           const chunk = String(event.text || ''); accumulated += chunk; reply.text = accumulated; reply.state = 'streaming';
           sendSse(res, { type: 'delta', text: chunk, replyId: reply.id, readOnly: true, actionTaken: false });
@@ -524,12 +548,13 @@ async function dispatch(req, res) {
       } });
     } catch (streamError) {
       reply.state = 'unavailable'; reply.text = 'Agent 当前不可用，消息已记录；请确认 ops-monitor-agent 已启动并检查服务连接。'; reply.actionTaken = false;
-      sendSse(res, { type: 'error', reply, detail: streamError?.name === 'AbortError' ? 'timeout' : String(streamError?.message || streamError), readOnly: true, actionTaken: false });
+      sendSse(res, { type: 'error', reply, detail: streamError?.name === 'AbortError' ? 'timeout' : 'connection_failed', readOnly: true, actionTaken: false });
     }
     audit(user, '发送 OPS Agent 流式消息', message.id, reply.state === 'unavailable' ? 'Agent 不可用，已记录' : '已发送', null, message);
     finishIdempotent(idem, ok({ message, reply }, requestId));
     sendSse(res, { type: 'end', reply });
-    res.end();
+    res.removeListener('close', onClientClose);
+    if (!res.destroyed && !res.writableEnded) res.end();
     return;
   }
   const get = (pattern, fn, roles = ['admin', 'risk']) => { const p = route('GET', pattern, path); if (!p || req.method !== 'GET') return null; requireRole(user, roles); return fn(p, q); };

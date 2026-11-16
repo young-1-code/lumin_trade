@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 import unittest
 from datetime import datetime, timezone
 
@@ -63,7 +64,7 @@ class TestOpsMonitorAgent(unittest.TestCase):
         class Mysql:
             def execute(self, sql, args):
                 self.called = (sql, args)
-                return [{"lag_ms": 12}]
+                return [{"lag_ms": 12, "password": "secret", "message": "token=abc123"}]
 
         class Logs:
             def search(self, _request):
@@ -74,14 +75,49 @@ class TestOpsMonitorAgent(unittest.TestCase):
             client = ReadOnlyQueryClient(mysql=mysql, redis={"keyPrefixes": ["lumin:"]}, logs=logs)
             result = await client.query_mysql("order_freshness", {"from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
             self.assertEqual(result["rows"][0]["lag_ms"], 12)
+            self.assertEqual(result["rows"][0]["password"], "[REDACTED]")
+            self.assertEqual(result["rows"][0]["message"], "token=[REDACTED]")
             self.assertIn("monitor_order_freshness", mysql.called[0])
             with self.assertRaises(RuntimeError):
                 await client.query_mysql("unknown", {"from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
             with self.assertRaises(RuntimeError):
                 await client.read_redis("SET", "lumin:x")
+            with self.assertRaises(RuntimeError):
+                await client.read_redis("GET", "lumin:x", ["x" * 513])
             output = await client.search_logs({"service": "gateway", "from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
             self.assertEqual(output["rows"][0]["password"], "[REDACTED]")
             self.assertEqual(output["rows"][0]["message"], "token=[REDACTED]")
+
+        asyncio.run(check())
+
+    def test_query_status_errors_are_bounded_and_redacted(self):
+        class Mysql:
+            def execute(self, _sql, _args):
+                raise RuntimeError("password=super-secret " + "x" * 1000)
+
+        async def check():
+            client = ReadOnlyQueryClient(mysql=Mysql())
+            with self.assertRaises(RuntimeError):
+                await client.query_mysql("order_freshness", {"from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
+            status = client.source_status()["mysql"]
+            self.assertLessEqual(len(status["error"]), 240)
+            self.assertNotIn("super-secret", status["error"])
+
+        asyncio.run(check())
+
+    def test_sync_query_adapter_timeout_does_not_block_event_loop(self):
+        class SlowMysql:
+            def execute(self, _sql, _args):
+                time.sleep(0.08)
+                return [{"lag_ms": 1}]
+
+        async def check():
+            client = ReadOnlyQueryClient(mysql=SlowMysql(), timeout_seconds=0.01)
+            started = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                await client.query_mysql("order_freshness", {"from": "2026-11-14T01:00:00Z", "to": "2026-11-14T01:01:00Z"})
+            self.assertLess(time.monotonic() - started, 0.06)
+            self.assertFalse(client.source_status()["mysql"]["available"])
 
         asyncio.run(check())
 
@@ -180,7 +216,7 @@ class TestOpsMonitorAgent(unittest.TestCase):
         async def check_rules():
             agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[])
             result = await agent.debug_chat("检查当前 Agent 是否健康")
-            self.assertEqual(result["mode"], "rules-only")
+            self.assertEqual(result["mode"], "rules-fast")
             self.assertTrue(result["readOnly"])
             self.assertFalse(result["actionTaken"])
             self.assertIn("只读查询", result["text"])
@@ -208,10 +244,26 @@ class TestOpsMonitorAgent(unittest.TestCase):
 
         async def check():
             agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[], diagnosis_provider=Provider())
-            events = [event async for event in agent.debug_chat_stream("报告当前状态")]
+            events = [event async for event in agent.debug_chat_stream("解释当前状态异常原因")]
             self.assertEqual([event["type"] for event in events], ["delta", "delta", "done"])
             self.assertEqual("".join(event.get("text", "") for event in events), "当前状态 正常当前状态 正常")
             self.assertFalse(events[-1]["actionTaken"])
             self.assertTrue(events[-1]["readOnly"])
+
+        asyncio.run(check())
+
+    def test_health_debug_uses_local_fast_path_before_llm(self):
+        calls = []
+
+        async def provider(_context):
+            calls.append(True)
+            return {"summary": "外部模型不应被调用"}
+
+        async def check():
+            agent = OpsMonitorAgent(repository=InMemoryOpsRepository(), checks=[], diagnosis_provider=provider)
+            result = await agent.debug_chat("报告当前 Agent 状态和数据源状态")
+            self.assertEqual(result["mode"], "rules-fast")
+            self.assertFalse(calls)
+            self.assertIn("Agent 状态", result["text"])
 
         asyncio.run(check())

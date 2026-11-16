@@ -12,6 +12,10 @@ PYTHONPATH=. python -m ops_monitor_agent.server
 
 服务端点包括 `/healthz`、`/readyz`、`/metrics`，以及带 `x-ops-agent-token` 的 `/internal/ops/incidents`、`/internal/ops/check-runs`、Incident 时间线/诊断、只读查询和 `/internal/ops/debug/chat` 调试对话接口。管理端流式交互使用 `/internal/ops/debug/chat/stream`，通过 SSE 增量返回诊断文本。调试接口只接收问题并返回健康/诊断信息，不创建 Incident、不执行动作。`POST /internal/ops/incidents/:id/ack` 与 `resolve` 只修改监控状态，要求 `Idempotency-Key`；组件没有下单、撤单、重启、急停、配置发布、Shell 或任意 SQL/Redis 命令接口。
 
+状态、健康度和数据源概览问题会走本地快速路径，不等待外部模型；原因分析、Incident 诊断等问题才调用诊断 Provider。同步数据源适配器会在线程池中执行并受超时控制，避免阻塞交易日巡检和 SSE 输出。
+
+查询返回值、模型输入输出和异常状态都会递归脱敏并限制长度；数据源适配器的并发状态和内存仓储由锁保护，适合 Agent 巡检线程与管理端查询并行运行。
+
 `create_default_agent(query=...)` 会通过只读查询客户端建立默认观察桥；业务字段不一致时可注入 `observe(check, context)`，返回 `metrics`、`source_status` 和证据引用。AI 诊断通过可选 `diagnosis_provider` 注入，模型不可用时规则检查仍会继续。
 
 启用 OpenAI 兼容诊断 Provider 时设置 `OPS_AGENT_ENABLE_AI=true`，并提供 `ANTHROPIC_BASE_URL`、`ANTHROPIC_MODEL`、`ANTHROPIC_AUTH_TOKEN`。Provider 调用固定的 `/v1/chat/completions`、使用 Bearer 鉴权，并强制 `action_taken=false`。流式诊断默认等待上限为 8 秒，可通过 `OPS_AGENT_LLM_TIMEOUT_SECONDS` 调整；`OPS_AGENT_LLM_MAX_TOKENS` 默认 300。

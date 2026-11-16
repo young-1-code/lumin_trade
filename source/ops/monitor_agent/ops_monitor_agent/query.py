@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import re
+from threading import RLock
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
@@ -138,9 +139,18 @@ def redact(value: Any) -> Any:
     return value
 
 
+def safe_error(value: Any, limit: int = 240) -> str:
+    """Return bounded diagnostic text without credentials or long SQL payloads."""
+    text = str(value or "").replace("\x00", " ").strip()
+    return str(redact(text))[:limit] or "query_failed"
+
+
 async def _call_with_timeout(operation: Callable[[], Any | Awaitable[Any]], timeout: float) -> Any:
     async def invoke() -> Any:
-        result = operation()
+        # Adapters are allowed to expose synchronous clients (most MySQL and
+        # Redis drivers do). Run those calls off the event loop so a slow
+        # socket cannot block the scheduler or an SSE debug response.
+        result = await asyncio.to_thread(operation)
         return await result if inspect.isawaitable(result) else result
     return await asyncio.wait_for(invoke(), timeout=max(0.001, timeout))
 
@@ -160,6 +170,7 @@ class ReadOnlyQueryClient:
         self.mysql_templates = dict(mysql_templates or DEFAULT_MYSQL_TEMPLATES)
         self.max_rows = max(1, int(max_rows))
         self.timeout_seconds = max(0.001, float(timeout_seconds))
+        self._status_lock = RLock()
         self._status: dict[str, dict[str, Any]] = {
             name: {"source": name, "available": bool(source), "stale": not bool(source), "observedAt": None,
                    "latencyMs": None, "error": None if source else "not_configured"}
@@ -168,9 +179,10 @@ class ReadOnlyQueryClient:
 
     def _set_status(self, name: str, available: bool, started: float, **details: Any) -> None:
         import time
-        self._status[name] = {"source": name, "available": available, "stale": not available,
-                              "observedAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-                              "latencyMs": int((time.monotonic() - started) * 1000), **details}
+        with self._status_lock:
+            self._status[name] = {"source": name, "available": available, "stale": not available,
+                                  "observedAt": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+                                  "latencyMs": int((time.monotonic() - started) * 1000), **details}
 
     async def query_mysql(self, template_id: str, query: dict[str, Any] | None = None) -> dict[str, Any]:
         import time
@@ -193,10 +205,10 @@ class ReadOnlyQueryClient:
                 raise TypeError("mysql source must expose execute or query")
             rows, truncated = _normalize_rows(await _call_with_timeout(operation, self.timeout_seconds), self.max_rows)
             self._set_status("mysql", True, started, rows=len(rows))
-            return {"template": template_id, "version": built.get("version", "v1"), "rows": rows,
+            return {"template": template_id, "version": built.get("version", "v1"), "rows": [redact(row) for row in rows],
                     "truncated": truncated, "durationMs": int((time.monotonic() - started) * 1000)}
         except Exception as exc:
-            self._set_status("mysql", False, started, error=str(exc))
+            self._set_status("mysql", False, started, error=safe_error(exc))
             raise
 
     async def read_redis(self, command: str, key: str, args: list[Any] | None = None) -> Any:
@@ -207,6 +219,8 @@ class ReadOnlyQueryClient:
         if not isinstance(key, str) or not key:
             raise TypeError("redis key is required")
         args = list(args or [])
+        if len(args) > 16 or any(len(str(item)) > 512 for item in args):
+            raise RuntimeError("redis arguments are too large")
         if isinstance(self.redis_source, dict):
             prefixes = list(self.redis_source.get("keyPrefixes") or self.redis_source.get("key_prefixes") or [])
         else:
@@ -245,7 +259,7 @@ class ReadOnlyQueryClient:
             self._set_status("redis", True, started)
             return redact(value)
         except Exception as exc:
-            self._set_status("redis", False, started, error=str(exc))
+            self._set_status("redis", False, started, error=safe_error(exc))
             raise
 
     async def search_logs(self, query: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -254,7 +268,8 @@ class ReadOnlyQueryClient:
             raise RuntimeError("log backup source is not configured")
         query = dict(query or {})
         window = _utc_window(query, min(500, self.max_rows))
-        if not isinstance(query.get("service"), str) or not query["service"]:
+        if (not isinstance(query.get("service"), str)
+                or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", query["service"])):
             raise TypeError("log query requires service")
         request = {**query, **window, "limit": window["limit"]}
         started = time.monotonic()
@@ -272,11 +287,12 @@ class ReadOnlyQueryClient:
             return {"rows": [redact(row) for row in rows], "truncated": truncated,
                     "durationMs": int((time.monotonic() - started) * 1000)}
         except Exception as exc:
-            self._set_status("logs", False, started, error=str(exc))
+            self._set_status("logs", False, started, error=safe_error(exc))
             raise
 
     def source_status(self) -> dict[str, dict[str, Any]]:
-        return {key: dict(value) for key, value in self._status.items()}
+        with self._status_lock:
+            return {key: dict(value) for key, value in self._status.items()}
 
     # JS-compatible aliases used by integration code.
     queryMySQL = query_mysql

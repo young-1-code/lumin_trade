@@ -126,9 +126,12 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
                     asyncio.run(stream_events())
                 except BrokenPipeError:
                     return
-                except Exception as exc:
+                except Exception:
                     try:
-                        self._send_sse({"type": "error", "text": "Agent 调试流暂时不可用", "detail": str(exc), "readOnly": True, "actionTaken": False})
+                        # Do not expose adapter, SQL or provider exception
+                        # details over the service boundary. They may contain
+                        # credentials or internal topology.
+                        self._send_sse({"type": "error", "text": "Agent 调试流暂时不可用", "readOnly": True, "actionTaken": False})
                     except BrokenPipeError:
                         return
                 # This endpoint has no content-length; close after the end
@@ -200,8 +203,10 @@ class AgentRequestHandler(BaseHTTPRequestHandler):
             status, body = _error(str(exc), 42204 if "Incident" in str(exc) else 40401, 404, request_id)
         except ValueError as exc:
             status, body = _error(str(exc), 42201, 422, request_id)
-        except Exception as exc:
-            status, body = _error(str(exc), 50001, 500, request_id)
+        except Exception:
+            # Keep adapter/driver details inside the agent process; SQL errors
+            # can include credentials, topology or query text.
+            status, body = _error("内部服务错误", 50001, 500, request_id)
         self._send(status, body)
 
 

@@ -11,6 +11,7 @@ from .contracts import create_check_run, create_event, iso_now
 from .incident import IncidentManager
 from .repository import InMemoryOpsRepository
 from .scheduler import TradingDayScheduler
+from .query import redact, safe_error
 
 
 async def _maybe(value: Any) -> Any:
@@ -79,7 +80,7 @@ class OpsMonitorAgent:
         except Exception as exc:
             error = exc
             result = {"state": "FAILED", "findings": [{"severity": check.get("severity", "P2"),
-                "service": check.get("service", "ops-monitor-agent"), "message": f"检查失败: {exc}",
+                "service": check.get("service", "ops-monitor-agent"), "message": f"检查失败: {safe_error(exc)}",
                 "facts": {"monitoring_degraded": True}}], "data_sources": {check.get("source", "query"): "unavailable"}}
         result = result or {}
         findings = result.get("findings") if isinstance(result, dict) else result if isinstance(result, list) else []
@@ -90,13 +91,13 @@ class OpsMonitorAgent:
         if supplied_run:
             run_input = {**supplied_run, "check_id": supplied_run.get("check_id", check_id),
                          "started_at": supplied_run.get("started_at", started), "finished_at": supplied_run.get("finished_at", finished),
-                         "error": supplied_run.get("error") or (str(error) if error else None)}
+                         "error": supplied_run.get("error") or (safe_error(error) if error else None)}
         else:
             state = "FAILED" if error else (result.get("state") or ("FAILED" if findings else "PASSED"))
             run_input = {"check_id": check_id, "state": state, "result": result.get("result") or ("violations" if findings else "ok"),
                          "started_at": started, "finished_at": finished,
                          "duration_ms": max(0, _parse_millis(finished) - _parse_millis(started)),
-                         "error": str(error) if error else None,
+                         "error": safe_error(error) if error else None,
                          "data_sources": result.get("data_sources") or result.get("dataSources") or {}}
         run = create_check_run(run_input)
         self.repository.save_check_run(run)
@@ -121,7 +122,7 @@ class OpsMonitorAgent:
         self.last_check_at = finished
         self.run_count += 1
         self.status = "READY"
-        self.last_error = str(error) if error else None
+        self.last_error = safe_error(error) if error else None
         return run
 
     async def try_diagnose(self, incident: dict[str, Any], event: dict[str, Any]) -> dict[str, Any] | None:
@@ -136,7 +137,7 @@ class OpsMonitorAgent:
             self._enqueue("diagnosis", diagnosis, f"diagnosis:{diagnosis['diagnosis_id']}:v{diagnosis['version']}")
             return diagnosis
         except Exception as exc:
-            self.last_error = f"diagnosis: {exc}"
+            self.last_error = f"diagnosis: {safe_error(exc)}"
             return None
 
     async def debug_chat(self, message: str, context: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -153,6 +154,8 @@ class OpsMonitorAgent:
         if len(prompt) > 4000:
             raise ValueError("消息长度不能超过 4000 个字符")
         context = self._debug_provider_context(prompt, context)
+        if self._is_fast_health_prompt(prompt):
+            return self._health_debug_result(prompt, context.get("health"))
         if self.diagnosis_provider:
             try:
                 output = await _maybe(self.diagnosis_provider({
@@ -164,12 +167,12 @@ class OpsMonitorAgent:
                     "query": self.query,
                 }))
             except Exception as exc:
-                self.last_error = f"debug_chat: {exc}"
+                self.last_error = f"debug_chat: {safe_error(exc)}"
                 return {"text": "Agent 已收到消息，但当前诊断模型不可用；规则监控仍会继续，未执行任何动作。", "state": "degraded", "mode": "llm", "readOnly": True, "actionTaken": False}
             output = output if isinstance(output, dict) else {"summary": str(output)}
             # Keep the complete diagnosis useful for the console while making
             # the no-action contract explicit even if a provider ignores it.
-            diagnosis = {**output, "action_taken": False, "actionTaken": False}
+            diagnosis = redact({**output, "action_taken": False, "actionTaken": False})
             return {
                 "text": str(diagnosis.get("summary") or diagnosis.get("text") or "Agent 未返回诊断内容"),
                 "state": "acknowledged",
@@ -196,12 +199,39 @@ class OpsMonitorAgent:
         health_snapshot = {
             "state": health.get("state"),
             "runCount": health.get("runCount", 0),
+            "lastCheckAt": health.get("lastCheckAt"),
             "sources": {
                 name: {key: source.get(key) for key in ("available", "stale", "latencyMs")}
                 for name, source in (health.get("sources") or {}).items()
+                if isinstance(source, dict)
             },
         }
         return {**dict(context or {}), "health": health_snapshot, "message": prompt}
+
+    @staticmethod
+    def _is_fast_health_prompt(prompt: str) -> bool:
+        text = str(prompt or "").lower()
+        health_words = ("agent", "健康", "数据源", "ready", "health", "status", "healthcheck")
+        analysis_words = ("原因", "为什么", "解释", "诊断", "分析", "hypothes", "建议检查", "异常", "问题", "incident")
+        return any(word in text for word in health_words) and not any(word in text for word in analysis_words)
+
+    def _health_debug_result(self, prompt: str, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+        health = snapshot or self._debug_provider_context(prompt).get("health") or {}
+        sources = health.get("sources") or {}
+        source_text = "、".join(
+            f"{name}:{'可用' if item.get('available') else '不可用'}"
+            for name, item in sources.items() if isinstance(item, dict)
+        ) or "未配置数据源"
+        last_check = health.get("lastCheckAt") or "暂无"
+        text = f"Agent 状态：{health.get('state', 'UNKNOWN')}；已运行检查 {health.get('runCount', 0)} 次；最近检查：{last_check}；数据源：{source_text}。当前为只读监控（只读查询），不会执行交易或基础设施动作。"
+        return {
+            "text": text,
+            "state": "acknowledged",
+            "mode": "rules-fast",
+            "readOnly": True,
+            "actionTaken": False,
+            "health": {"state": health.get("state"), "runCount": health.get("runCount", 0), "lastCheckAt": last_check, "sources": sources},
+        }
 
     async def debug_chat_stream(self, message: str, context: dict[str, Any] | None = None):
         """Yield read-only diagnosis events for the admin SSE endpoint."""
@@ -211,6 +241,13 @@ class OpsMonitorAgent:
         if len(prompt) > 4000:
             raise ValueError("消息长度不能超过 4000 个字符")
         provider_context = self._debug_provider_context(prompt, context)
+        if self._is_fast_health_prompt(prompt):
+            result = self._health_debug_result(prompt, provider_context.get("health"))
+            text = result["text"]
+            for index in range(0, len(text), 72):
+                yield {"type": "delta", "text": text[index:index + 72], "readOnly": True, "actionTaken": False}
+            yield {"type": "done", **result, "type": "done"}
+            return
         if self.diagnosis_provider and callable(getattr(self.diagnosis_provider, "stream", None)):
             provider_input = {
                 "debug": True,
@@ -222,14 +259,14 @@ class OpsMonitorAgent:
             }
             async for event in self.diagnosis_provider.stream(provider_input):
                 if event.get("type") == "done":
-                    diagnosis = dict(event.get("diagnosis") or {})
+                    diagnosis = redact(dict(event.get("diagnosis") or {}))
                     diagnosis["action_taken"] = False
                     yield {"type": "done", "text": str(diagnosis.get("summary") or event.get("text") or "Agent 未返回诊断内容"), "modelName": diagnosis.get("model_name") or diagnosis.get("modelName"), "readOnly": True, "actionTaken": False, "diagnosis": diagnosis}
                 elif event.get("type") == "error":
-                    self.last_error = f"debug_chat: {event.get('message')}"
+                    self.last_error = f"debug_chat: {safe_error(event.get('message'))}"
                     yield {"type": "error", "text": "Agent 已收到消息，但当前诊断模型不可用；规则监控仍会继续，未执行任何动作。", "readOnly": True, "actionTaken": False}
                 else:
-                    yield {"type": "delta", "text": str(event.get("text") or ""), "readOnly": True, "actionTaken": False}
+                    yield {"type": "delta", "text": str(redact(event.get("text") or "")), "readOnly": True, "actionTaken": False}
             return
         result = await self.debug_chat(prompt, context)
         yield {"type": "delta", "text": result.get("text", ""), "readOnly": True, "actionTaken": False}
@@ -264,7 +301,7 @@ class OpsMonitorAgent:
                 if now >= heartbeat_at:
                     await self.heartbeat(); heartbeat_at = now + 15
             except Exception as exc:
-                self.last_error = str(exc); self.status = "ERROR"
+                self.last_error = safe_error(exc); self.status = "ERROR"
             await asyncio.sleep(1)
 
     def start(self) -> None:

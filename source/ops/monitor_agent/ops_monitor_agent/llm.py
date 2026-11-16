@@ -16,6 +16,8 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from .query import redact
+
 
 def _json_content(value: Any) -> str:
     if isinstance(value, str):
@@ -64,11 +66,11 @@ class OpenAICompatibleDiagnosisProvider:
             raise RuntimeError("LLM diagnosis provider is not configured")
         incident = context.get("incident") or {}
         event = context.get("event") or {}
-        evidence = {
+        evidence = redact({
             "chat_message": str(context.get("chat_message") or "")[:4000],
             "incident": {key: incident.get(key) for key in ("incident_id", "service", "severity", "summary", "status")},
             "event": {key: event.get(key) for key in ("event_id", "check_id", "service", "severity", "event_type", "message", "facts", "evidence_refs")},
-        }
+        })
         debug = bool(context.get("debug"))
         body = {
             "model": self.model,
@@ -98,7 +100,7 @@ class OpenAICompatibleDiagnosisProvider:
             text = payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("LLM provider response has no chat completion") from exc
-        diagnosis = _parse_json_object(text)
+        diagnosis = redact(_parse_json_object(text))
         diagnosis["action_taken"] = False
         diagnosis.setdefault("impact", [])
         diagnosis.setdefault("hypotheses", [])
@@ -118,11 +120,11 @@ class OpenAICompatibleDiagnosisProvider:
             raise RuntimeError("LLM diagnosis provider is not configured")
         incident = context.get("incident") or {}
         event = context.get("event") or {}
-        evidence = {
+        evidence = redact({
             "chat_message": str(context.get("chat_message") or "")[:4000],
             "incident": {key: incident.get(key) for key in ("incident_id", "service", "severity", "summary", "status")},
             "event": {key: event.get(key) for key in ("event_id", "check_id", "service", "severity", "event_type", "message", "facts", "evidence_refs")},
-        }
+        })
         body = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -176,7 +178,7 @@ class OpenAICompatibleDiagnosisProvider:
             raise RuntimeError(f"LLM provider returned HTTP {exc.code}") from exc
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             raise RuntimeError(f"LLM provider request failed: {type(exc).__name__}") from exc
-        diagnosis = _parse_json_object("".join(pieces))
+        diagnosis = redact(_parse_json_object("".join(pieces)))
         diagnosis["action_taken"] = False
         diagnosis.setdefault("impact", [])
         diagnosis.setdefault("hypotheses", [])

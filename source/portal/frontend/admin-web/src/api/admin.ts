@@ -104,6 +104,7 @@ async function streamRequest(path: string, body: unknown, onEvent: (event: OpsSt
     throw Object.assign(new Error(payload.message || `管理端请求失败 (${response.status})`), { status: response.status, code: payload.code }) as AdminApiError;
   }
   const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = '';
+  let terminal = false;
   const consume = (chunk: string) => {
     buffer += chunk;
     let boundary;
@@ -111,7 +112,10 @@ async function streamRequest(path: string, body: unknown, onEvent: (event: OpsSt
       const frame = buffer.slice(0, boundary); buffer = buffer.slice(boundary + 2);
       const line = frame.split('\n').find((item) => item.startsWith('data:'));
       if (!line) continue;
-      try { onEvent(JSON.parse(line.slice(5).trim()) as OpsStreamEvent); } catch { /* ignore malformed frames */ }
+      let event: OpsStreamEvent;
+      try { event = JSON.parse(line.slice(5).trim()) as OpsStreamEvent; } catch { continue; }
+      if (event.type === 'end' || event.type === 'error') terminal = true;
+      onEvent(event);
     }
   };
   while (true) {
@@ -120,6 +124,7 @@ async function streamRequest(path: string, body: unknown, onEvent: (event: OpsSt
     consume(decoder.decode(value, { stream: true }));
   }
   consume(decoder.decode());
+  if (!terminal) throw Object.assign(new Error('流式连接提前结束'), { status: 502 }) as AdminApiError;
 }
 
 function toQuery(values: Record<string, string | undefined>): string {
