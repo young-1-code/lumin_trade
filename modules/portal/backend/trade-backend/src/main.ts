@@ -7,6 +7,7 @@ import { PushGateway } from './push/gateway.js';
 import { registerPush } from './push/server.js';
 import { MarketReplay } from './replay/marketReplay.js';
 import { MARKET_REPLAY_DATA } from './replay/marketReplayData.js';
+import { TradeGatewayGrpcClient, type TradeGatewayClient } from './gateway/tradeGatewayGrpc.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
@@ -15,6 +16,8 @@ export interface AppOptions {
   marketReplay?: boolean;
   /** 覆盖行情推送间隔，单位毫秒。 */
   marketReplayIntervalMs?: number;
+  /** 测试或嵌入场景注入写路径客户端；未设置时读取 TRADE_GATEWAY_GRPC_ADDR。 */
+  tradeGateway?: TradeGatewayClient;
 }
 
 function positiveInterval(value: number | undefined, fallback: number): number {
@@ -51,8 +54,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   }, { replay });
   const auth = new AuthService();
   const idempotency = new IdempotencyStore();
+  const tradeGateway = options.tradeGateway ?? (
+    process.env.TRADE_GATEWAY_GRPC_ADDR
+      ? new TradeGatewayGrpcClient(process.env.TRADE_GATEWAY_GRPC_ADDR)
+      : undefined
+  );
 
-  registerRoutes(app, { ledger, auth, idempotency });
+  registerRoutes(app, { ledger, auth, idempotency, gateway: tradeGateway });
   await registerPush(app, {
     ledger,
     auth,

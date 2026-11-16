@@ -1,13 +1,15 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { bearerToken, type AuthService } from '../auth/authService.js';
 import type { Ledger } from '../domain/ledger.js';
-import { ApiError, type ParentAction, type ParentStatus, type T0Action } from '../domain/types.js';
+import { ApiError, type ParentAction, type ParentStatus, type PlaceOrderRequest, type T0Action } from '../domain/types.js';
 import type { IdempotencyStore } from './idempotency.js';
+import type { TradeGatewayClient } from '../gateway/tradeGatewayGrpc.js';
 
 interface Deps {
   ledger: Ledger;
   auth: AuthService;
   idempotency: IdempotencyStore;
+  gateway?: TradeGatewayClient;
 }
 
 function sendError(reply: FastifyReply, caught: unknown): void {
@@ -102,23 +104,37 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/v1/orders', (request, reply) => {
+  app.post('/api/v1/orders', async (request, reply) => {
     try {
       const session = guard(request);
       if (replay(idempotency, request, reply)) {
         return;
       }
-      const order = ledger.placeOrder(request.body as never, session.name);
+      const input = request.body as PlaceOrderRequest;
+      const keyHeader = request.headers['idempotency-key'];
+      const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+        ? keyHeader
+        : `http-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const order = deps.gateway
+        ? ledger.ingestGatewayOrder(await deps.gateway.placeOrder(input, gatewayKey, session.name), session.name)
+        : ledger.placeOrder(input, session.name);
       void reply.status(200).send(remember(idempotency, request, order));
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.delete('/api/v1/orders/:orderId', (request, reply) => {
+  app.delete('/api/v1/orders/:orderId', async (request, reply) => {
     try {
       const session = guard(request);
       const { orderId } = request.params as { orderId: string };
+      if (deps.gateway) {
+        const keyHeader = request.headers['idempotency-key'];
+        const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+          ? keyHeader
+          : `cancel-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        await deps.gateway.cancelOrder(orderId, gatewayKey, session.name);
+      }
       ledger.cancelOrder(orderId, session.name);
       ok(reply, null);
     } catch (caught) {

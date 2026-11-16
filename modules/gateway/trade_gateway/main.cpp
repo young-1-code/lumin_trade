@@ -27,6 +27,15 @@
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/topics.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
+#ifdef LUMIN_GATEWAY_HAS_GRPC
+#include <grpcpp/grpcpp.h>
+
+#include <memory>
+
+#include "gateway/trade_gateway/grpc_service.h"
+#include "trade_gateway/adapter/adapter.hpp"
+#include "trade_gateway/core/core.hpp"
+#endif
 
 namespace {
 
@@ -48,12 +57,12 @@ void print_help()
         "lumin-trade-gw: trade_gateway 骨架(双进程拆分)\n"
         "  subscribe: %s, %s\n"
         "  publish:   %s, %s\n"
-        "  usage:     lumin-trade-gw [--help|--self-check] [--topic-suffix SUFFIX] [--demo]\n"
+        "  usage:     lumin-trade-gw [--help|--self-check] [--topic-suffix SUFFIX] [--demo] [--grpc-addr HOST:PORT]\n"
         "  defaults:  heartbeat=1000ms silence=3000ms push_timeout=200ms retry=100ms\n",
         lumin::gw::kTopicEngEvt, lumin::gw::kTopicMdSnapshot, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout);
 }
 
-int run_default(const std::string& topic_suffix = {}, bool demo = false)
+int run_default(const std::string& topic_suffix = {}, bool demo = false, const std::string& grpc_addr = {})
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
@@ -78,6 +87,33 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false)
         log_line("trade-gateway", "demo order injected");
     }
 
+#ifdef LUMIN_GATEWAY_HAS_GRPC
+    std::shared_ptr<lumin::trade_gateway::MockAdapter> grpc_adapter;
+    std::unique_ptr<lumin::trade_gateway::GatewayCore> grpc_core;
+    std::unique_ptr<lumin::gw::TradeGatewayGrpcService> grpc_service;
+    std::unique_ptr<grpc::Server> grpc_server;
+    if (!grpc_addr.empty()) {
+        grpc_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
+        grpc_core = std::make_unique<lumin::trade_gateway::GatewayCore>(grpc_adapter);
+        grpc_core->start();
+        grpc_service = std::make_unique<lumin::gw::TradeGatewayGrpcService>(*grpc_core);
+        grpc::ServerBuilder builder;
+        builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
+        builder.RegisterService(grpc_service.get());
+        grpc_server = builder.BuildAndStart();
+        if (!grpc_server) {
+            log_line("trade-gateway", "gRPC server failed to bind: " + grpc_addr);
+            return 1;
+        }
+        log_line("trade-gateway", "gRPC write ingress ready at " + grpc_addr);
+    }
+#else
+    if (!grpc_addr.empty()) {
+        log_line("trade-gateway", "gRPC support is not compiled into this build");
+        return 2;
+    }
+#endif
+
     while (!g_stop.load(std::memory_order_relaxed)) {
         const int step_result = app.step(get_ns_monotonic());
         if (step_result != 0) {
@@ -90,6 +126,10 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false)
                                   " engine_messages=" + std::to_string(app.engine_msg_count()) +
                                   " demo_orders=" + std::to_string(app.demo_order_count()) +
                                   " demo_reports=" + std::to_string(app.demo_report_count()));
+#ifdef LUMIN_GATEWAY_HAS_GRPC
+    if (grpc_server) grpc_server->Shutdown();
+    if (grpc_core) grpc_core->stop();
+#endif
     return 0;
 }
 
@@ -150,11 +190,14 @@ int main(int argc, char** argv)
     }
     std::string topic_suffix;
     bool demo = false;
+    std::string grpc_addr;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--topic-suffix") == 0 && i + 1 < argc) {
             topic_suffix = argv[++i];
         } else if (std::strcmp(argv[i], "--demo") == 0) {
             demo = true;
+        } else if (std::strcmp(argv[i], "--grpc-addr") == 0 && i + 1 < argc) {
+            grpc_addr = argv[++i];
         } else {
             std::fprintf(stderr, "unknown argument: %s\n", argv[i]);
             print_help();
@@ -164,5 +207,5 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    return run_default(topic_suffix, demo);
+    return run_default(topic_suffix, demo, grpc_addr);
 }

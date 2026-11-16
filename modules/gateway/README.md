@@ -32,6 +32,18 @@ modules/gateway/
 └── tests/                  # 通道平面/两个 App/e2e/业务内核回归
 ```
 
+当 CMake 找到 gRPC C++ 运行时和 `grpc_cpp_plugin` 时，`lumin-trade-gw`
+会编译交易 BFF 写入服务。启动时增加 `--grpc-addr HOST:PORT`，提供
+`OrderService.PlaceOrder/CancelOrder/CancelBatch`；当前服务使用 MockAdapter
+完成普通限价单的 ACK，便于先跑通 Web → BFF → 网关链路。
+
+macOS 可先安装 `brew install grpc protobuf`，再重新配置构建目录：
+
+```bash
+cmake -S modules/gateway -B /tmp/lumin_gateway_grpc_build
+cmake --build /tmp/lumin_gateway_grpc_build -j2
+```
+
 行情与信号网关位于同级目录 `modules/market_data`，由独立的
 `lumin-market-data` 进程负责发布 `lumin.md.snapshot` 和
 `lumin.md.signal`。它先支持 AkShare 生成的离线 CSV/JSONL 回放，后续再把

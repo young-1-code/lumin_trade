@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+package lumin.trading.v1;
+
+// The write-side MVP contract between trade-backend and trade_gateway.
+// Query and report-stream RPCs remain reserved for the query_gateway phase.
+service OrderService {
+  rpc PlaceOrder(PlaceOrderReq) returns (PlaceOrderRsp);
+  rpc CancelOrder(CancelReq) returns (CancelRsp);
+  rpc CancelBatch(CancelBatchReq) returns (CancelRsp);
+}
+
+service ParentOrderService {
+  rpc CreateParent(CreateParentReq) returns (CreateParentRsp);
+  rpc Action(ParentActionReq) returns (ActionRsp);
+}
+
+enum Side {
+  SIDE_UNSPECIFIED = 0;
+  BUY = 1;
+  SELL = 2;
+}
+
+message PlaceOrderReq {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 account_id = 3;
+  string symbol = 4;
+  Side side = 5;
+  int64 price_e4 = 6;
+  int64 quantity = 7;
+  string order_type = 8;
+  string biz_type = 9;
+  string actor = 10;
+}
+
+message PlaceOrderRsp {
+  bool accepted = 1;
+  uint64 cl_ord_id = 2;
+  string status = 3;
+  uint32 error_code = 4;
+  string error_message = 5;
+  int64 created_at_ms = 6;
+  int64 filled_qty = 7;
+  int64 avg_price_e4 = 8;
+}
+
+message CancelReq {
+  uint64 cl_ord_id = 1;
+  string idempotency_key = 2;
+  string actor = 3;
+}
+
+message CancelBatchReq {
+  repeated uint64 cl_ord_ids = 1;
+  string idempotency_key = 2;
+  string actor = 3;
+}
+
+message CancelRsp {
+  bool accepted = 1;
+  uint32 cancelled = 2;
+  uint32 error_code = 3;
+  string error_message = 4;
+}
+
+message CreateParentReq {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 account_id = 3;
+  string symbol = 4;
+  Side side = 5;
+  int64 target_qty = 6;
+  string algo = 7;
+  int64 time_start_ns = 8;
+  int64 time_end_ns = 9;
+  int64 price_limit_e4 = 10;
+  string actor = 11;
+}
+
+message CreateParentRsp {
+  bool accepted = 1;
+  uint64 parent_id = 2;
+  uint32 error_code = 3;
+  string error_message = 4;
+}
+
+message ParentActionReq {
+  uint64 parent_id = 1;
+  string action = 2;
+  int64 remaining_qty = 3;
+  int64 price_limit_e4 = 4;
+  string idempotency_key = 5;
+  string actor = 6;
+}
+
+message ActionRsp {
+  bool accepted = 1;
+  uint32 error_code = 2;
+  string error_message = 3;
+}

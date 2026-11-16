@@ -6,7 +6,10 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
 
 - 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/portal/web交易终端设计.md`。
 - 鉴权、幂等、推送扇出与聚合在本服务完成。
-- 下单、撤单、母单与 T0 实例目前由内存账本 `src/domain/ledger.ts` 承接。它的方法签名就是将来替换成交易核心 gRPC 适配器的边界，账本发出的领域事件由推送网关按 topic 下发。
+- 下单和撤单可通过 `TRADE_GATEWAY_GRPC_ADDR=127.0.0.1:50051` 接入
+  `trade_gateway` 的 gRPC 写路径；未配置时继续使用内存账本，便于前端离线开发。
+  母单与 T0 实例仍由内存账本承接，后续再接对应 RPC。网关返回的订单会先写入
+  BFF 只读镜像，并由推送网关按 topic 下发。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
 
 ## 运行
@@ -22,6 +25,9 @@ pnpm typecheck  # tsc --noEmit
 ```
 
 端口与地址用 `PORT`、`HOST` 覆盖。
+
+`TRADE_GATEWAY_GRPC_ADDR` 使用明文 HTTP/2 gRPC 地址，例如
+`127.0.0.1:50051`；当前是 MVP 写路径，支持普通限价单、撤单和批量撤单。
 
 ## 本地行情回放
 

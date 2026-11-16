@@ -354,6 +354,16 @@ export class Ledger {
     return { ...order };
   }
 
+  /** Store the authoritative order returned by trade_gateway's write RPC. */
+  ingestGatewayOrder(order: Order, actor: string): Order {
+    const existing = this.orders.find((item) => item.orderId === order.orderId);
+    if (existing) return { ...existing };
+    this.orders = [order, ...this.orders];
+    this.emit(`orders:${order.acctId}`, order.status === 'rejected' ? 'order.reject' : 'order.accept', { ...order });
+    this.record(actor, 'placeOrder', order.orderId, `${order.side} ${order.code} ${order.quantity}`);
+    return { ...order };
+  }
+
   private findOrder(orderId: string): Order {
     const order = this.orders.find((item) => item.orderId === orderId);
     if (!order) {

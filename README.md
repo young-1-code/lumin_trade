@@ -101,12 +101,12 @@ lumin_trade/
 | T0 策略 | `modules/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `modules/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `modules/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
-| 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`，内存账本模拟交易核心 |
+| 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`；可通过 `TRADE_GATEWAY_GRPC_ADDR` 转发普通订单到 trade_gateway，未配置时使用内存账本 |
 | 管理后台 | `modules/portal/frontend/admin-web` | 9991 管理端：管理账号、交易账号与资金账户、交易管理、OPS 运维监控 |
 | 管理后台服务 | `modules/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
 | 自动化运维监控 Agent | `modules/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
-尚未在本仓库实现：真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程目前已实现 TWAP/POV 的可测试版本，尚未接入真实 byte_channel、gRPC 和交易网关业务桥接。
+尚未在本仓库实现：真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade_gateway 已提供普通限价单/撤单的 gRPC MVP 写路径，真实柜台和完整母单业务桥接仍待接入。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 

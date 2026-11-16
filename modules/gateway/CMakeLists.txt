@@ -54,6 +54,46 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/redis_cache lumin_redi
 # 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。
 add_subdirectory(trade_gateway/business)
 
+# Optional gRPC write ingress. The source contract lives with the shared comm
+# schema; when the local toolchain has grpc++/protoc installed, generate the
+# C++ bindings and expose the service from lumin-trade-gw. Builds without the
+# runtime remain valid for the existing channel-only tests.
+find_package(Protobuf CONFIG QUIET)
+find_package(gRPC CONFIG QUIET)
+if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_cpp_plugin)
+    set(LUMIN_TRADING_PROTO ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm/proto/trading.proto)
+    set(LUMIN_TRADING_PROTO_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    file(MAKE_DIRECTORY ${LUMIN_TRADING_PROTO_GEN_DIR})
+    add_custom_command(
+        OUTPUT ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.pb.cc
+               ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.pb.h
+               ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.grpc.pb.cc
+               ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.grpc.pb.h
+        COMMAND protobuf::protoc
+        ARGS --proto_path=${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm/proto
+             --cpp_out=${LUMIN_TRADING_PROTO_GEN_DIR}
+             --grpc_out=${LUMIN_TRADING_PROTO_GEN_DIR}
+             --plugin=protoc-gen-grpc=$<TARGET_FILE:gRPC::grpc_cpp_plugin>
+             trading.proto
+        DEPENDS ${LUMIN_TRADING_PROTO} gRPC::grpc_cpp_plugin protobuf::protoc
+        VERBATIM)
+    add_library(lumin_gateway_grpc STATIC
+        ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.pb.cc
+        ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.grpc.pb.cc
+        trade_gateway/grpc_service.cpp)
+    target_include_directories(lumin_gateway_grpc PUBLIC
+        ${LUMIN_TRADING_PROTO_GEN_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    target_link_libraries(lumin_gateway_grpc PUBLIC
+        lumin_trade_core lumin::gw gRPC::grpc++ protobuf::libprotobuf)
+    target_compile_features(lumin_gateway_grpc PUBLIC cxx_std_17)
+    target_compile_options(lumin_gateway_grpc PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_grpc lumin_trade_core)
+    target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC=1)
+else()
+    message(STATUS "gRPC C++ runtime not found; lumin-trade-gw will build without --grpc-addr")
+endif()
+
 option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
 if(LUMIN_GATEWAY_BUILD_TESTS)
     enable_testing()

@@ -20,10 +20,13 @@ modules/comm_base/comm/
 ├─ codec/                          # §1.3 定点/标的代码/signal_id/时间戳(C++/Python 对拍)
 │  ├─ fixed_point.h  ├─ symbol.h  ├─ signal_id.h  ├─ time.h
 │  └─ lumin_codec.py               # Python 侧同源实现(测试要点 4 对拍)
+├─ proto/
+│  └─ trading.proto                # §5.2 BFF ↔ trade_gateway/query_gateway gRPC 契约
 └─ tests/                          # 契约回归 + byte_channel 进程内往返集成
 ```
 
-proto / config_schema 属 Spec §5/§6,不在本模块本期范围。
+config_schema 仍属 Spec §6；`trading.proto` 已落地写路径 MVP，C++ 网关构建
+在检测到 grpc++/protoc 时自动生成绑定。
 
 ## 构建与测试
 
