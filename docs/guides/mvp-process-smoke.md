@@ -16,9 +16,10 @@
 ./scripts/run_process_smoke.sh
 ```
 
-脚本要求 Linux，并且 `/dev/shm` 可写。`byte_channel` 的 Shared 实现把
-共享区域映射为 `/dev/shm/btchanel/*` 文件；macOS 可以运行模块单元测试
-和 Thread 模式自检，但不能用本脚本验证跨进程 Shared IPC。构建目录默认在
+脚本会为 Shared IPC 选择一个可写目录：Linux 默认使用
+`/dev/shm/btchanel`，macOS 默认使用 `${TMPDIR}/lumin_trade_shared`。
+`LUMIN_SHARED_MEMORY_PREFIX` 可显式覆盖该路径；所有进程必须继承同一个值。
+构建目录默认在
 `/tmp/lumin_process_smoke_build`，可通过 `LUMIN_PROCESS_SMOKE_BUILD_DIR`
 覆盖；行情、信号和 topic suffix 可分别用 `LUMIN_MVP_SNAPSHOTS`、
 `LUMIN_MVP_SIGNALS`、`LUMIN_MVP_TOPIC_SUFFIX` 覆盖。

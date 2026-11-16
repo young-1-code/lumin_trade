@@ -94,7 +94,7 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false)
 }
 
 // 冒烟:自建引擎/行情模拟生产者(Shared),让 subscribe_retry 立即成功。
-// 退出前 unlink 本次 pid 后缀的全部 shm,避免 /dev/shm 残留累积。
+// 退出前 unlink 本次 pid 后缀的全部 Shared 文件,避免残留累积。
 int run_self_check()
 {
     const std::string suffix = "--pid-" + std::to_string(::getpid());

@@ -47,7 +47,7 @@ namespace detail {
 // 这里按同一规则重建,避免为 unlink 去改只读依赖。
 inline std::string shared_path_for_topic(const std::string& topic)
 {
-    const std::string prefix = DEFAULT_SHARED_MEMORY_PREFIX;
+    const std::string prefix = shared_memory_prefix();
     if (prefix.empty() || topic.empty()) {
         return {};
     }

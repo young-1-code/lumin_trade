@@ -20,9 +20,10 @@ ctest --test-dir /tmp/lumin_strategy_engine_build --output-on-failure
 /tmp/lumin_strategy_engine_build/lumin-strategy-engine --self-check
 ```
 
-Linux 进程级联调使用 `--shared`：策略引擎订阅 `lumin.gw.reports` 与
+进程级联调使用 `--shared`：策略引擎订阅 `lumin.gw.reports` 与
 `lumin.md.snapshot`，并发布 `lumin.eng.evt`。可用 `--topic-suffix` 隔离
-并行回放；Shared 模式需要可写的 `/dev/shm`。
+并行回放；Shared 模式默认使用 `/dev/shm/btchanel`，也可以通过
+`LUMIN_SHARED_MEMORY_PREFIX=/tmp/lumin_trade_shared` 指定其他可写的绝对路径。
 
 ```bash
 /tmp/lumin_strategy_engine_build/lumin-strategy-engine --shared --topic-suffix --mvp-001

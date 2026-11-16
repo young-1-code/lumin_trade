@@ -78,7 +78,7 @@ int run_default()
 }
 
 // 冒烟:自建 fanout 模拟生产者(Shared),让 subscribe_retry 立即成功;
-// 退出前 unlink pid 后缀 shm,避免 /dev/shm 残留累积。
+// 退出前 unlink pid 后缀的 Shared 文件,避免残留累积。
 int run_self_check()
 {
     const std::string suffix = "--pid-" + std::to_string(::getpid());

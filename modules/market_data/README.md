@@ -64,9 +64,11 @@ ctest --test-dir /tmp/lumin_market_data_build --output-on-failure
 ```
 
 共享内存通道默认使用 `lumin.md.snapshot` / `lumin.md.signal`。联调或并行
-回放时可用 `--topic-suffix --run-001` 隔离一组通道；Linux 上应先启动行情
-网关，再启动订阅方。macOS 没有项目依赖的 `/dev/shm` 共享内存目录，使用
-`--self-check`（Thread 模式）运行离线测试。
+回放时可用 `--topic-suffix --run-001` 隔离一组通道；应先启动行情网关，再
+启动订阅方。Shared 模式默认使用 `/dev/shm/btchanel`，macOS 等系统可以
+通过 `LUMIN_SHARED_MEMORY_PREFIX=/tmp/lumin_trade_shared` 切换到可写目录；
+所有进程必须使用同一个前缀。`--self-check`（Thread 模式）仍可在不配置
+共享目录时运行离线测试。
 
 `--self-check` 使用 Thread 模式 fixture 发布并校验一条行情和一条信号，
 不需要共享内存权限或网络：

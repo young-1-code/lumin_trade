@@ -10,16 +10,23 @@ STRATEGY_BUILD="${BUILD_DIR}/strategy_engine"
 LOG_DIR="${BUILD_DIR}/logs"
 SUFFIX="${LUMIN_MVP_TOPIC_SUFFIX:---mvp-${$}}"
 
-if [[ "$(uname -s)" != "Linux" ]]; then
-  cat >&2 <<'MSG'
-lumin process smoke requires Linux Shared IPC.
-The byte_channel Shared implementation maps files under /dev/shm; macOS can
-run module unit tests, but cannot run this cross-process launcher.
-MSG
+# byte_channel maps Shared channels through regular files. Linux keeps the
+# historical /dev/shm location; macOS uses a writable temporary directory.
+# All child processes inherit the same prefix, so create/open/unlink use one
+# namespace regardless of the host platform.
+if [[ -z "${LUMIN_SHARED_MEMORY_PREFIX:-}" ]]; then
+  if [[ "$(uname -s)" == "Linux" && -d /dev/shm && -w /dev/shm ]]; then
+    export LUMIN_SHARED_MEMORY_PREFIX=/dev/shm/btchanel
+  else
+    export LUMIN_SHARED_MEMORY_PREFIX="${TMPDIR:-/tmp}/lumin_trade_shared"
+  fi
+fi
+if [[ "$LUMIN_SHARED_MEMORY_PREFIX" != /* ]]; then
+  echo "error: Shared IPC prefix must be an absolute path: $LUMIN_SHARED_MEMORY_PREFIX" >&2
   exit 2
 fi
-if [[ ! -d /dev/shm || ! -w /dev/shm ]]; then
-  echo "error: /dev/shm is missing or not writable" >&2
+if ! mkdir -p "$LUMIN_SHARED_MEMORY_PREFIX" || [[ ! -d "$LUMIN_SHARED_MEMORY_PREFIX" || ! -w "$LUMIN_SHARED_MEMORY_PREFIX" ]]; then
+  echo "error: Shared IPC prefix is missing or not writable: $LUMIN_SHARED_MEMORY_PREFIX" >&2
   exit 2
 fi
 
