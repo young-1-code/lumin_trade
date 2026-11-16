@@ -1,0 +1,244 @@
+#include "lumin/strategy_engine/process.hpp"
+
+#include <csignal>
+#include <cstring>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <unistd.h>
+
+namespace {
+lumin::strategy::StrategyProcess* g_process = nullptr;
+
+void handle_signal(int) {
+    if (g_process != nullptr) g_process->request_stop();
+}
+
+class StdinTransport final : public lumin::strategy::IProcessTransport {
+public:
+    bool poll(lumin::strategy::Input& input) override {
+        if (closed_) return false;
+        auto* buffer = std::cin.rdbuf();
+        if (buffer == nullptr) {
+            closed_ = true;
+            return false;
+        }
+        if (buffer->in_avail() <= 0) {
+            // A pipe can be probed for EOF without blocking. Interactive
+            // stdin stays non-blocking so the timer loop keeps running.
+            if (!::isatty(STDIN_FILENO)) {
+                std::string line;
+                if (!std::getline(std::cin, line)) closed_ = true;
+                else return parse(line, input);
+            }
+            return false;
+        }
+        std::string line;
+        if (!std::getline(std::cin, line)) {
+            closed_ = true;
+            return false;
+        }
+        return parse(line, input);
+    }
+
+    bool closed() const override { return closed_; }
+
+    bool publish(const lumin::strategy::Output& output) override {
+        using lumin::strategy::OutputKind;
+        switch (output.kind) {
+            case OutputKind::ChildOrder:
+                std::cout << "order " << output.child_order.parent_id << ' ' << output.child_order.client_order_id << ' '
+                          << output.child_order.qty << ' ' << output.child_order.price << '\n';
+                break;
+            case OutputKind::ChildCancel:
+                std::cout << "cancel " << output.child_cancel.parent_id << ' ' << output.child_cancel.client_order_id << ' '
+                          << static_cast<unsigned>(output.child_cancel.reason) << '\n';
+                break;
+            case OutputKind::ParentState:
+                std::cout << "state " << output.parent_state.parent_id << ' ' << static_cast<unsigned>(output.parent_state.state)
+                          << ' ' << static_cast<unsigned>(output.parent_state.term_reason) << '\n';
+                break;
+            case OutputKind::Progress:
+                std::cout << "progress " << output.progress.parent_id << ' ' << output.progress.filled_qty << ' '
+                          << output.progress.target_qty << ' ' << output.progress.progress_ppm << '\n';
+                break;
+            case OutputKind::CtrlAck:
+                std::cout << "ack " << output.ctrl_ack.ctrl_id << ' ' << output.ctrl_ack.entity_id << ' '
+                          << static_cast<unsigned>(output.ctrl_ack.accepted) << ' ' << output.ctrl_ack.err_code << '\n';
+                break;
+        }
+        std::cout.flush();
+        return true;
+    }
+
+private:
+    static bool parse(const std::string& line, lumin::strategy::Input& input) {
+        std::istringstream stream(line);
+        std::string command;
+        stream >> command;
+        if (command == "create") {
+            uint64_t id = 0;
+            uint32_t acct = 0;
+            uint32_t prod = 0;
+            std::string algo;
+            std::string symbol;
+            std::string side;
+            auto& ctrl = input.entity_control;
+            int64_t qty = 0;
+            int64_t time_start_ns = 0;
+            int64_t time_end_ns = 0;
+            if (!(stream >> id >> algo >> acct >> prod >> symbol >> side >> qty >> time_start_ns >> time_end_ns)) return false;
+            ctrl = lumin::wire::EntityCtrl{};
+            ctrl.ctrl_id = ++ctrl_seq_;
+            ctrl.entity_id = id;
+            ctrl.acct_id = acct;
+            ctrl.prod_id = prod;
+            ctrl.entity = 1;
+            ctrl.action = static_cast<uint8_t>(lumin::strategy::Action::Create);
+            ctrl.algo = algo == "pov" ? 2 : 1;
+            ctrl.side = side == "sell" ? static_cast<uint8_t>(lumin::wire::Side::kSell)
+                                        : static_cast<uint8_t>(lumin::wire::Side::kBuy);
+            ctrl.total_qty = qty;
+            ctrl.time_start_ns = time_start_ns;
+            ctrl.time_end_ns = time_end_ns;
+            std::strncpy(ctrl.symbol, symbol.c_str(), sizeof(ctrl.symbol) - 1);
+            // Optional tail: interval_ms max_orders participation_ppm depth_cap_ppm.
+            int64_t interval = 30'000;
+            int64_t max_orders = 1;
+            int64_t participation = 100'000;
+            int64_t depth_cap = 300'000;
+            stream >> interval >> max_orders >> participation >> depth_cap;
+            set_param(ctrl, 1001, interval);
+            set_param(ctrl, 1002, max_orders);
+            set_param(ctrl, 1201, participation);
+            set_param(ctrl, 1202, depth_cap);
+            input.kind = lumin::strategy::InputKind::EntityControl;
+            return true;
+        }
+        if (command == "start" || command == "pause" || command == "resume" || command == "stop") {
+            uint64_t id = 0;
+            if (!(stream >> id)) return false;
+            input = lumin::strategy::Input{};
+            input.kind = lumin::strategy::InputKind::EntityControl;
+            input.entity_control.ctrl_id = ++ctrl_seq_;
+            input.entity_control.entity_id = id;
+            input.entity_control.action = static_cast<uint8_t>(action(command));
+            return true;
+        }
+        if (command == "market") {
+            auto& market = input.market;
+            std::string symbol;
+            int64_t ts_ns = 0;
+            int64_t last = 0;
+            int64_t total_volume = 0;
+            if (!(stream >> symbol >> ts_ns >> last >> total_volume)) return false;
+            market = lumin::wire::MdL1Snapshot{};
+            std::strncpy(market.symbol, symbol.c_str(), sizeof(market.symbol) - 1);
+            market.ts_ns = ts_ns;
+            market.last = last;
+            market.total_volume = total_volume;
+            for (auto& level : market.bids) stream >> level.qty;
+            for (auto& level : market.asks) stream >> level.qty;
+            input.kind = lumin::strategy::InputKind::Market;
+            return true;
+        }
+        if (command == "fill") {
+            auto& report = input.report;
+            uint64_t parent_id = 0;
+            uint64_t client_order_id = 0;
+            int64_t quantity = 0;
+            int64_t price = 0;
+            if (!(stream >> parent_id >> client_order_id >> quantity >> price)) return false;
+            report = lumin::wire::ExecutionReport{};
+            report.parent_id = parent_id;
+            report.client_order_id = client_order_id;
+            report.qty = quantity;
+            report.price = price;
+            report.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+            input.kind = lumin::strategy::InputKind::ExecutionReport;
+            return true;
+        }
+        return false;
+    }
+
+    static lumin::strategy::Action action(const std::string& value) {
+        if (value == "pause") return lumin::strategy::Action::Pause;
+        if (value == "resume") return lumin::strategy::Action::Resume;
+        if (value == "stop") return lumin::strategy::Action::Stop;
+        return lumin::strategy::Action::Start;
+    }
+
+    static void set_param(lumin::wire::EntityCtrl& ctrl, uint16_t key, int64_t value) {
+        for (auto& slot : ctrl.params) {
+            if (slot.key == 0) {
+                slot.key = key;
+                slot.vtype = 1;
+                slot.value = value;
+                return;
+            }
+        }
+    }
+
+    inline static uint64_t ctrl_seq_ = 0;
+    bool closed_{false};
+};
+
+int self_check() {
+    // The self-check intentionally exercises the same process API used by the
+    // stdin transport. A byte_channel adapter can be injected without changing
+    // the executor or process logic.
+    lumin::strategy::StrategyProcess process;
+    lumin::wire::EntityCtrl create{};
+    create.ctrl_id = 1;
+    create.entity_id = 42;
+    create.acct_id = 7;
+    create.prod_id = 1;
+    create.entity = 1;
+    create.action = static_cast<uint8_t>(lumin::strategy::Action::Create);
+    create.algo = static_cast<uint8_t>(lumin::strategy::AlgoKind::Twap);
+    create.side = static_cast<uint8_t>(lumin::wire::Side::kBuy);
+    create.total_qty = 100;
+    create.time_start_ns = 0;
+    create.time_end_ns = 60'000'000'000LL;
+    std::strncpy(create.symbol, "600519", sizeof(create.symbol) - 1);
+    create.params[0] = {1001, 1, 0, 10};
+    create.params[1] = {1002, 1, 0, 2};
+    lumin::strategy::Input input;
+    input.kind = lumin::strategy::InputKind::EntityControl;
+    input.entity_control = create;
+    if (!process.submit(input)) return 1;
+    create.ctrl_id = 2;
+    create.action = static_cast<uint8_t>(lumin::strategy::Action::Start);
+    input.entity_control = create;
+    if (!process.submit(input)) return 2;
+    lumin::wire::MdL1Snapshot market{};
+    std::strncpy(market.symbol, "600519", sizeof(market.symbol) - 1);
+    market.ts_ns = 1;
+    market.last = 1'688'0000;
+    market.total_volume = 10'000;
+    market.asks[0].qty = 1000;
+    input = lumin::strategy::Input{};
+    input.kind = lumin::strategy::InputKind::Market;
+    input.market = market;
+    process.submit(input);
+    process.run_once(1);
+    std::cout << "strategy_engine self-check: executors=" << process.executor_count() << "\n";
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "--help") {
+        std::cout << "lumin-strategy-engine [--self-check]\n"
+                     "stdin commands: create/start/pause/resume/stop/market/fill\n";
+        return 0;
+    }
+    if (argc > 1 && std::string(argv[1]) == "--self-check") return self_check();
+
+    lumin::strategy::StrategyProcess process(std::make_unique<StdinTransport>());
+    g_process = &process;
+    std::signal(SIGINT, handle_signal);
+    std::signal(SIGTERM, handle_signal);
+    return process.run();
+}

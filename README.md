@@ -93,6 +93,7 @@ lumin_trade/
 | 通信契约 | `source/core/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `source/core/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
 | 交易/查询网关 | `source/gateway` | 双进程通道骨架 + 第一阶段业务内核（MockAdapter、状态机、Redis 状态快照、基础风控）。子单入站尚未桥到业务内核，未接真实柜台 |
+| 算法拆单引擎 | `source/strategy_engine` | 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
 | T0 策略 | `source/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `source/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `source/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
@@ -101,7 +102,7 @@ lumin_trade/
 | 管理后台服务 | `source/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
 | 自动化运维监控 Agent | `source/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
-尚未在本仓库实现：行情与信号网关进程、真实 LDP/CTP 适配器、算法拆单执行器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。
+尚未在本仓库实现：行情与信号网关进程、真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。算法拆单进程目前已实现 TWAP/POV 的可测试版本，尚未接入真实 byte_channel、gRPC 和交易网关业务桥接。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`source/portal/backend/README.md`、`source/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
