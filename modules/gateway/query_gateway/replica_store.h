@@ -13,6 +13,7 @@
 #include <cstring>
 #include <deque>
 #include <unordered_map>
+#include <vector>
 
 #include "comm/id_registry.h"
 #include "comm/wire/engine_gateway_msgs.h"
@@ -30,6 +31,8 @@ class ReplicaStore {
         switch (static_cast<comm::MsgType>(hdr.msg_type)) {
             case comm::MsgType::kParentState:
                 return upsert(hdr, body, parents_);
+            case comm::MsgType::kCtrlAck:
+                return upsert(hdr, body, ctrl_acks_);
             case comm::MsgType::kProgressSnapshot:
                 return upsert(hdr, body, progress_);
             case comm::MsgType::kT0Event:
@@ -74,6 +77,13 @@ class ReplicaStore {
         return result;
     }
 
+    std::vector<wire::CtrlAck> ctrl_acks() const {
+        std::vector<wire::CtrlAck> result;
+        result.reserve(ctrl_acks_.size());
+        for (const auto& entry : ctrl_acks_) result.push_back(entry.second);
+        return result;
+    }
+
     size_t fill_count() const { return fills_.size(); }
     const wire::ExecutionReport* fill_at(size_t i) const { return i < fills_.size() ? &fills_[i] : nullptr; }
     uint64_t dropped_fills() const { return dropped_fills_; }
@@ -84,6 +94,7 @@ class ReplicaStore {
     void clear()
     {
         parents_.clear();
+        ctrl_acks_.clear();
         progress_.clear();
         t0_events_.clear();
         fills_.clear();
@@ -118,6 +129,7 @@ class ReplicaStore {
 
     static uint64_t key_of(const wire::ParentStateMsg& msg) { return msg.parent_id; }
     static uint64_t key_of(const wire::ProgressSnapshotMsg& msg) { return msg.parent_id; }
+    static uint64_t key_of(const wire::CtrlAck& msg) { return msg.ctrl_id; }
     static uint64_t key_of(const wire::T0EventMsg& msg) { return msg.instance_id; }
 
     int append_fill(const wire::MsgHeader& hdr, const void* body)
@@ -136,6 +148,7 @@ class ReplicaStore {
     }
 
     Store<wire::ParentStateMsg> parents_;
+    Store<wire::CtrlAck> ctrl_acks_;
     Store<wire::ProgressSnapshotMsg> progress_;
     Store<wire::T0EventMsg> t0_events_;
     std::deque<wire::ExecutionReport> fills_;

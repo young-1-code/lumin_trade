@@ -173,6 +173,10 @@ export interface ParentOrder {
   filledQty: number;
   progressPpm: number;
   status: ParentStatus;
+  /** The latest control is waiting for strategy_engine CtrlAck. */
+  controlPending?: boolean;
+  /** Error code from the latest rejected strategy control. */
+  controlErrorCode?: number;
   benchmarkPrice: string;
   avgPrice: string;
   slippagePpm: number;

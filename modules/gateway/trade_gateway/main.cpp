@@ -102,14 +102,10 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
         return child_bridge.on_child_cancel(child);
     });
     log_line("trade-gateway", "ready");
-    if (demo) {
-        const int demo_result = app.start_demo(lumin::codec::epoch_ns_now());
-        if (demo_result != 0) {
-            log_line("trade-gateway", "demo control injection failed: " + std::to_string(demo_result));
-            return 1;
-        }
-        log_line("trade-gateway", "demo order injected");
-    }
+    // SPSC readers align to the producer's current write position on attach.
+    // Wait for the strategy heartbeat before publishing demo controls so the
+    // create/start pair cannot be skipped during process startup.
+    bool demo_pending = demo;
 
 #ifdef LUMIN_GATEWAY_HAS_GRPC
     std::shared_ptr<lumin::trade_gateway::MockAdapter> grpc_adapter;
@@ -151,6 +147,15 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
         if (step_result != 0) {
             log_line("trade-gateway", "fatal step error, stopping: " + std::to_string(step_result));
             return 1;
+        }
+        if (demo_pending && app.engine_boot_id() != 0) {
+            const int demo_result = app.start_demo(lumin::codec::epoch_ns_now());
+            if (demo_result != 0) {
+                log_line("trade-gateway", "demo control injection failed: " + std::to_string(demo_result));
+                return 1;
+            }
+            demo_pending = false;
+            log_line("trade-gateway", "demo order injected");
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

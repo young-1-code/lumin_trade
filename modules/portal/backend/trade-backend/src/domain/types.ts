@@ -138,7 +138,19 @@ export interface GatewayParentProgress {
   tsNs?: string;
 }
 
-export type GatewayReportEvent = GatewayExecutionReport | GatewayParentState | GatewayParentProgress;
+/** Control acknowledgement from strategy_engine (ReportEvent.event_kind=4). */
+export interface GatewayControlAck {
+  eventKind: 'control_ack';
+  /** Optional common field for callers that inspect decoded events uniformly. */
+  price?: string;
+  parentId: string;
+  ctrlId: string;
+  accepted: boolean;
+  errorCode?: number;
+  tsNs?: string;
+}
+
+export type GatewayReportEvent = GatewayExecutionReport | GatewayParentState | GatewayParentProgress | GatewayControlAck;
 
 export interface Position {
   acctId: string;
@@ -188,6 +200,10 @@ export interface ParentOrder {
   filledQty: number;
   progressPpm: number;
   status: ParentStatus;
+  /** True after a control RPC until strategy_engine emits CtrlAck. */
+  controlPending?: boolean;
+  /** Strategy rejection code from the latest failed control. */
+  controlErrorCode?: number;
   benchmarkPrice: string;
   avgPrice: string;
   slippagePpm: number;

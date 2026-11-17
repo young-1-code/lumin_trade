@@ -239,7 +239,8 @@ export default function AlgoPage() {
   const commonBatchActions = batchActions.filter(
     (action) =>
       selectedParents.length > 0 &&
-      selectedParents.every((parent) => allowedActions(parent.status).includes(action)),
+      selectedParents.every((parent) =>
+        !parent.controlPending && allowedActions(parent.status).includes(action)),
   );
   const toolbarActions: ParentAction[] = [...batchActions, 'amend'];
 
@@ -270,7 +271,7 @@ export default function AlgoPage() {
 
   const runBatchAction = async (action: ParentAction) => {
     const targets = selectedParents.filter((parent) =>
-      allowedActions(parent.status).includes(action),
+      !parent.controlPending && allowedActions(parent.status).includes(action),
     );
     if (targets.length === 0) {
       return;
@@ -291,16 +292,18 @@ export default function AlgoPage() {
   const handleAction = (parentId: string, action: ParentAction) => {
     if (action === 'amend') {
       const target = parents.find((item) => item.parentId === parentId);
-      if (target) {
+      if (target && !target.controlPending) {
         setAmendParent(target);
       }
       return;
     }
+    const target = parents.find((item) => item.parentId === parentId);
+    if (target?.controlPending) return;
     actionMutation.mutate({ parentId, action });
   };
 
   const submitAmend = (values: AmendParentRequest) => {
-    if (!amendParent) {
+    if (!amendParent || amendParent.controlPending) {
       return;
     }
     actionMutation.mutate(
@@ -337,6 +340,7 @@ export default function AlgoPage() {
                           selectedParents.length === 0 ||
                           (action === 'amend'
                             ? selectedParents.length !== 1 ||
+                              selectedParents[0].controlPending ||
                               !allowedActions(selectedParents[0].status).includes(action)
                             : !commonBatchActions.includes(action))
                         }

@@ -47,6 +47,7 @@ class QueryGwApp {
         std::vector<wire::ExecutionReport> reports;
         std::vector<wire::ParentStateMsg> parent_states;
         std::vector<wire::ProgressSnapshotMsg> progress_snapshots;
+        std::vector<wire::CtrlAck> ctrl_acks;
     };
 
     int init(const QueryGwConfig& cfg)
@@ -104,6 +105,7 @@ class QueryGwApp {
                     notify_report = true;
                 } else if (result == 0 &&
                            (frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kExecReport) ||
+                            frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kCtrlAck) ||
                             frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kParentState) ||
                             frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kProgressSnapshot))) {
                     ++report_version_;
@@ -153,6 +155,7 @@ class QueryGwApp {
         // alongside execution reports.
         result.parent_states = replica_.parent_states();
         result.progress_snapshots = replica_.progress_snapshots();
+        result.ctrl_acks = replica_.ctrl_acks();
         return result;
     }
 

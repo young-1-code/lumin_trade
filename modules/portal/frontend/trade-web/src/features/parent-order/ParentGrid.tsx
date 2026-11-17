@@ -131,8 +131,13 @@ export function createParentColumns(
     width: 100,
     cellRenderer: (params: ICellRendererParams<ParentOrder>) =>
       params.data ? (
-        <Tag color={STATUS_COLOR[params.data.status]}>
+        <Tag
+          color={params.data.controlPending ? 'processing' : STATUS_COLOR[params.data.status]}
+          title={params.data.controlErrorCode ? `策略拒绝（${params.data.controlErrorCode}）` : undefined}
+        >
           {PARENT_STATUS_TEXT[params.data.status]}
+          {params.data.controlPending ? '（确认中）' : ''}
+          {!params.data.controlPending && params.data.controlErrorCode ? `（拒绝 ${params.data.controlErrorCode}）` : ''}
         </Tag>
       ) : null,
   },

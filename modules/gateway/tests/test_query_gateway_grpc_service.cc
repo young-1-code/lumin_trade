@@ -27,6 +27,7 @@ using lumin::gw::QueryGwApp;
 using lumin::gw::QueryGwConfig;
 using lumin::gw::to_parent_event;
 using lumin::gw::to_progress_event;
+using lumin::gw::to_ctrl_ack_event;
 using lumin::wire::ExecutionReport;
 using lumin::wire::ParentStateMsg;
 using lumin::wire::ProgressSnapshotMsg;
@@ -156,11 +157,27 @@ void test_parent_event_mapping()
     assert(progress_event.progress_ts_ns() == progress.ts_ns);
 }
 
+void test_ctrl_ack_event_mapping()
+{
+    lumin::wire::CtrlAck ack{};
+    ack.ctrl_id = 123;
+    ack.entity_id = 77;
+    ack.accepted = 0;
+    ack.err_code = 40003;
+    const auto event = to_ctrl_ack_event(ack);
+    assert(event.event_kind() == 4);
+    assert(event.ctrl_id() == 123);
+    assert(event.parent_id() == 77);
+    assert(!event.ctrl_accepted());
+    assert(event.ctrl_error_code() == 40003);
+}
+
 }  // namespace
 
 int main()
 {
     test_fill_query_pagination_and_account_filter();
     test_parent_event_mapping();
+    test_ctrl_ack_event_mapping();
     return 0;
 }

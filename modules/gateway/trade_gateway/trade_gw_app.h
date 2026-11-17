@@ -289,12 +289,13 @@ class TradeGwApp {
         return 0;
     }
 
-    // 0x0105–0x0107 是引擎状态/进度/事件,按线级原样投影到 fanout
+    // 0x0103、0x0105–0x0107 是引擎回执/状态/进度/事件,按线级原样投影到 fanout
     // (src_id 保持引擎,seq 由 fanout 通道重编);0x0101–0x0104 是业务
     // 指令,留给业务内核桥接,骨架只计数。
     int handle_engine_frame(const Frame& frame)
     {
         switch (static_cast<comm::MsgType>(frame.hdr.msg_type)) {
+            case comm::MsgType::kCtrlAck:
             case comm::MsgType::kParentState:
             case comm::MsgType::kProgressSnapshot:
             case comm::MsgType::kT0Event:
@@ -325,7 +326,6 @@ class TradeGwApp {
                 }
                 ++engine_msg_count_;
                 return 0;
-            case comm::MsgType::kCtrlAck:
             case comm::MsgType::kResvRequest:
                 ++engine_msg_count_;
                 return 0;

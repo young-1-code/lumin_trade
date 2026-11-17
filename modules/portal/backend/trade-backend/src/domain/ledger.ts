@@ -23,6 +23,7 @@ import {
   type GatewayExecutionReport,
   type GatewayParentProgress,
   type GatewayParentState,
+  type GatewayControlAck,
   type GatewayReportEvent,
   type MarginType,
   type Order,
@@ -235,6 +236,19 @@ export class Ledger {
   private readonly gatewayProgress = new Map<string, ProgressPoint[]>();
   private readonly processedParentStates = new Map<string, string>();
   private readonly processedParentProgress = new Map<string, string>();
+  /** Full optimistic snapshot while a strategy control is awaiting CtrlAck. */
+  private readonly pendingParentControls = new Map<string, ParentOrder>();
+  /** A create-parent CtrlAck can beat the local row creation; hold it briefly. */
+  private readonly pendingGatewayControlAcks = new Map<string, GatewayControlAck[]>();
+  /**
+   * CtrlAck is delivered through a replayable report stream. Keep the
+   * strategy control id so a retried stream frame cannot emit a second
+   * parent.updated event or re-apply a rejected action.
+   */
+  private readonly processedControlAcks = new Set<string>();
+  /** Highest numeric CtrlAck id applied for each parent. */
+  private readonly latestControlAckIds = new Map<string, bigint>();
+  private readonly latestParentEventNs = new Map<string, bigint>();
 
   constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
     this.replay = options.replay;
@@ -434,6 +448,7 @@ export class Ledger {
   ingestGatewayReport(event: GatewayReportEvent): Order | ParentOrder | null {
     if ('eventKind' in event) {
       if (event.eventKind === 'parent_state') return this.ingestGatewayParentState(event);
+      if (event.eventKind === 'control_ack') return this.ingestGatewayControlAck(event);
       return this.ingestGatewayParentProgress(event);
     }
     const report = event;
@@ -554,6 +569,7 @@ export class Ledger {
       return { ...parent, signalParams: { ...parent.signalParams } };
     }
     this.processedParentStates.set(parent.parentId, eventKey);
+    if (!this.acceptParentEvent(parent.parentId, event.tsNs)) return { ...parent, signalParams: { ...parent.signalParams } };
     const status = stateToParentStatus(event.state);
     if (parent.status === 'FINISHED' && status !== 'FINISHED') return { ...parent, signalParams: { ...parent.signalParams } };
     // Create emits an initial PENDING state asynchronously. An optimistic
@@ -581,6 +597,7 @@ export class Ledger {
       return { ...parent, signalParams: { ...parent.signalParams } };
     }
     this.processedParentProgress.set(parent.parentId, eventKey);
+    if (!this.acceptParentEvent(parent.parentId, event.tsNs)) return { ...parent, signalParams: { ...parent.signalParams } };
     if (event.targetQty > 0) parent.targetQty = Math.trunc(event.targetQty);
     parent.filledQty = Math.min(parent.targetQty, Math.max(parent.filledQty, Math.max(0, Math.trunc(event.filledQty))));
     const derivedPpm = parent.targetQty > 0 ? Math.round((parent.filledQty / parent.targetQty) * 1_000_000) : 0;
@@ -597,9 +614,88 @@ export class Ledger {
     return { ...parent, signalParams: { ...parent.signalParams } };
   }
 
+  /** Apply an asynchronous strategy control acknowledgement to the optimistic parent mirror. */
+  ingestGatewayControlAck(event: GatewayControlAck): ParentOrder | null {
+    const parent = this.findParentByGatewayId(event.parentId);
+    if (!parent) {
+      this.queueGatewayControlAck(event);
+      return null;
+    }
+    const ackKey = `${parent.parentId}:${event.ctrlId}`;
+    if (this.processedControlAcks.has(ackKey)) {
+      return { ...parent, signalParams: { ...parent.signalParams } };
+    }
+    // CtrlAck has no wire timestamp, so use the strategy's monotonic control
+    // id to reject a delayed acknowledgement from an older command. The
+    // gateway uses decimal uint64 ids; malformed/non-numeric ids retain the
+    // exact-key de-duplication above and remain valid for compatibility.
+    try {
+      const ctrlId = BigInt(event.ctrlId);
+      if (ctrlId > 0n) {
+        const latest = this.latestControlAckIds.get(parent.parentId);
+        if (latest !== undefined && ctrlId < latest) {
+          this.processedControlAcks.add(ackKey);
+          return { ...parent, signalParams: { ...parent.signalParams } };
+        }
+        this.latestControlAckIds.set(parent.parentId, ctrlId);
+      }
+    } catch {
+      // Keep compatibility with older report producers that omitted ctrl_id.
+    }
+    this.processedControlAcks.add(ackKey);
+    if (event.tsNs && !this.acceptParentEvent(parent.parentId, event.tsNs)) {
+      return { ...parent, signalParams: { ...parent.signalParams } };
+    }
+    const previous = this.pendingParentControls.get(parent.parentId);
+    if (event.accepted) {
+      this.pendingParentControls.delete(parent.parentId);
+      delete parent.controlErrorCode;
+      parent.controlPending = false;
+    } else {
+      if (previous) {
+        Object.assign(parent, this.cloneParent(previous));
+      }
+      parent.controlPending = false;
+      parent.controlErrorCode = event.errorCode || 40003;
+      this.pendingParentControls.delete(parent.parentId);
+    }
+    parent.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent, signalParams: { ...parent.signalParams } });
+    return { ...parent, signalParams: { ...parent.signalParams } };
+  }
+
+  private acceptParentEvent(parentId: string, tsNs?: string): boolean {
+    if (!tsNs) return true;
+    let current: bigint;
+    try { current = BigInt(tsNs); } catch { return true; }
+    const previous = this.latestParentEventNs.get(parentId);
+    if (previous !== undefined && current < previous) return false;
+    this.latestParentEventNs.set(parentId, current);
+    return true;
+  }
+
   private findParentByGatewayId(parentId: string): ParentOrder | undefined {
     const key = parentIdKey(parentId);
     return this.parents.find((item) => item.parentId === parentId || parentIdKey(item.parentId) === key);
+  }
+
+  private cloneParent(parent: ParentOrder): ParentOrder {
+    return { ...parent, signalParams: { ...parent.signalParams } };
+  }
+
+  private queueGatewayControlAck(event: GatewayControlAck): void {
+    const key = parentIdKey(event.parentId);
+    const queued = this.pendingGatewayControlAcks.get(key) ?? [];
+    if (!queued.some((item) => item.ctrlId === event.ctrlId)) queued.push(event);
+    this.pendingGatewayControlAcks.set(key, queued);
+  }
+
+  private drainGatewayControlAcks(parent: ParentOrder): void {
+    const key = parentIdKey(parent.parentId);
+    const queued = this.pendingGatewayControlAcks.get(key);
+    if (!queued) return;
+    this.pendingGatewayControlAcks.delete(key);
+    for (const event of queued) this.ingestGatewayControlAck(event);
   }
 
   private ingestGatewayChildReport(report: Extract<GatewayReportEvent, { reportType: GatewayExecutionReport['reportType'] }>): ParentOrder | null {
@@ -865,6 +961,33 @@ export class Ledger {
     return { ...parent, signalParams: { ...parent.signalParams } };
   }
 
+  /** Mark a remotely enqueued create control as awaiting strategy confirmation. */
+  markParentControlPending(parentId: string): ParentOrder {
+    const parent = this.findParentByGatewayId(parentId);
+    if (!parent) throw new ApiError(20002, '母单不存在', 404);
+    this.pendingParentControls.set(parent.parentId, this.cloneParent(parent));
+    parent.controlPending = true;
+    delete parent.controlErrorCode;
+    parent.updatedAt = Date.now();
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent, signalParams: { ...parent.signalParams } });
+    this.drainGatewayControlAcks(parent);
+    return this.cloneParent(parent);
+  }
+
+  /** Restore the pre-action snapshot when the gateway RPC itself fails. */
+  rollbackParentControl(parentId: string): ParentOrder {
+    const parent = this.findParentByGatewayId(parentId);
+    if (!parent) throw new ApiError(20002, '母单不存在', 404);
+    const previous = this.pendingParentControls.get(parent.parentId);
+    if (!previous) return this.cloneParent(parent);
+    Object.assign(parent, this.cloneParent(previous));
+    parent.controlPending = false;
+    this.pendingParentControls.delete(parent.parentId);
+    parent.updatedAt = Date.now();
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent, signalParams: { ...parent.signalParams } });
+    return this.cloneParent(parent);
+  }
+
   parentAction(
     parentId: string,
     action: ParentAction,
@@ -878,11 +1001,19 @@ export class Ledger {
     if (!canTransition(parent.status, action)) {
       throw new ApiError(40003, '非法状态迁移');
     }
+    let amendRemainingQty: number | undefined;
     if (action === 'amend') {
       const remainingQty = Number(params?.remainingQty);
       if (!Number.isInteger(remainingQty) || remainingQty <= 0) {
         throw new ApiError(40001, '剩余量必须为正整数');
       }
+      amendRemainingQty = remainingQty;
+    }
+    // Capture every mutable field before amend/status changes so a rejected
+    // CtrlAck or a failed gateway RPC can restore the complete parent view.
+    this.pendingParentControls.set(parent.parentId, this.cloneParent(parent));
+    if (action === 'amend') {
+      const remainingQty = amendRemainingQty as number;
       parent.targetQty = parent.filledQty + remainingQty;
       parent.progressPpm = Math.round((parent.filledQty / parent.targetQty) * 1_000_000);
       if (typeof params?.priceLimit === 'string') {
@@ -893,6 +1024,8 @@ export class Ledger {
       }
     }
     parent.status = nextParentStatus(parent.status, action);
+    parent.controlPending = true;
+    delete parent.controlErrorCode;
     parent.updatedAt = Date.now();
     if (parent.status === 'FINISHED') {
       parent.filledQty = parent.targetQty;

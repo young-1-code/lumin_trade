@@ -288,13 +288,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
         ? keyHeader
         : `parent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const parent = deps.gateway?.createParent
+      const createdParent = deps.gateway?.createParent
         ? ledger.createParent(
             request.body as never,
             session.name,
             (await deps.gateway.createParent(request.body as never, gatewayKey, session.name)).parentId,
           )
         : ledger.createParent(request.body as never, session.name);
+      const parent = deps.gateway?.createParent
+        ? ledger.markParentControlPending(createdParent.parentId)
+        : createdParent;
       void reply.status(200).send(remember(idempotency, request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);
@@ -324,6 +327,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       if (replay(idempotency, request, reply, scope)) {
         return;
       }
+      // Apply the optimistic transition before crossing the process boundary.
+      // A fast strategy CtrlAck can otherwise arrive between the gateway RPC
+      // and this local update and be lost or immediately overwritten.
+      const optimistic = ledger.parentAction(parentId, body.action, body, session.name);
       if (deps.gateway?.parentAction) {
         const keyHeader = request.headers['idempotency-key'];
         const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
@@ -334,9 +341,17 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         const gatewayParams = body.action === 'amend'
           ? { ...body, acctId: current.parent.acctId, remainingQty: Number(body.remainingQty) + current.parent.filledQty }
           : { ...body, acctId: current.parent.acctId };
-        await deps.gateway.parentAction(parentId, body.action, gatewayParams, gatewayKey, session.name);
+        try {
+          await deps.gateway.parentAction(parentId, body.action, gatewayParams, gatewayKey, session.name);
+        } catch (caught) {
+          // If a CtrlAck already settled the optimistic action, preserve that
+          // authoritative result. Otherwise restore the full pre-action
+          // snapshot, including amend quantity and signal parameters.
+          if (ledger.getParent(parentId).parent.controlPending) ledger.rollbackParentControl(parentId);
+          throw caught;
+        }
       }
-      const parent = ledger.parentAction(parentId, body.action, body, session.name);
+      const parent = deps.gateway?.parentAction ? ledger.getParent(parentId).parent : optimistic;
       void reply.status(200).send(remember(idempotency, request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);

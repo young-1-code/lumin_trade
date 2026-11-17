@@ -12,6 +12,7 @@ namespace lumin::gw {
 lumin::trading::v1::ReportEvent to_report_event(const wire::ExecutionReport& report);
 lumin::trading::v1::ReportEvent to_parent_event(const wire::ParentStateMsg& state);
 lumin::trading::v1::ReportEvent to_progress_event(const wire::ProgressSnapshotMsg& progress);
+lumin::trading::v1::ReportEvent to_ctrl_ack_event(const wire::CtrlAck& ack);
 
 // Read-side ReportStream adapter. QueryGwApp owns the fanout consumer and
 // exposes copied snapshots so the gRPC writer never touches ReplicaStore

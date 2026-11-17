@@ -2,6 +2,7 @@ import http2 from 'node:http2';
 import type {
   GatewayParentProgress,
   GatewayParentState,
+  GatewayControlAck,
   GatewayReportEvent,
   GatewayReportType,
 } from '../domain/types.js';
@@ -110,7 +111,7 @@ function fixed(value: bigint): string | undefined {
   return value === 0n ? undefined : value.toString();
 }
 
-/** Decode ReportEvent fields 1..28 from trading.proto. */
+/** Decode ReportEvent fields 1..31 from trading.proto. */
 export function decodeGatewayReport(message: Buffer): GatewayReportEvent {
   const fields = decodeMessage(message);
   const eventKind = Number(bigintField(fields, 18));
@@ -137,6 +138,18 @@ export function decodeGatewayReport(message: Buffer): GatewayReportEvent {
       progressPpm: Number(bigintField(fields, 27)),
       tsNs: fixed(signedBigintField(fields, 28)),
     };
+    return event;
+  }
+  if (eventKind === 4 && parentId !== 0n) {
+    const errorCode = Number(bigintField(fields, 31));
+    const event: GatewayControlAck = {
+      eventKind: 'control_ack',
+      parentId: parentId.toString(),
+      ctrlId: bigintField(fields, 29).toString(),
+      accepted: bigintField(fields, 30) !== 0n,
+      tsNs: fixed(signedBigintField(fields, 23)),
+    };
+    if (errorCode > 0) event.errorCode = errorCode;
     return event;
   }
   const account = bigintField(fields, 6);

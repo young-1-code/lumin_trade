@@ -113,9 +113,16 @@ export default function ParentDrawer({
         <div className="parent-detail">
           <Descriptions column={2} size="small" bordered>
             <Descriptions.Item label="状态">
-              <Tag color={STATUS_COLOR[parent.status]}>
+              <Tag
+                color={parent.controlPending ? 'processing' : STATUS_COLOR[parent.status]}
+                title={parent.controlErrorCode ? `策略拒绝（${parent.controlErrorCode}）` : undefined}
+              >
                 {PARENT_STATUS_TEXT[parent.status]}
+                {parent.controlPending ? '（确认中）' : ''}
               </Tag>
+              {!parent.controlPending && parent.controlErrorCode && (
+                <Tag color="error">策略拒绝（{parent.controlErrorCode}）</Tag>
+              )}
             </Descriptions.Item>
             <Descriptions.Item label="标的">
               {parent.code} {parent.codeName}
@@ -156,6 +163,7 @@ export default function ParentDrawer({
                   type={action === 'stop' ? 'default' : 'primary'}
                   danger={action === 'stop'}
                   loading={busy}
+                  disabled={Boolean(parent.controlPending)}
                   onClick={() => onAction(parent.parentId, action)}
                 >
                   {PARENT_ACTION_TEXT[action]}

@@ -71,7 +71,7 @@ void test_replica_and_resync()
     cfg.type = MemoryType::Thread;
     assert(app.init(cfg) == 0);
 
-    // --- ① 副本:两条母单 + 进度 + 成交 ---
+    // --- ① 副本:两条母单 + CtrlAck + 进度 + 成交 ---
     lumin::wire::ParentStateMsg parent_a{};
     parent_a.parent_id = 100;
     parent_a.state = 2;
@@ -86,6 +86,11 @@ void test_replica_and_resync()
     progress.target_qty = 10000;
     progress.filled_qty = 1000;
     progress.progress_ppm = 100000;
+    lumin::wire::CtrlAck ctrl_ack{};
+    ctrl_ack.ctrl_id = 41;
+    ctrl_ack.entity_id = 100;
+    ctrl_ack.accepted = 0;
+    ctrl_ack.err_code = 40003;
     lumin::wire::ExecutionReport fill{};
     fill.client_order_id = 9001;
     fill.cl_ord_id = 77;
@@ -96,7 +101,8 @@ void test_replica_and_resync()
     push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kParentState), kSrcGateway, 2, &parent_b, sizeof(parent_b));
     push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kProgressSnapshot), kSrcGateway, 3, &progress,
                sizeof(progress));
-    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kExecReport), kSrcGateway, 4, &fill, sizeof(fill));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kCtrlAck), kSrcGateway, 4, &ctrl_ack, sizeof(ctrl_ack));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kExecReport), kSrcGateway, 5, &fill, sizeof(fill));
     assert(app.step(get_ns_monotonic()) == 0);
 
     const ReplicaStore& replica = app.replica();
@@ -106,6 +112,9 @@ void test_replica_and_resync()
     assert(std::memcmp(replica.parent_state(200), &parent_b, sizeof(parent_b)) == 0);
     assert(replica.progress(100) != nullptr);
     assert(std::memcmp(replica.progress(100), &progress, sizeof(progress)) == 0);
+    const auto ctrl_acks = replica.ctrl_acks();
+    assert(ctrl_acks.size() == 1);
+    assert(std::memcmp(&ctrl_acks[0], &ctrl_ack, sizeof(ctrl_ack)) == 0);
     assert(replica.fill_count() == 1);
     assert(std::memcmp(replica.fill_at(0), &fill, sizeof(fill)) == 0);
     assert(!replica.resyncing());

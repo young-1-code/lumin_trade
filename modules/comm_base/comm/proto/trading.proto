@@ -153,6 +153,10 @@ message ReportEvent {
   int64 progress_avg_fill_price_e4 = 26;
   uint32 progress_ppm = 27;
   int64 progress_ts_ns = 28;
+  // 4=control acknowledgement from strategy_engine.
+  uint64 ctrl_id = 29;
+  bool ctrl_accepted = 30;
+  uint32 ctrl_error_code = 31;
 }
 
 message FillQueryReq {

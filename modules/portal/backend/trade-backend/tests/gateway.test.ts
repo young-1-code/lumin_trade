@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/main.js';
 import type { TradeGatewayClient } from '../src/gateway/tradeGatewayGrpc.js';
 import { Ledger } from '../src/domain/ledger.js';
-import type { GatewayExecutionReport, GatewayParentProgress, GatewayParentState, Order } from '../src/domain/types.js';
+import type { GatewayControlAck, GatewayExecutionReport, GatewayParentProgress, GatewayParentState, GatewayReportEvent, Order } from '../src/domain/types.js';
 import { decodeGatewayReport } from '../src/gateway/tradeGatewayReports.js';
 import type { GatewayReportSource } from '../src/gateway/tradeGatewayReports.js';
 import { PushGateway } from '../src/push/gateway.js';
@@ -209,6 +209,97 @@ describe('trade_gateway gRPC write adapter', () => {
     ]);
   });
 
+  test('rolls back the optimistic parent action when the gateway RPC fails', async () => {
+    const gateway: TradeGatewayClient = {
+      async placeOrder(input): Promise<Order> {
+        return {
+          orderId: 'GW-11', clientOrderId: 'GW-11', acctId: input.acctId, bizType: input.bizType,
+          code: input.code, codeName: '贵州茅台', side: input.side, orderType: input.orderType,
+          price: input.price, quantity: input.quantity, filledQty: 0, avgPrice: null,
+          status: 'submitted', createdAt: 1, updatedAt: 1,
+        };
+      },
+      async cancelOrder() {},
+      async cancelBatch() { return { cancelled: 0 }; },
+      async createParent() { return { parentId: 'P-78' }; },
+      async parentAction() { throw new Error('gateway unavailable'); },
+    };
+    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    await app.ready();
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
+    const token = (login.json() as { data: { token: string } }).data.token;
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders', headers: {
+        authorization: `Bearer ${token}`, 'idempotency-key': 'parent-fail-create',
+      }, payload: {
+        name: '网关失败母单', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+        targetQty: 1000, benchmark: 'TWAP', startTime: '09:30', endTime: '14:30', priceLimit: '1700.00',
+      },
+    });
+    expect(created.statusCode).toBe(200);
+    const action = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders/P-78/actions', headers: {
+        authorization: `Bearer ${token}`, 'idempotency-key': 'parent-fail-action',
+      }, payload: { action: 'start' },
+    });
+    expect(action.statusCode).toBe(500);
+    const detail = await app.inject({
+      method: 'GET', url: '/api/v1/parent-orders/P-78', headers: { authorization: `Bearer ${token}` },
+    });
+    expect((detail.json() as { data: { parent: { status: string; controlPending?: boolean } } }).data.parent)
+      .toMatchObject({ status: 'PENDING', controlPending: false });
+  });
+
+  test('applies CtrlAck delivered during create and action gateway calls', async () => {
+    let deliver: ((report: GatewayReportEvent) => void) | undefined;
+    const source: GatewayReportSource = {
+      start(handler) { deliver = handler; },
+      stop() {},
+    };
+    const gateway: TradeGatewayClient = {
+      async placeOrder(input): Promise<Order> {
+        return {
+          orderId: 'GW-12', clientOrderId: 'GW-12', acctId: input.acctId, bizType: input.bizType,
+          code: input.code, codeName: '贵州茅台', side: input.side, orderType: input.orderType,
+          price: input.price, quantity: input.quantity, filledQty: 0, avgPrice: null,
+          status: 'submitted', createdAt: 1, updatedAt: 1,
+        };
+      },
+      async cancelOrder() {},
+      async cancelBatch() { return { cancelled: 0 }; },
+      async createParent() {
+        // The report stream may beat BFF's local row creation.
+        deliver?.({ eventKind: 'control_ack', parentId: '79', ctrlId: '1', accepted: true });
+        return { parentId: 'P-79' };
+      },
+      async parentAction() {
+        // The action acknowledgement may beat the RPC response.
+        deliver?.({ eventKind: 'control_ack', parentId: '79', ctrlId: '2', accepted: true });
+      },
+    };
+    app = await buildApp({ liveQuotes: false, tradeGateway: gateway, gatewayReports: source });
+    await app.ready();
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
+    const token = (login.json() as { data: { token: string } }).data.token;
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders', headers: {
+        authorization: `Bearer ${token}`, 'idempotency-key': 'parent-race-create',
+      }, payload: {
+        name: '竞态母单', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+        targetQty: 1000, benchmark: 'TWAP', startTime: '09:30', endTime: '14:30', priceLimit: '1700.00',
+      },
+    });
+    expect((created.json() as { data: { status: string; controlPending?: boolean } }).data)
+      .toMatchObject({ status: 'PENDING', controlPending: false });
+    const action = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders/P-79/actions', headers: {
+        authorization: `Bearer ${token}`, 'idempotency-key': 'parent-race-action',
+      }, payload: { action: 'start' },
+    });
+    expect((action.json() as { data: { status: string; controlPending?: boolean } }).data)
+      .toMatchObject({ status: 'RUNNING', controlPending: false });
+  });
+
   test('validates a parent locally before calling the gateway', async () => {
     let createCalls = 0;
     const gateway: TradeGatewayClient = {
@@ -313,6 +404,34 @@ describe('trade_gateway gRPC write adapter', () => {
     expect(ledger.ingestGatewayReport(state)).toMatchObject({ parentId: parent.parentId, status: 'RUNNING' });
     expect(ledger.getParent('77').progressSeries).toHaveLength(1);
     expect(events.filter((event) => event.topic === 'parent:P-77' && event.type === 'parent.updated')).toHaveLength(3);
+  });
+
+  test('reconciles optimistic parent actions with CtrlAck and ignores stale state', () => {
+    const events: Array<{ topic: string; type: string }> = [];
+    const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));
+    ledger.createParent({
+      name: '确认母单', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+      targetQty: 1000, benchmark: 'TWAP', startTime: '09:30', endTime: '14:30', priceLimit: '1700.00',
+    }, 'trader01', 'P-91');
+    const optimistic = ledger.parentAction('P-91', 'start', undefined, 'trader01');
+    expect(optimistic).toMatchObject({ status: 'RUNNING', controlPending: true });
+    const rejected: GatewayControlAck = {
+      eventKind: 'control_ack', parentId: '91', ctrlId: '2', accepted: false, errorCode: 40003,
+      tsNs: '1730000000000000000',
+    };
+    expect(ledger.ingestGatewayReport(rejected)).toMatchObject({
+      parentId: 'P-91', status: 'PENDING', controlPending: false, controlErrorCode: 40003,
+    });
+    // query_gateway streams are replayable; the same CtrlAck must be applied
+    // once even when a reconnect delivers it again.
+    expect(ledger.ingestGatewayReport(rejected)).toMatchObject({
+      parentId: 'P-91', status: 'PENDING', controlPending: false, controlErrorCode: 40003,
+    });
+    const stale: GatewayParentState = {
+      eventKind: 'parent_state', parentId: '91', state: 1, filledQty: 0, tsNs: '1729999999000000000',
+    };
+    expect(ledger.ingestGatewayReport(stale)).toMatchObject({ status: 'PENDING' });
+    expect(events.filter((event) => event.topic === 'parent:P-91' && event.type === 'parent.updated')).toHaveLength(3);
   });
 
   test('buildApp wires an injected report stream into the ledger', async () => {

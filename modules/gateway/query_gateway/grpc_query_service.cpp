@@ -21,6 +21,7 @@ grpc::Status QueryGatewayReportService::Subscribe(
     uint64_t last_sent_seq = 0;
     std::unordered_map<uint64_t, wire::ParentStateMsg> sent_states;
     std::unordered_map<uint64_t, wire::ProgressSnapshotMsg> sent_progress;
+    std::unordered_map<uint64_t, wire::CtrlAck> sent_ctrl_acks;
     while (!context->IsCancelled()) {
         const QueryGwApp::ReportSnapshot snapshot = app_.reports_snapshot(account_id);
         if (snapshot.epoch != report_epoch) {
@@ -28,6 +29,7 @@ grpc::Status QueryGatewayReportService::Subscribe(
             last_sent_seq = 0;
             sent_states.clear();
             sent_progress.clear();
+            sent_ctrl_acks.clear();
         }
         for (const auto& state : snapshot.parent_states) {
             const auto found = sent_states.find(state.parent_id);
@@ -40,6 +42,12 @@ grpc::Status QueryGatewayReportService::Subscribe(
             if (found != sent_progress.end() && std::memcmp(&found->second, &progress, sizeof(progress)) == 0) continue;
             if (!writer->Write(to_progress_event(progress))) return grpc::Status::OK;
             sent_progress[progress.parent_id] = progress;
+        }
+        for (const auto& ack : snapshot.ctrl_acks) {
+            const auto found = sent_ctrl_acks.find(ack.ctrl_id);
+            if (found != sent_ctrl_acks.end() && std::memcmp(&found->second, &ack, sizeof(ack)) == 0) continue;
+            if (!writer->Write(to_ctrl_ack_event(ack))) return grpc::Status::OK;
+            sent_ctrl_acks[ack.ctrl_id] = ack;
         }
         for (const auto& report : snapshot.reports) {
             // report_seq is the ordered idempotency key defined by the wire
@@ -111,6 +119,17 @@ lumin::trading::v1::ReportEvent to_progress_event(const wire::ProgressSnapshotMs
     result.set_progress_avg_fill_price_e4(progress.avg_fill_price);
     result.set_progress_ppm(progress.progress_ppm);
     result.set_progress_ts_ns(progress.ts_ns);
+    return result;
+}
+
+lumin::trading::v1::ReportEvent to_ctrl_ack_event(const wire::CtrlAck& ack)
+{
+    lumin::trading::v1::ReportEvent result;
+    result.set_event_kind(4);
+    result.set_ctrl_id(ack.ctrl_id);
+    result.set_parent_id(ack.entity_id);
+    result.set_ctrl_accepted(ack.accepted != 0);
+    result.set_ctrl_error_code(ack.err_code);
     return result;
 }
 
