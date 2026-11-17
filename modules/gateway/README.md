@@ -91,9 +91,10 @@ SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
 
 ## 当前 MVP 边界
 
-- `0x0101–0x0103`(子单/撤单/回执)已经由 strategy_engine、trade_gateway
-  和 MockAdapter 闭环；预占 `0x0104` 仍保留为后续风控接入点，`0x0105–0x0107`
-  按线级投影到 fanout，并通过 ReportStream 回传母单状态/进度。
+- `0x0101–0x0104`(子单/撤单/回执/预占)已经由 strategy_engine、trade_gateway
+  和 MockAdapter 闭环；预占采用网关同步记账 MVP：资金/券源预占、子单消耗、撤单释放
+  和 stop/day-end 释放均回传 `ResvEvent`。生产环境仍需将记账替换为账户/券源服务，
+  `0x0105–0x0107` 按线级投影到 fanout，并通过 ReportStream 回传母单状态/进度。
 - 引擎 boot 变化时向 reports/fanout 各发一对 `RESYNC_BEGIN/END`
   (`record_count=0`);实体快照重放属业务桥接阶段。
 - query_gateway 的副本完全由 RESYNC 标记驱动重建;成交镜像上限 1024 条,

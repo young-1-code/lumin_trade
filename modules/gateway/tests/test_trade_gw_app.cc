@@ -23,6 +23,7 @@
 #include "comm/wire/engine_gateway_msgs.h"
 #include "comm/wire/msg_header.h"
 #include "gateway/common/topics.h"
+#include "gateway/trade_gateway/reservation_ledger.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
 
 namespace {
@@ -256,6 +257,53 @@ void test_entity_control_queue_publishes_on_step_thread()
     assert(std::memcmp(body, &control, sizeof(control)) == 0);
 }
 
+void test_reservation_request_is_accounted_and_published()
+{
+    SpscPublisher engine_pub;
+    assert(engine_pub.create(kCapacity, "gw-trade-app-reservation-engine", MemoryType::Thread) == channel_status::kOk);
+    Pulisher md_pub;
+    assert(md_pub.create(kCapacity, "gw-trade-app-reservation-md", MemoryType::Thread) == channel_status::kOk);
+
+    TradeGwApp app;
+    app.attach_engine(engine_pub.shared_memory());
+    app.attach_md(md_pub.shared_memory());
+    TradeGwConfig cfg;
+    cfg.type = MemoryType::Thread;
+    assert(app.init(cfg) == 0);
+    lumin::gw::ReservationLedger ledger;
+    ledger.set_limits(88, 1, {1'000'000, 0});
+    app.set_reservation_handler([&ledger](const lumin::wire::ResvRequest& request,
+                                          lumin::wire::ResvEvent& event) {
+        return ledger.apply(request, event);
+    });
+    SpscSubscriber reports_sub;
+    assert(reports_sub.subscribe(app.reports_shm()) == channel_status::kOk);
+
+    assert(app.step(get_ns_monotonic()) == 0);
+    MsgHeader hdr{};
+    char body[lumin::gw::kMaxFrameBody];
+    uint16_t body_len = 0;
+    assert(pop_and_decode(reports_sub, hdr, body, body_len));  // startup heartbeat
+
+    lumin::wire::ResvRequest request{};
+    request.parent_id = 88;
+    request.request_id = 1;
+    request.kind = 1;
+    request.op = 1;
+    request.reason = 1;
+    request.amount = 800'000;
+    push_frame(engine_pub, static_cast<uint16_t>(MsgType::kResvRequest), kSrcEngine, 1, &request, sizeof(request));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(app.reservation_event_count() == 1);
+    assert(pop_and_decode(reports_sub, hdr, body, body_len));
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kResvEvent));
+    assert(body_len == sizeof(lumin::wire::ResvEvent));
+    lumin::wire::ResvEvent event{};
+    std::memcpy(&event, body, sizeof(event));
+    assert(event.parent_id == 88 && event.request_id == 1 && event.err_code == 0);
+    assert(event.balance == 800'000);
+}
+
 }  // namespace
 
 int main()
@@ -263,5 +311,6 @@ int main()
     test_fanout_projection_and_resync();
     test_external_report_bridge();
     test_entity_control_queue_publishes_on_step_thread();
+    test_reservation_request_is_accounted_and_published();
     return 0;
 }

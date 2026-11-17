@@ -30,6 +30,7 @@
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/topics.h"
 #include "gateway/trade_gateway/child_bridge.h"
+#include "gateway/trade_gateway/reservation_ledger.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
 #include "trade_gateway/adapter/adapter.hpp"
 #include "trade_gateway/core/core.hpp"
@@ -94,12 +95,17 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
     if (demo) child_adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kFill);
     auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(child_adapter);
     child_core->start();
-    lumin::gw::ChildOrderBridge child_bridge(app, *child_core);
+    lumin::gw::ReservationLedger reservations;
+    lumin::gw::ChildOrderBridge child_bridge(app, *child_core, &reservations);
     app.set_child_order_handler([&child_bridge](const lumin::wire::ChildOrderMsg& child) {
         return child_bridge.on_child_order(child);
     });
     app.set_child_cancel_handler([&child_bridge](const lumin::wire::ChildCancelMsg& child) {
         return child_bridge.on_child_cancel(child);
+    });
+    app.set_reservation_handler([&reservations](const lumin::wire::ResvRequest& request,
+                                                lumin::wire::ResvEvent& event) {
+        return reservations.apply(request, event);
     });
     log_line("trade-gateway", "ready");
     // SPSC readers align to the producer's current write position on attach.

@@ -66,6 +66,9 @@ bool StrategyProcess::submit(const Input& input)
         case InputKind::ExecutionReport:
             handle_report(input.report);
             return true;
+        case InputKind::ReservationEvent:
+            handle_reservation(input.reservation);
+            return true;
     }
     return false;
 }
@@ -163,6 +166,14 @@ void StrategyProcess::handle_report(const lumin::wire::ExecutionReport& report)
     IExecutor* executor = find(report.parent_id);
     if (executor == nullptr) return;
     executor->on_fill(decode_fill(report));
+    publish_outputs(*executor);
+}
+
+void StrategyProcess::handle_reservation(const lumin::wire::ResvEvent& event)
+{
+    IExecutor* executor = find(event.parent_id);
+    if (executor == nullptr) return;
+    executor->on_reservation(event);
     publish_outputs(*executor);
 }
 

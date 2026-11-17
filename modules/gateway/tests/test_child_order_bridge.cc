@@ -84,7 +84,8 @@ struct Harness {
 
     explicit Harness(std::shared_ptr<lumin::trade_gateway::ITradingAdapter> adapter,
                      std::shared_ptr<lumin::trade_gateway::IRiskChecker> risk =
-                         std::make_shared<lumin::trade_gateway::BasicRiskChecker>())
+                         std::make_shared<lumin::trade_gateway::BasicRiskChecker>(),
+                     lumin::gw::ReservationLedger* reservations = nullptr)
     {
         assert(engine.create(kCapacity, "bridge-test-engine", MemoryType::Thread) == channel_status::kOk);
         assert(md.create(kCapacity, "bridge-test-md", MemoryType::Thread) == channel_status::kOk);
@@ -97,7 +98,7 @@ struct Harness {
                                                                     std::make_shared<lumin::trade_gateway::MemoryStateStore>(),
                                                                     std::move(risk));
         core->start();
-        bridge = std::make_unique<lumin::gw::ChildOrderBridge>(app, *core);
+        bridge = std::make_unique<lumin::gw::ChildOrderBridge>(app, *core, reservations);
         app.set_child_order_handler([this](const lumin::wire::ChildOrderMsg& order) {
             return bridge->on_child_order(order);
         });
@@ -205,6 +206,86 @@ void test_fill_report_does_not_backfill_ack_snapshot()
     assert(reports[0].report_seq < reports[1].report_seq);
 }
 
+void test_child_order_requires_reservation_when_enabled()
+{
+    lumin::gw::ReservationLedger ledger;
+    ledger.set_limits(88, 1, {100'000'000, 0});
+    Harness harness(std::make_shared<lumin::trade_gateway::MockAdapter>(),
+                    std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
+    const auto rejected = harness.send(order(404));
+    assert(rejected.size() == 1);
+    assert(rejected.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kRiskRejected));
+    assert(rejected.front().err_code == lumin::gw::ReservationLedger::kErrInsufficient);
+
+    lumin::wire::ResvRequest request{};
+    request.parent_id = 88;
+    request.request_id = 1;
+    request.kind = 1;
+    request.op = 1;
+    request.amount = 10'000'000;
+    lumin::wire::ResvEvent event{};
+    assert(ledger.apply(request, event) == 0 && event.err_code == 0);
+    const auto accepted = harness.send(order(405));
+    assert(accepted.size() == 1);
+    assert(accepted.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kAck));
+}
+
+void test_reservation_rolls_back_after_adapter_reject()
+{
+    lumin::gw::ReservationLedger ledger;
+    ledger.set_limits(88, 1, {10'000'000, 0});
+    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
+    adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kReject);
+    Harness harness(adapter, std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
+    lumin::wire::ResvRequest request{};
+    request.parent_id = 88;
+    request.request_id = 1;
+    request.kind = 1;
+    request.op = 1;
+    request.amount = 10'000'000;
+    lumin::wire::ResvEvent event{};
+    assert(ledger.apply(request, event) == 0 && event.err_code == 0);
+
+    const auto rejected = harness.send(order(406));
+    assert(rejected.size() == 1);
+    assert(rejected.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kRejected));
+
+    adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kAck);
+    const auto accepted = harness.send(order(407));
+    assert(accepted.size() == 1);
+    assert(accepted.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kAck));
+}
+
+void test_cancel_rejected_keeps_consumed_reservation()
+{
+    lumin::gw::ReservationLedger ledger;
+    ledger.set_limits(88, 1, {20'000'000, 0});
+    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
+    Harness harness(adapter, std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
+    lumin::wire::ResvRequest request{};
+    request.parent_id = 88;
+    request.request_id = 1;
+    request.kind = 1;
+    request.op = 1;
+    request.amount = 20'000'000;
+    lumin::wire::ResvEvent event{};
+    assert(ledger.apply(request, event) == 0 && event.err_code == 0);
+
+    assert(harness.send(order(408)).size() == 1);
+    adapter->set_cancel_rejected(true);
+    lumin::wire::ChildCancelMsg cancel_request{};
+    cancel_request.parent_id = 88;
+    cancel_request.client_order_id = 408;
+    const auto cancel_reports = harness.cancel(cancel_request);
+    assert(cancel_reports.size() == 1);
+    assert(cancel_reports.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kCancelRejected));
+
+    assert(harness.send(order(409)).size() == 1);
+    const auto exhausted = harness.send(order(410));
+    assert(exhausted.size() == 1);
+    assert(exhausted.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kRiskRejected));
+}
+
 }  // namespace
 
 int main()
@@ -213,5 +294,8 @@ int main()
     test_unknown_cancel_has_rejection_report();
     test_child_reports_and_cancel_rejection_are_ordered();
     test_fill_report_does_not_backfill_ack_snapshot();
+    test_child_order_requires_reservation_when_enabled();
+    test_reservation_rolls_back_after_adapter_reject();
+    test_cancel_rejected_keeps_consumed_reservation();
     return 0;
 }

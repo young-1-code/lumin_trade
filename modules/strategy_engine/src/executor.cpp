@@ -13,6 +13,7 @@ namespace lumin::strategy {
 namespace {
 
 constexpr int64_t kPpm = 1'000'000;
+constexpr int64_t kDefaultReservePriceE4 = 1'000'000;
 std::atomic<uint64_t> g_next_client_order_id{1};
 
 const char* symbol_of(const Config& config) { return config.symbol.c_str(); }
@@ -39,6 +40,11 @@ public:
         switch (command.action) {
             case Action::Start:
                 if (status_ != ParentStatus::Pending && status_ != ParentStatus::Paused) return false;
+                start_requested_ = true;
+                if (!reservation_held_) {
+                    if (!reservation_pending_) emit_reservation_request(1);
+                    return true;
+                }
                 status_ = ParentStatus::Running;
                 if (next_slice_ns_ == 0) next_slice_ns_ = config_.time_start_ns;
                 emit_state(0);
@@ -60,6 +66,7 @@ public:
                     status_ == ParentStatus::Rejected)
                     return false;
                 cancel_pending(3);
+                request_reservation_release(2);
                 status_ = ParentStatus::Stopped;
                 emit_state(1);
                 return true;
@@ -96,6 +103,7 @@ public:
             if (it->second == 0) pending_.erase(it);
             if (filled_qty_ >= config_.total_qty) {
                 cancel_pending(4);
+                request_reservation_release(3);
                 status_ = ParentStatus::Finished;
                 emit_state(4);
             }
@@ -108,15 +116,66 @@ public:
         emit_progress(fill.price_e4 > 0 ? fill.price_e4 : market_.last_e4);
     }
 
+    void on_reservation(const lumin::wire::ResvEvent& event) override
+    {
+        if (event.parent_id != config_.parent_id) return;
+        const uint8_t expected_kind = config_.side == static_cast<uint8_t>(lumin::wire::Side::kSell) ? 2 : 1;
+        if (event.evt != 4 && event.kind != expected_kind) return;
+        // Consume events are accounting-only and intentionally carry no
+        // request id. Reserve and release responses track separate request
+        // ids so a reserve reply delayed past STOP can still be released.
+        const bool reserve_response = event.request_id != 0 && event.request_id == reserve_request_id_;
+        const bool release_response = event.request_id != 0 && event.request_id == release_request_id_;
+        if (event.evt != 2 && !reserve_response && !release_response) return;
+        if (event.err_code != 0) {
+            reservation_pending_ = false;
+            reservation_held_ = false;
+            if (release_response || status_ == ParentStatus::Stopped || status_ == ParentStatus::Finished) {
+                start_requested_ = false;
+                return;
+            }
+            start_requested_ = false;
+            cancel_pending(2);
+            status_ = ParentStatus::Rejected;
+            emit_state(2);
+            emit_progress(market_.last_e4);
+            return;
+        }
+        switch (event.evt) {
+            case 1:
+                reservation_pending_ = false;
+                reservation_held_ = true;
+                if (start_requested_ && status_ == ParentStatus::Pending) {
+                    status_ = ParentStatus::Running;
+                    if (next_slice_ns_ == 0) next_slice_ns_ = config_.time_start_ns;
+                    emit_state(0);
+                } else if (status_ == ParentStatus::Stopped || !start_requested_) {
+                    emit_reservation_request(2);
+                }
+                break;
+            case 2:
+                break;
+            case 3:
+            case 4:
+                reservation_pending_ = false;
+                reservation_held_ = false;
+                break;
+            default:
+                break;
+        }
+    }
+
     void on_timer(int64_t now_ns) override
     {
         if (status_ != ParentStatus::Running) return;
         if (config_.time_end_ns > 0 && now_ns >= config_.time_end_ns) {
             cancel_pending(4);
             if (filled_qty_ >= config_.total_qty) {
+                request_reservation_release(3);
                 status_ = ParentStatus::Finished;
                 emit_state(4);
             } else {
+                request_reservation_release(3);
                 status_ = ParentStatus::Stopped;
                 emit_state(3);
             }
@@ -248,6 +307,45 @@ private:
         }
     }
 
+    void emit_reservation_request(uint8_t reason)
+    {
+        const int64_t price = has_market_ && market_.last_e4 > 0
+                                  ? market_.last_e4
+                                  : (config_.price_hi > 0 ? config_.price_hi
+                                                          : (config_.price_lo > 0 ? config_.price_lo
+                                                                                  : kDefaultReservePriceE4));
+        Output output;
+        output.kind = OutputKind::ReservationRequest;
+        output.reservation_request.parent_id = config_.parent_id;
+        output.reservation_request.request_id = ++reservation_request_id_;
+        output.reservation_request.kind = config_.side == static_cast<uint8_t>(lumin::wire::Side::kSell) ? 2 : 1;
+        output.reservation_request.op = reason == 1 ? 1 : 2;
+        output.reservation_request.reason = reason;
+        output.reservation_request.qty = std::max<int64_t>(0, config_.total_qty - filled_qty_);
+        output.reservation_request.amount = output.reservation_request.kind == 1
+                                                ? safe_mul(output.reservation_request.qty, price)
+                                                : 0;
+        output.reservation_request.price_ref = price;
+        output.reservation_request.ts_ns = market_.ts_ns;
+        reservation_pending_ = true;
+        if (output.reservation_request.op == 1) reserve_request_id_ = output.reservation_request.request_id;
+        else release_request_id_ = output.reservation_request.request_id;
+        outputs_.push_back(output);
+    }
+
+    void request_reservation_release(uint8_t reason)
+    {
+        start_requested_ = false;
+        if (reservation_held_ || reservation_pending_) emit_reservation_request(reason);
+    }
+
+    static int64_t safe_mul(int64_t left, int64_t right)
+    {
+        if (left <= 0 || right <= 0) return 0;
+        if (left > std::numeric_limits<int64_t>::max() / right) return std::numeric_limits<int64_t>::max();
+        return left * right;
+    }
+
     void cancel_pending(uint8_t reason)
     {
         for (const auto& item : pending_) {
@@ -293,6 +391,12 @@ protected:
     ParentStatus status_{ParentStatus::Pending};
     MarketData market_{};
     bool has_market_{false};
+    bool start_requested_{false};
+    bool reservation_pending_{false};
+    bool reservation_held_{false};
+    uint64_t reservation_request_id_{0};
+    uint64_t reserve_request_id_{0};
+    uint64_t release_request_id_{0};
     int64_t filled_qty_{0};
     int64_t avg_fill_price_e4_{0};
     int64_t next_slice_ns_{0};

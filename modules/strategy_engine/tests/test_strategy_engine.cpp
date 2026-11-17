@@ -51,6 +51,17 @@ lumin::wire::MdL1Snapshot market(int64_t ts, int64_t volume) {
     return result;
 }
 
+lumin::wire::ResvEvent reserved(uint64_t parent_id, uint64_t request_id, uint32_t error = 0) {
+    lumin::wire::ResvEvent result{};
+    result.parent_id = parent_id;
+    result.kind = 1;
+    result.evt = 1;
+    result.request_id = request_id;
+    result.err_code = error;
+    result.balance = error == 0 ? 1'000'000'000 : 0;
+    return result;
+}
+
 void test_twap() {
     auto transport = std::make_unique<Transport>();
     auto* out = transport.get();
@@ -59,6 +70,10 @@ void test_twap() {
     assert(process.submit(Input{InputKind::EntityControl, create, {}, {}}));
     auto start = control(42, AlgoKind::Twap, Action::Start);
     assert(process.submit(Input{InputKind::EntityControl, start, {}, {}}));
+    bool reservation_requested = false;
+    for (const auto& item : out->outputs) reservation_requested |= item.kind == OutputKind::ReservationRequest;
+    assert(reservation_requested);
+    assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(42, 1)}));
     auto md = market(1, 1000);
     assert(process.submit(Input{InputKind::Market, {}, md, {}}));
     process.run_once(1);
@@ -95,6 +110,7 @@ void test_pov_and_stop() {
     assert(process.submit(Input{InputKind::EntityControl, create, {}, {}}));
     auto start = control(43, AlgoKind::Pov, Action::Start);
     assert(process.submit(Input{InputKind::EntityControl, start, {}, {}}));
+    assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(43, 1)}));
     auto md = market(1, 1000);
     process.submit(Input{InputKind::Market, {}, md, {}});
     process.run_once(1);
@@ -117,10 +133,74 @@ void test_pov_and_stop() {
     (void)client_id;
 }
 
+void test_reservation_rejection_blocks_orders()
+{
+    auto transport = std::make_unique<Transport>();
+    auto* out = transport.get();
+    StrategyProcess process(std::move(transport));
+    auto create = control(44, AlgoKind::Twap, Action::Create, 100);
+    assert(process.submit(Input{InputKind::EntityControl, create, {}, {}}));
+    auto start = control(44, AlgoKind::Twap, Action::Start);
+    assert(process.submit(Input{InputKind::EntityControl, start, {}, {}}));
+    assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(44, 1, 38002)}));
+    assert(process.find(44)->status() == ParentStatus::Rejected);
+    auto md = market(1, 1000);
+    process.submit(Input{InputKind::Market, {}, md, {}});
+    process.run_once(1);
+    for (const auto& item : out->outputs) assert(item.kind != OutputKind::ChildOrder);
+}
+
+void test_terminal_window_releases_reservation()
+{
+    auto transport = std::make_unique<Transport>();
+    auto* out = transport.get();
+    StrategyProcess process(std::move(transport));
+    auto create = control(45, AlgoKind::Twap, Action::Create, 100);
+    assert(process.submit(Input{InputKind::EntityControl, create, {}, {}}));
+    auto start = control(45, AlgoKind::Twap, Action::Start);
+    assert(process.submit(Input{InputKind::EntityControl, start, {}, {}}));
+    assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(45, 1)}));
+    process.submit(Input{InputKind::Market, {}, market(1, 1000), {}});
+    process.run_once(1);
+    process.run_once(20'000'000LL);
+    assert(process.find(45)->status() == ParentStatus::Stopped);
+
+    bool released = false;
+    for (const auto& item : out->outputs) {
+        if (item.kind == OutputKind::ReservationRequest && item.reservation_request.op == 2 &&
+            item.reservation_request.reason == 3) {
+            released = true;
+        }
+    }
+    assert(released);
+}
+
+void test_delayed_reservation_reply_is_released_after_stop()
+{
+    auto transport = std::make_unique<Transport>();
+    auto* out = transport.get();
+    StrategyProcess process(std::move(transport));
+    auto create = control(46, AlgoKind::Twap, Action::Create, 100);
+    assert(process.submit(Input{InputKind::EntityControl, create, {}, {}}));
+    assert(process.submit(Input{InputKind::EntityControl, control(46, AlgoKind::Twap, Action::Start), {}, {}}));
+    assert(process.submit(Input{InputKind::EntityControl, control(46, AlgoKind::Twap, Action::Stop), {}, {}}));
+    assert(process.find(46)->status() == ParentStatus::Stopped);
+    assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(46, 1)}));
+
+    size_t releases = 0;
+    for (const auto& item : out->outputs) {
+        if (item.kind == OutputKind::ReservationRequest && item.reservation_request.op == 2) ++releases;
+    }
+    assert(releases >= 2);
+}
+
 }  // namespace
 
 int main() {
     test_twap();
     test_pov_and_stop();
+    test_reservation_rejection_blocks_orders();
+    test_terminal_window_releases_reservation();
+    test_delayed_reservation_reply_is_released_after_stop();
     return 0;
 }

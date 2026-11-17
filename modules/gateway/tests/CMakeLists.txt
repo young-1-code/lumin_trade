@@ -51,6 +51,12 @@ target_link_libraries(test_child_order_bridge PRIVATE lumin::gw lumin::comm lumi
 target_compile_options(test_child_order_bridge PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_child_order_bridge COMMAND test_child_order_bridge)
 
+# Reservation request/consume/release accounting and idempotency.
+add_executable(test_reservation_ledger test_reservation_ledger.cc)
+target_link_libraries(test_reservation_ledger PRIVATE lumin::gw lumin::comm)
+target_compile_options(test_reservation_ledger PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_reservation_ledger COMMAND test_reservation_ledger)
+
 if(APPLE)
     # macOS has no /dev/shm mount. byte_channel still uses regular files with
     # MAP_SHARED, so keep CTest self-contained by assigning a writable prefix
@@ -66,6 +72,7 @@ if(APPLE)
         test_e2e_dual_gateway
         test_trade_core
         test_child_order_bridge
+        test_reservation_ledger
         PROPERTIES ENVIRONMENT
         "LUMIN_SHARED_MEMORY_PREFIX=${LUMIN_GATEWAY_TEST_SHARED_PREFIX}")
 endif()

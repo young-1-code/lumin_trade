@@ -188,7 +188,7 @@ if ! grep -Eq 'demo_orders=[1-9][0-9]*' "$LOG_DIR/trade.log"; then
   cat "$LOG_DIR/trade.log" >&2
   exit 1
 fi
-if ! grep -Eq 'demo_reports=[2-9][0-9]*' "$LOG_DIR/trade.log"; then
+if ! grep -Eq 'demo_reports=([2-9]|[1-9][0-9]+)' "$LOG_DIR/trade.log"; then
   echo "error: no execution reports were emitted" >&2
   cat "$LOG_DIR/trade.log" >&2
   exit 1

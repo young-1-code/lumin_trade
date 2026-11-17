@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -10,6 +11,7 @@
 #include "comm/codec/time.h"
 #include "comm/wire/engine_gateway_msgs.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
+#include "gateway/trade_gateway/reservation_ledger.h"
 #include "trade_gateway/core/core.hpp"
 
 namespace lumin::gw {
@@ -20,12 +22,17 @@ namespace lumin::gw {
 // TradeGwApp's existing external-report queue.
 class ChildOrderBridge final {
  public:
-    ChildOrderBridge(TradeGwApp& app, lumin::trade_gateway::GatewayCore& core) : app_(app), core_(core) {}
+    ChildOrderBridge(TradeGwApp& app, lumin::trade_gateway::GatewayCore& core,
+                     ReservationLedger* reservations = nullptr)
+        : app_(app), core_(core), reservations_(reservations)
+    {}
 
     int on_child_order(const wire::ChildOrderMsg& child)
     {
         if (child.client_order_id == 0 || child.acct_id == 0 || child.qty <= 0 || child.price <= 0 ||
-            child.symbol[0] == '\0') {
+            child.symbol[0] == '\0' ||
+            (child.side != static_cast<uint8_t>(wire::Side::kBuy) &&
+             child.side != static_cast<uint8_t>(wire::Side::kSell))) {
             return comm::kErrInvalidSubscription;
         }
         // The engine may retry a child frame after a transport timeout. The
@@ -44,16 +51,64 @@ class ChildOrderBridge final {
         request.price_e4 = child.price;
         request.quantity = child.qty;
 
+        bool reservation_consumed = false;
+        const uint8_t reservation_kind = child.side == static_cast<uint8_t>(wire::Side::kSell) ? 2 : 1;
+        const int64_t reservation_amount = child.price > 0 && child.qty <= std::numeric_limits<int64_t>::max() / child.price
+                                               ? child.price * child.qty
+                                               : std::numeric_limits<int64_t>::max();
+        if (reservations_ != nullptr && child.parent_id != 0) {
+            wire::ResvEvent reservation{};
+            const bool reserved = reservations_->consume(child.parent_id, reservation_kind, child.qty,
+                                                          reservation_amount, reservation);
+            reservation_consumed = reserved;
+            const int reservation_result = app_.publish_reservation_event(reservation);
+            if (reservation_result != 0) {
+                if (reserved) (void)release_consumed_reservation(child.parent_id, reservation_kind, child.qty,
+                                                                  reservation_amount);
+                return reservation_result;
+            }
+            if (!reserved) {
+                wire::ExecutionReport rejected = base_report(child, 0);
+                rejected.rpt_type = static_cast<uint8_t>(wire::RptType::kRiskRejected);
+                rejected.reject_source = 1;
+                rejected.err_code = reservation.err_code;
+                rejected.report_seq = allocate_report_seq();
+                if (rejected.report_seq == 0) return comm::kErrChannelUnavailable;
+                rejected.ts_ns = static_cast<int64_t>(lumin::codec::epoch_ns_now());
+                return app_.enqueue_external_report(rejected);
+            }
+        }
+
         const std::size_t report_cursor = core_.reports().size();
         const uint64_t gateway_id = core_.place(request);
-        if (gateway_id == 0) return comm::kErrChannelUnavailable;
+        if (gateway_id == 0) {
+            if (reservation_consumed) {
+                const int result = release_consumed_reservation(child.parent_id, reservation_kind, child.qty,
+                                                                 reservation_amount);
+                if (result != 0) return result;
+            }
+            return comm::kErrChannelUnavailable;
+        }
         bindings_[gateway_id] = Binding{child.parent_id, child.client_order_id, child.prod_id,
                                         static_cast<uint8_t>(child.biz), static_cast<uint8_t>(child.side)};
         child_to_gateway_[child.client_order_id] = gateway_id;
 
         const auto* order = core_.find(gateway_id);
-        if (order == nullptr) return comm::kErrChannelUnavailable;
-        if (order->status == lumin::trade_gateway::OrderStatus::kRejected && core_.reports().size() == report_cursor) {
+        if (order == nullptr) {
+            if (reservation_consumed) {
+                const int result = release_consumed_reservation(child.parent_id, reservation_kind, child.qty,
+                                                                 reservation_amount);
+                if (result != 0) return result;
+            }
+            return comm::kErrChannelUnavailable;
+        }
+        if (order->status == lumin::trade_gateway::OrderStatus::kRejected) {
+            if (reservation_consumed) {
+                const int result = release_consumed_reservation(child.parent_id, reservation_kind, child.qty,
+                                                                 reservation_amount);
+                if (result != 0) return result;
+            }
+            if (core_.reports().size() != report_cursor) return drain_reports(report_cursor);
             wire::ExecutionReport rejected = base_report(child, gateway_id);
             rejected.rpt_type = static_cast<uint8_t>(wire::RptType::kRiskRejected);
             rejected.reject_source = 1;
@@ -72,6 +127,20 @@ class ChildOrderBridge final {
         if (it == child_to_gateway_.end()) return enqueue_cancel_rejected(child, 0);
         const std::size_t report_cursor = core_.reports().size();
         if (!core_.cancel(it->second)) return enqueue_cancel_rejected(child, it->second);
+        if (reservations_ != nullptr && child.parent_id != 0) {
+            const auto* order = core_.find(it->second);
+            if (order != nullptr && order->leaves_qty > 0 &&
+                (order->status == lumin::trade_gateway::OrderStatus::kCancelled ||
+                 order->status == lumin::trade_gateway::OrderStatus::kPartFilledCancel)) {
+                const uint8_t kind = child_to_kind(child);
+                const int64_t amount = order->request.price_e4 > 0 &&
+                                               order->leaves_qty <= std::numeric_limits<int64_t>::max() / order->request.price_e4
+                                           ? order->request.price_e4 * order->leaves_qty
+                                           : std::numeric_limits<int64_t>::max();
+                if (release_consumed_reservation(child.parent_id, kind, order->leaves_qty, amount) != 0)
+                    return comm::kErrChannelUnavailable;
+            }
+        }
         return drain_reports(report_cursor);
     }
 
@@ -199,11 +268,27 @@ class ChildOrderBridge final {
         return 0;
     }
 
+    int release_consumed_reservation(uint64_t parent_id, uint8_t kind, int64_t qty, int64_t amount)
+    {
+        if (reservations_ == nullptr || parent_id == 0) return 0;
+        wire::ResvEvent release{};
+        if (!reservations_->release_consumed(parent_id, kind, qty, amount, release))
+            return comm::kErrChannelUnavailable;
+        return app_.publish_reservation_event(release);
+    }
+
     TradeGwApp& app_;
     lumin::trade_gateway::GatewayCore& core_;
+    ReservationLedger* reservations_ = nullptr;
     std::unordered_map<uint64_t, Binding> bindings_;
     std::unordered_map<uint64_t, uint64_t> child_to_gateway_;
     std::unordered_set<uint64_t> published_;
+
+    uint8_t child_to_kind(const wire::ChildCancelMsg& child) const
+    {
+        const auto binding = bindings_.find(child_to_gateway_.at(child.client_order_id));
+        return binding != bindings_.end() && binding->second.side == static_cast<uint8_t>(wire::Side::kSell) ? 2 : 1;
+    }
 };
 
 }  // namespace lumin::gw

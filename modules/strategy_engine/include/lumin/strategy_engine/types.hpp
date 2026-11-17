@@ -54,7 +54,7 @@ struct Command {
     Config amendment{};
 };
 
-enum class OutputKind : uint8_t { ChildOrder, ChildCancel, ParentState, Progress, CtrlAck };
+enum class OutputKind : uint8_t { ChildOrder, ChildCancel, ParentState, Progress, CtrlAck, ReservationRequest };
 
 struct Output {
     OutputKind kind{OutputKind::Progress};
@@ -63,6 +63,7 @@ struct Output {
     lumin::wire::ParentStateMsg parent_state{};
     lumin::wire::ProgressSnapshotMsg progress{};
     lumin::wire::CtrlAck ctrl_ack{};
+    lumin::wire::ResvRequest reservation_request{};
 };
 
 struct Snapshot {

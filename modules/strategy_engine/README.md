@@ -8,6 +8,7 @@
 - POV：按行情累计成交量增量 × 参与率计算目标量，并受对手盘深度上限约束；
 - 母单生命周期：create/start/pause/resume/stop/amend；
 - 子单生成、成交累计、部分成交、完成/到期、暂停和终止撤单；
+- 启动前资金/券源预占，子单消耗、拒绝回滚和终止/到期释放；
 - `ParentStateMsg`、`ProgressSnapshotMsg`、`ChildOrderMsg`、`ChildCancelMsg` 和 `CtrlAck` 输出；
 - `StrategyProcess` 输入/输出传输抽象，以及可用于本地联调的 stdin 文本协议；`--shared` 接入真实 byte_channel Shared 通道。
 
@@ -41,4 +42,5 @@ market 600519 1 16880000 10000 1000 1000 1000 1000 1000 1000 1000
 `EntityCtrl`/`ExecutionReport`/`MdL1Snapshot` 映射到该接口，并将执行器输出
 编码到 `lumin.eng.evt`。当前 MVP 已由 trade_gateway 的 ChildOrderBridge 接收
 子单并通过 MockAdapter 产生回报；query_gateway 和 trade-backend 会把母单状态、
-进度和成交回报转成 WS 事件。真实柜台、预占风控和 VWAP 仍待后续接入。
+进度和成交回报转成 WS 事件。预占当前使用网关同步记账 MVP，真实账户/券源服务和
+VWAP 仍待后续接入。

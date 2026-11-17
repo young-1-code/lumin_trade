@@ -79,6 +79,13 @@ public:
                 std::cout << "ack " << output.ctrl_ack.ctrl_id << ' ' << output.ctrl_ack.entity_id << ' '
                           << static_cast<unsigned>(output.ctrl_ack.accepted) << ' ' << output.ctrl_ack.err_code << '\n';
                 break;
+            case OutputKind::ReservationRequest:
+                std::cout << "reserve " << output.reservation_request.parent_id << ' '
+                          << output.reservation_request.request_id << ' '
+                          << static_cast<unsigned>(output.reservation_request.kind) << ' '
+                          << static_cast<unsigned>(output.reservation_request.op) << ' '
+                          << output.reservation_request.qty << ' ' << output.reservation_request.amount << '\n';
+                break;
         }
         std::cout.flush();
         return true;

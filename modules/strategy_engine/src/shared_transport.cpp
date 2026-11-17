@@ -90,6 +90,11 @@ bool SharedTransport::decode_report(const lumin::gw::Frame& frame, Input& input)
             std::memcpy(&input.report, frame.body, sizeof(input.report));
             input.kind = InputKind::ExecutionReport;
             return true;
+        case lumin::comm::MsgType::kResvEvent:
+            if (frame.body_len != sizeof(lumin::wire::ResvEvent)) return false;
+            std::memcpy(&input.reservation, frame.body, sizeof(input.reservation));
+            input.kind = InputKind::ReservationEvent;
+            return true;
         default:
             // Heartbeats, RESYNC marks and terminal commands are handled by
             // the channel/session layer in later MVP iterations.
@@ -122,6 +127,9 @@ bool SharedTransport::publish(const Output& output)
         case OutputKind::CtrlAck:
             return engine_.push(static_cast<uint16_t>(lumin::comm::MsgType::kCtrlAck), lumin::comm::kSrcEngine,
                                 &output.ctrl_ack, sizeof(output.ctrl_ack)) == 0;
+        case OutputKind::ReservationRequest:
+            return engine_.push(static_cast<uint16_t>(lumin::comm::MsgType::kResvRequest), lumin::comm::kSrcEngine,
+                                &output.reservation_request, sizeof(output.reservation_request)) == 0;
         case OutputKind::ParentState:
             return engine_.push(static_cast<uint16_t>(lumin::comm::MsgType::kParentState), lumin::comm::kSrcEngine,
                                 &output.parent_state, sizeof(output.parent_state)) == 0;

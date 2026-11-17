@@ -17,6 +17,7 @@ public:
     virtual bool command(const Command& command) = 0;
     virtual void on_market(const MarketData& market) = 0;
     virtual void on_fill(const Fill& fill) = 0;
+    virtual void on_reservation(const lumin::wire::ResvEvent& event) = 0;
     virtual void on_timer(int64_t now_ns) = 0;
     virtual std::vector<Output> drain() = 0;
     virtual Snapshot snapshot() const = 0;

@@ -1,7 +1,8 @@
 // trade_gateway 应用骨架(锚《通信数据结构设计》§2.4 通道拓扑、§2.5 恢复):
 // 三通道接线 + 引擎事件到 fanout 的线级投影 + 引擎 boot 变化触发 RESYNC。
 // gRPC 写入口通过外部回报队列接入业务内核;本文件仍负责通道平面与恢复协议。
-// 引擎侧 0x0101–0x0104 继续保留为业务引擎桥接占位,避免在通道线程内重复生产。
+// 子单、撤单和预占请求由宿主注入业务 handler，在 step() 线程内执行并把回执
+// 发布到 reports/fanout，保证 SPSC producer 只有一个归属者。
 //
 // 线程模型:单线程 step() 驱动 —— 排空 eng.evt、排空 md.snapshot、补两路
 // 心跳;生产者 push 为短自旋(拥塞超时 51002),消费为两段式零等待。
@@ -50,6 +51,7 @@ class TradeGwApp {
  public:
     using ChildOrderHandler = std::function<int(const wire::ChildOrderMsg&)>;
     using ChildCancelHandler = std::function<int(const wire::ChildCancelMsg&)>;
+    using ReservationHandler = std::function<int(const wire::ResvRequest&, wire::ResvEvent&)>;
 
     // Thread 模式必须先 attach_engine/attach_md;Shared 模式按 topic 订阅,
     // 引擎/行情未启动时阻塞重试(锚 §2.5「重试直至出现」),返回 0。
@@ -139,12 +141,25 @@ class TradeGwApp {
     bool md_silent(uint64_t now_mono_ns) const { return md_.silent(now_mono_ns); }
     uint64_t demo_order_count() const { return demo_order_count_; }
     uint64_t demo_report_count() const { return demo_report_count_; }
+    uint64_t reservation_event_count() const { return reservation_event_count_; }
 
     // The strategy engine emits child orders on the same single-consumer step
     // loop. The business bridge is injected by the process host so this
     // channel-plane class remains independent from GatewayCore.
     void set_child_order_handler(ChildOrderHandler handler) { child_order_handler_ = std::move(handler); }
     void set_child_cancel_handler(ChildCancelHandler handler) { child_cancel_handler_ = std::move(handler); }
+    void set_reservation_handler(ReservationHandler handler) { reservation_handler_ = std::move(handler); }
+
+    int publish_reservation_event(const wire::ResvEvent& event)
+    {
+        int result = reports_.push(static_cast<uint16_t>(comm::MsgType::kResvEvent), comm::kSrcGateway,
+                                   &event, sizeof(event));
+        if (result != 0) return result;
+        result = fanout_.push(static_cast<uint16_t>(comm::MsgType::kResvEvent), comm::kSrcGateway,
+                              &event, sizeof(event));
+        if (result == 0) ++reservation_event_count_;
+        return result;
+    }
 
     // RPC workers enqueue EntityCtrl here; the step thread is the sole
     // producer of the SPSC reports channel and publishes controls in order.
@@ -290,8 +305,8 @@ class TradeGwApp {
     }
 
     // 0x0103、0x0105–0x0107 是引擎回执/状态/进度/事件,按线级原样投影到 fanout
-    // (src_id 保持引擎,seq 由 fanout 通道重编);0x0101–0x0104 是业务
-    // 指令,留给业务内核桥接,骨架只计数。
+    // (src_id 保持引擎,seq 由 fanout 通道重编);子单、撤单和预占指令交给业务
+    // handler，handler 的回报由同一 step 线程发布。
     int handle_engine_frame(const Frame& frame)
     {
         switch (static_cast<comm::MsgType>(frame.hdr.msg_type)) {
@@ -327,8 +342,20 @@ class TradeGwApp {
                 ++engine_msg_count_;
                 return 0;
             case comm::MsgType::kResvRequest:
-                ++engine_msg_count_;
-                return 0;
+                if (frame.body_len != sizeof(wire::ResvRequest)) return comm::kErrFrameCheck;
+                if (reservation_handler_ == nullptr) {
+                    ++engine_msg_count_;
+                    return 0;
+                }
+                {
+                    wire::ResvRequest request{};
+                    std::memcpy(&request, frame.body, sizeof(request));
+                    wire::ResvEvent event{};
+                    const int result = reservation_handler_(request, event);
+                    if (result != 0) return result;
+                    ++engine_msg_count_;
+                    return publish_reservation_event(event);
+                }
             default:
                 return 0;  // heartbeat 已在 FrameSubscriber 内跟踪
         }
@@ -420,9 +447,11 @@ class TradeGwApp {
     bool demo_started_ = false;
     uint64_t demo_order_count_ = 0;
     uint64_t demo_report_count_ = 0;
+    uint64_t reservation_event_count_ = 0;
     uint64_t external_report_seq_ = 0;
     ChildOrderHandler child_order_handler_;
     ChildCancelHandler child_cancel_handler_;
+    ReservationHandler reservation_handler_;
     struct ExternalReport {
         wire::ExecutionReport report{};
         bool reports_sent = false;

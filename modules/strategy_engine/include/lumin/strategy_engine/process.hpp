@@ -12,13 +12,14 @@
 
 namespace lumin::strategy {
 
-enum class InputKind : uint8_t { EntityControl, Market, ExecutionReport };
+enum class InputKind : uint8_t { EntityControl, Market, ExecutionReport, ReservationEvent };
 
 struct Input {
     InputKind kind{InputKind::Market};
     lumin::wire::EntityCtrl entity_control{};
     lumin::wire::MdL1Snapshot market{};
     lumin::wire::ExecutionReport report{};
+    lumin::wire::ResvEvent reservation{};
 };
 
 class IProcessTransport {
@@ -46,6 +47,7 @@ private:
     bool handle_control(const lumin::wire::EntityCtrl& control);
     void handle_market(const lumin::wire::MdL1Snapshot& market);
     void handle_report(const lumin::wire::ExecutionReport& report);
+    void handle_reservation(const lumin::wire::ResvEvent& event);
     void publish_outputs(IExecutor& executor);
     static Config decode_config(const lumin::wire::EntityCtrl& control);
     static MarketData decode_market(const lumin::wire::MdL1Snapshot& market);
