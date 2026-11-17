@@ -194,7 +194,15 @@ void StrategyProcess::handle_resync(const lumin::wire::ResyncMark&, bool begin)
 
 void StrategyProcess::publish_outputs(IExecutor& executor)
 {
-    if (resyncing_) return;
+    if (resyncing_) {
+        // Replay inputs can update an executor and enqueue compensating
+        // actions. Those actions describe the pre-recovery view and must not
+        // be sent after RESYNC_END as duplicate child orders. The authoritative
+        // state is already applied to the executor; discard only the queued
+        // side effects and let the first post-resync timer derive fresh work.
+        (void)executor.drain();
+        return;
+    }
     for (const Output& output : executor.drain()) {
         if (transport_ && transport_->publish(output)) ++published_outputs_;
     }
