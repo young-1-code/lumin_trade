@@ -106,6 +106,7 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
     // Wait for the strategy heartbeat before publishing demo controls so the
     // create/start pair cannot be skipped during process startup.
     bool demo_pending = demo;
+    uint64_t demo_not_before_mono_ns = 0;
 
 #ifdef LUMIN_GATEWAY_HAS_GRPC
     std::shared_ptr<lumin::trade_gateway::MockAdapter> grpc_adapter;
@@ -149,6 +150,16 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
             return 1;
         }
         if (demo_pending && app.engine_boot_id() != 0) {
+            // Allow the strategy process a short scheduling window after its
+            // first heartbeat to finish entering its run loop. This protects
+            // against a heartbeat observed while the child is still flushing
+            // startup state, while keeping the demo deterministic on macOS.
+            if (demo_not_before_mono_ns == 0) {
+                demo_not_before_mono_ns = get_ns_monotonic() + 300'000'000ULL;
+            }
+        }
+        if (demo_pending && demo_not_before_mono_ns != 0 &&
+            get_ns_monotonic() >= demo_not_before_mono_ns) {
             const int demo_result = app.start_demo(lumin::codec::epoch_ns_now());
             if (demo_result != 0) {
                 log_line("trade-gateway", "demo control injection failed: " + std::to_string(demo_result));
