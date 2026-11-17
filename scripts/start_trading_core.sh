@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
+  cat <<'MSG'
+usage: scripts/start_trading_core.sh
+Starts market-data, strategy-engine, trade-gateway and query-gateway in dependency order.
+Use LUMIN_TOPIC_SUFFIX to isolate a parallel Shared-memory run.
+MSG
+  exit 0
+fi
+
+pids=()
+names=()
+cleanup() {
+  trap - EXIT INT TERM
+  for pid in "${pids[@]:-}"; do kill -TERM "$pid" 2>/dev/null || true; done
+  for pid in "${pids[@]:-}"; do wait "$pid" 2>/dev/null || true; done
+}
+trap cleanup EXIT INT TERM
+
+start_component() {
+  local name="$1"
+  local script="$2"
+  echo "starting $name"
+  "$SCRIPT_DIR/$script" &
+  pids+=("$!")
+  names+=("$name")
+  sleep "${LUMIN_CORE_START_GAP_SECONDS:-0.5}"
+}
+
+start_component market-data start_market_data.sh
+start_component strategy-engine start_strategy_engine.sh
+start_component trade-gateway start_trade_gateway.sh
+start_component query-gateway start_query_gateway.sh
+
+cat <<'MSG'
+trading core started. Startup order: market-data -> strategy-engine -> trade-gateway -> query-gateway.
+Set LUMIN_TOPIC_SUFFIX to isolate a parallel run and LUMIN_SHARED_MEMORY_PREFIX to choose the IPC directory.
+Press Ctrl-C to stop all trading-core processes.
+MSG
+
+while :; do
+  for index in "${!pids[@]}"; do
+    if ! kill -0 "${pids[$index]}" 2>/dev/null; then
+      echo "${names[$index]} stopped unexpectedly" >&2
+      exit 1
+    fi
+  done
+  sleep 1
+done
