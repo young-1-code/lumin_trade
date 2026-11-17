@@ -1,6 +1,6 @@
 # lumin_comm — 通信契约单一事实源
 
-四个核心进程(trade_gateway / query_gateway / 策略引擎 / market_data)之间全部热路径线上消息的契约层。
+五个核心进程(trade-manager / trade_gateway / query_gateway / 策略引擎 / market_data)之间全部热路径线上消息的契约层。
 header-only、C++17、无异常:消费进程以 `-I modules/comm_base` 引 `"comm/xxx.h"` 直接共享,
 不产二进制、无链接边界,契约漂移在编译期暴露(`LUMIN_POD_CHECK` 尺寸冻结)。
 
@@ -21,12 +21,13 @@ modules/comm_base/comm/
 │  ├─ fixed_point.h  ├─ symbol.h  ├─ signal_id.h  ├─ time.h
 │  └─ lumin_codec.py               # Python 侧同源实现(测试要点 4 对拍)
 ├─ proto/
-│  └─ trading.proto                # §5.2 BFF ↔ trade_gateway/query_gateway gRPC 契约
+│  └─ trading.proto                # §5.2 BFF ↔ trade-manager/query_gateway gRPC 契约（MVP 兼容网关定义）
 └─ tests/                          # 契约回归 + byte_channel 进程内往返集成
 ```
 
-config_schema 仍属 Spec §6；`trading.proto` 已落地写路径 MVP，C++ 网关构建
-在检测到 grpc++/protoc 时自动生成绑定。
+config_schema 仍属 Spec §6；`trading.proto` 当前保留网关写路径 MVP 兼容定义，目标架构中
+订单命令和历史查询由 `trade-manager` 承载，实时查询与 ReportStream 由 `query_gateway` 承载。
+C++ 网关构建在检测到 grpc++/protoc 时自动生成绑定。
 
 ## 构建与测试
 

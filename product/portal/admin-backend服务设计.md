@@ -12,7 +12,7 @@
 
 ## 1. 设计目标与边界
 
-管理端是 lumin 的管控面，负责身份认证、配置读写、风控审批、运行监控、紧急管控和审计查询。配置中心、监控聚合、审批流和审计投影与 Admin API 共用 `admin-backend` 代码库，并通过 API/worker 角色隔离运行。它不承接普通委托、撤单或母单交易写请求，也不在管理端实现交易风控；交易核心仍由 `trade_gateway` 执行，页面查询和推送由 `query_gateway` 与管理端监控模块提供。
+管理端是 lumin 的管控面，负责身份认证、配置读写、风控审批、运行监控、紧急管控和审计查询。配置中心、监控聚合、审批流和管控面审计与 Admin API 共用 `admin-backend` 代码库，并通过 API/worker 角色隔离运行。它不承接普通委托、撤单或母单交易写请求，也不在管理端实现交易风控；交易命令经 `trade-manager` 进入实时交易组件，页面实时查询和推送由 `query_gateway` 提供，历史交易数据由 `trade-manager` 查询。
 
 页面中的导航对应以下后端能力：工作台聚合快照；产品与账户及柜台模板；用户与权限；系统参数和代码表；风控阈值、禁买名单、两融标的池、审批流；全局急停和账户冻结；柜台连接、策略引擎、交易流水、推送通道、告警中心、服务与主机、行情源、配置下发；审计查询。
 
@@ -47,7 +47,7 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 ### 2.2 数据流原则
 
 - 配置写入采用 `draft → pending_review → approved → published/active` 生命周期；只有发布版本才写 `config.version` 并由核心订阅。
-- 监控查询优先读监控聚合缓存，不因页面查询触碰 `trade_gateway` 热路径；交易流水来自 `query_gateway` 的只读副本（`lumin.gw.fanout`）。
+- 监控查询优先读监控聚合缓存，不因页面查询触碰 `trade_gateway` 热路径；实时交易流水来自 `query_gateway` 的只读副本（`lumin.gw.fanout`），历史订单/成交/对账/绩效来自 `trade-manager` MySQL 查询。
 - 急停和账户冻结落点是 `trade_gateway`。`query_gateway` 仅投影状态给页面。
 - 所有变更操作携带 `Idempotency-Key`，服务端以 `(operator, key)` 去重；复核操作另带 `reviewerId` 和复核认证结果。
 

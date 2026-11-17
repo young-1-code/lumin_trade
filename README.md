@@ -7,7 +7,7 @@
 | 项 | 内容 |
 |---|---|
 | 产品基线 | [`product/产品说明文档.md`](product/产品说明文档.md) |
-| 软件架构 | [`product/architecture/交易系统设计框架.md`](product/architecture/交易系统设计框架.md)（V1.4，网关双进程） |
+| 软件架构 | [`product/architecture/交易系统设计框架.md`](product/architecture/交易系统设计框架.md)（V1.5，trade-manager 与网关双进程） |
 | 读者 | 产品、交易核心、门户前后端、测试、风控合规 |
 
 ## 产品范围
@@ -29,18 +29,22 @@
 
 ## 架构
 
-交易核心是四个 C++ 进程，热路径走 `byte_channel`（SPSC 共享内存），进程诊断统一写入 `flux-log`，周边用 gRPC / REST / WebSocket。查询和页面推送从交易进程拆出，避免拖慢下单和回报。
+交易核心是五个 C++ 进程，热路径走 `byte_channel`（同机共享内存），进程诊断统一写入 `flux-log`，周边用 gRPC / REST / WebSocket。`trade-manager` 负责北向订单入口、订单记录、南向 IPC 路由和交易后处理；查询和页面推送从交易进程拆出，避免拖慢下单和回报。
 
 ```text
   trade-web (React)                 admin-web (React, 内网独立域名)
         │ REST + WS                         │ REST
         ▼                                   ▼
         trade-backend (Node BFF)            admin-backend (Node.js)
-        │ gRPC 写→trade_gw / 读→query_gw    │ 配置中心 / 监控 / 审计（不碰下单链路）
+        │ gRPC → trade-manager              │ 配置中心 / 监控 / 审计（不碰下单链路）
         ▼
-  ┌─ trade_gateway ── byte_channel ── 策略引擎（拆单 + T0）
-  │       │                ▲
-  │       └── lumin.gw.fanout ──► query_gateway（只读副本、查询、推送）
+  ┌─ trade-manager ── byte_channel ──┬─ trade_gateway（风控/柜台）
+  │       │                           └─ 策略引擎（拆单 + T0）
+  │       └── MySQL：订单/成交/记账/结算/对账/绩效
+  │
+  ├─ trade_gateway ── lumin.gw.reports(通用多订阅) ──► 策略引擎 + trade-manager
+  ├─ 策略引擎 ── lumin.eng.evt(通用多订阅) ──► trade_gateway + trade-manager
+  └─ trade_gateway ── lumin.gw.fanout ──► query_gateway（只读副本、查询、推送）
   │
   └── 行情与信号网关 ◄── gRPC ── AI 模型服务（Python，只出信号、不碰账户）
             ▲
@@ -53,8 +57,10 @@
 
 | topic | 方向 | 作用 |
 |---|---|---|
-| `lumin.eng.evt` | 引擎 → trade_gateway | 子单、撤单、预占、母单状态/进度、T0 |
-| `lumin.gw.reports` | trade_gateway → 引擎 | 回报、控制回执、RESYNC |
+| `lumin.tm.gateway.cmd` | trade-manager → trade_gateway | 普通委托、撤单和网关控制命令 |
+| `lumin.tm.strategy.cmd` | trade-manager → 策略引擎 | 母单、T0 和策略控制命令 |
+| `lumin.eng.evt` | 策略引擎 → trade_gateway + trade-manager | 子单、撤单、预占、母单状态/进度、T0；通用多订阅 |
+| `lumin.gw.reports` | trade_gateway → 策略引擎 + trade-manager | 回报、控制回执、RESYNC；通用多订阅 |
 | `lumin.gw.fanout` | trade_gateway → query_gateway | 线级投影，供只读副本与页面推送 |
 | `lumin.md.snapshot` / `lumin.md.signal` | 行情网关扇出 | L1 快照与 AI 信号 |
 
@@ -67,6 +73,7 @@ lumin_trade/
 │   ├── risk/                风控规则
 │   ├── portal/              交易终端与管理后台设计
 │   ├── gateway/             交易网关第一阶段设计
+│   ├── trade-manager/       订单入口、IPC 路由、交易历史与结算设计
 │   └── prototypes/          架构图与后台页面原型
 ├── docs/                    工程资料：规范、手册、调研、实现计划（不改产品规格）
 │   ├── standards/  guides/  research/  plans/
@@ -77,6 +84,7 @@ lumin_trade/
     │   ├── flux-log/        统一异步日志（C++20）
     │   └── redis_cache/     Redis 两级缓存（本地读 + 异步写）
     ├── gateway/             trade_gateway + query_gateway 双进程
+    ├── trade_manager/       trade-manager 组件实现（设计见 product/trade-manager）
     ├── market_data/          行情与信号网关（AkShare 回放）
     ├── t0_strategy/         T0 策略进程（不嵌入网关）
     ├── ai_signal/           AI 信号源（cross 选股 / timing 择时，互相隔离）
@@ -96,18 +104,19 @@ lumin_trade/
 | 通信契约 | `modules/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；hiredis 客户端可选启用 |
 | 交易/查询网关 | `modules/gateway` | C++20 + `flux-log` 双进程 Shared 通道、交易 gRPC 写入和 query_gateway ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
+| 交易管理 `trade-manager` | 设计已冻结，代码模块待实现 | 北向 gRPC、MySQL 命令/outbox、订单/成交投影、记账/结算/对账/绩效；南向 byte_channel；不写 Redis |
 | 行情与信号网关 | `modules/market_data` | C++20 + `flux-log` 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
 | 算法拆单引擎 | `modules/strategy_engine` | C++20 + `flux-log` 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
 | T0 策略 | `modules/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
 | AI 信号 | `modules/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `modules/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
-| 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`；`TRADE_GATEWAY_GRPC_ADDR` 转发普通订单，`QUERY_GATEWAY_GRPC_ADDR` 接收异步回报，未配置时使用内存账本 |
+| 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`；订单命令目标为 `trade-manager`，实时回报由 `query_gateway` 提供，未配置时使用内存账本 |
 | 管理后台 | `modules/portal/frontend/admin-web` | 9991 管理端：管理账号、交易账号与资金账户、交易管理、OPS 运维监控 |
 | 管理后台服务 | `modules/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
 | 自动化运维监控 Agent | `modules/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
-尚未在本仓库实现：真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。trade_gateway 已可从 `config/env.toml` 读取 `redis_url` 并在启用 hiredis 时使用 RedisStateStore；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade_gateway 已提供普通限价单/撤单的 gRPC MVP 写路径，真实柜台和完整母单业务桥接仍待接入。
+尚未在本仓库实现：`trade-manager` 代码模块和 MySQL 生产投影、真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。trade_gateway 已可从 `config/env.toml` 读取 `redis_url` 并在启用 hiredis 时使用 RedisStateStore；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade_gateway 的普通限价单/撤单 gRPC MVP 将迁移到 `trade-manager` 北向入口，真实柜台和完整母单业务桥接仍待接入。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
@@ -219,6 +228,7 @@ npm run dev
 | [运维管理后台系统](product/portal/运维管理后台系统.md) | 管控面信息架构与权限 |
 | [admin-backend服务设计](product/portal/admin-backend服务设计.md) | 管理 BFF 接口与状态机 |
 | [gateway/](product/gateway/README.md) | 网关第一阶段：MockAdapter、状态机、Redis 状态镜像 |
+| [trade-manager/](product/trade-manager/README.md) | 订单命令入口、IPC 路由、订单/成交记录、记账、结算、对账和绩效 |
 | [prototypes/](product/prototypes/) | 总体架构图、运维后台页面原型 |
 
 工程资料（`docs/`，不定义对外行为）：

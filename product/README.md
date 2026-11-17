@@ -11,6 +11,7 @@ product/
 ├── risk/                    风控规则（闸链、监控、预占、急停）
 ├── portal/                  交易终端与运维后台的产品/接口设计
 ├── gateway/                 交易网关第一阶段设计（MockAdapter 内核）
+├── trade-manager/           订单、记账、结算、对账与绩效管理组件
 └── prototypes/              可打开的 HTML 原型，不是规格正文
 ```
 
@@ -26,7 +27,7 @@ product/
 
 | 文档 | 内容 |
 |---|---|
-| [交易系统设计框架](architecture/交易系统设计框架.md) | 四 C++ 进程 + 周边服务；trade_gateway / query_gateway 双进程 |
+| [交易系统设计框架](architecture/交易系统设计框架.md) | 五个核心 C++ 进程 + 周边服务；trade-manager 与 trade_gateway/query_gateway 双网关协作 |
 | [通信数据结构设计](architecture/通信数据结构设计.md) | 帧格式、msg_type、标识符、gRPC/配置 KV。`modules/comm_base/comm` 是它的可编译投影，冲突时改代码 |
 | [策略架构设计](architecture/策略架构设计.md) | 策略族、做 T 执行器与网格、拆单算法、执行质量 |
 | [AI模型信号源架构设计](architecture/AI模型信号源架构设计.md) | `cross` 截面选股与 `timing` 单票择时，两套运行时隔离 |
@@ -52,6 +53,10 @@ product/
 ### gateway
 
 [gateway/README.md](gateway/README.md) 是交易网关第一阶段的入口：普通委托闭环、MockAdapter、状态机、Redis 状态镜像与恢复。它只覆盖 `trade_gateway` 的业务内核，不含双进程通道平面（通道计划在 [`docs/plans/`](../docs/plans/)）。
+
+### trade-manager
+
+[trade-manager/README.md](trade-manager/README.md) 是交易管理组件的入口：统一订单命令入口、南向 IPC 路由、订单/成交记录、记账、结算、柜台对账和绩效统计。它不写 Redis 运行态，不接柜台，不替代 `trade_gateway` 的实时风控与执行。
 
 ### prototypes
 

@@ -1,6 +1,6 @@
 # modules/gateway — 交易与查询网关
 
-本目录是交易系统网关的唯一实现位置(框架 §1.2):按「交易面 / 查询面」
+本目录是交易系统网关的实现位置(框架 §1.2):按「交易面 / 查询面」
 拆成两个进程,共用一套 byte_channel 帧平面与 comm 契约。`trade_gateway`
 承担引擎事件处理、回报与线级投影;`query_gateway` 只读消费投影并重建
 查询副本。原单进程 `trade_gateway` 的业务内核保留在
@@ -33,10 +33,10 @@ modules/gateway/
 ```
 
 当 CMake 找到 gRPC C++ 运行时和 `grpc_cpp_plugin` 时，`lumin-trade-gw`
-会编译交易 BFF 写入服务。启动时增加 `--grpc-addr HOST:PORT`，提供
-`OrderService.PlaceOrder/CancelOrder/CancelBatch` 和
-`ParentOrderService.CreateParent/Action`；当前服务使用 MockAdapter 完成
-普通限价单和算法子单的 ACK/成交回报，便于跑通 Web → BFF → 网关 → 策略引擎链路。
+会编译网关侧 gRPC 兼容服务。生产架构中 Web → BFF → trade-manager，
+trade-manager 再通过 `lumin.tm.*` byte_channel 投递到网关；当前 MVP 的
+`--grpc-addr HOST:PORT` 仍保留，用于网关内核和 MockAdapter 的独立测试，
+不代表生产写路径绕过 trade-manager。
 
 同一地址上的 `lumin-query-gw` 同时提供查询侧的
 `ReportStream.Subscribe` 和 `QueryService.GetFills`。`GetFills` 从最近 1024
@@ -66,9 +66,9 @@ ctest --test-dir modules/gateway/build --output-on-failure
 ./modules/gateway/build/lumin-trade-gw --self-check
 ```
 
-如果本机安装了 hiredis，CMake 会自动启用 Redis 状态后端。网关默认读取
-`config/env.toml` 的 `redis_url`，也可以通过 `LUMIN_ENV_FILE` 或 `--config PATH`
-指定配置文件；`--memory-state` 仅用于没有 Redis 客户端的本地开发和测试。密码只在
+如果本机安装了 hiredis，CMake 会自动启用 Redis 状态后端。网关通过
+`lumin::config::load_env` 读取 `config/env.toml` 的 `redis_url`，也可以通过
+`LUMIN_ENV_FILE` 或 `--config PATH` 指定配置文件；`--memory-state` 仅用于没有 Redis 客户端的本地开发和测试。密码只在
 运行时使用，不写入日志。没有 hiredis 时仍可编译，但会明确记录并使用内存状态。
 
 `--self-check` 自建带 pid 后缀的模拟生产者,跑几轮 `step` 后退出,作为
@@ -78,8 +78,10 @@ ctest --test-dir modules/gateway/build --output-on-failure
 
 | topic | 生产者 | 消费者 | 容量 | 语义 |
 |---|---|---|---|---|
-| `lumin.eng.evt` | 引擎 | trade_gateway | 1<<21 | 子单/撤单/预占/状态/进度/T0 事件 |
-| `lumin.gw.reports` | trade_gateway | 引擎 | 1<<21 | 回报、控制回执、RESYNC 标记 |
+| `lumin.tm.gateway.cmd` | trade-manager | trade_gateway | 1<<20 | 普通委托、撤单、网关控制 |
+| `lumin.tm.strategy.cmd` | trade-manager | 策略引擎 | 1<<20 | 母单/T0/策略控制 |
+| `lumin.eng.evt` | 引擎 | trade_gateway + trade-manager | 1<<21 | 通用多订阅：子单/撤单/预占/状态/进度/T0 事件 |
+| `lumin.gw.reports` | trade_gateway | 引擎 + trade-manager | 1<<21 | 通用多订阅：回报、控制回执、RESYNC 标记 |
 | `lumin.gw.fanout` | trade_gateway | query_gateway | 1<<21 | 0x0105–0x0107 线级投影 + 网关自产 RESYNC/心跳 |
 | `lumin.md.snapshot` | 行情网关 (`lumin-market-data`) | trade_gateway / 策略引擎 | 1<<22 | 行情快照(pop-lock 消费) |
 | `lumin.md.signal` | 行情网关 (`lumin-market-data`) | 策略引擎 | 1<<20 | AI 信号 |
@@ -89,7 +91,7 @@ ctest --test-dir modules/gateway/build --output-on-failure
 
 ## 进程与启动顺序
 
-框架 §5.3 的顺序是行情网关 (`lumin-market-data`) → trade_gateway → query_gateway。`main` 不做
+框架 §5.3 的顺序是行情网关 (`lumin-market-data`) → trade_gateway → trade-manager → query_gateway。`main` 不做
 跨进程等待,由 `subscribe_retry` 的无限重试承担「生产者尚未出现」
 (锚 §2.5);因此 query_gateway 可以先于 trade_gateway 启动。收到
 SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
@@ -97,7 +99,8 @@ SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
 ## 当前 MVP 边界
 
 - `0x0101–0x0104`(子单/撤单/回执/预占)已经由 strategy_engine、trade_gateway
-  和 MockAdapter 闭环；预占采用网关同步记账 MVP：资金/券源预占、子单消耗、撤单释放
+  和 MockAdapter 闭环；生产中 `lumin.eng.evt` 由 trade_gateway 与 trade-manager
+  多订阅，manager 只记录，不再次转发；预占采用网关同步记账 MVP：资金/券源预占、子单消耗、撤单释放
   和 stop/day-end 释放均回传 `ResvEvent`。生产环境仍需将记账替换为账户/券源服务，
   `0x0105–0x0107` 按线级投影到 fanout，并通过 ReportStream 回传母单状态/进度。
 - 引擎 boot 变化时向 reports/fanout 各发一对 `RESYNC_BEGIN/END`

@@ -22,7 +22,9 @@ ctest --test-dir /tmp/lumin_strategy_engine_build --output-on-failure
 ```
 
 进程级联调使用 `--shared`：策略引擎订阅 `lumin.gw.reports` 与
-`lumin.md.snapshot`，并发布 `lumin.eng.evt`。可用 `--topic-suffix` 隔离
+`lumin.md.snapshot`，并发布 `lumin.eng.evt`。生产架构中 `lumin.gw.reports`
+由策略引擎和 trade-manager 共同订阅，`lumin.eng.evt` 由 trade_gateway 和
+trade-manager 共同订阅；trade-manager 只记录和投影，不再次转发策略子单。可用 `--topic-suffix` 隔离
 并行回放；Shared 模式默认使用 `/dev/shm/btchanel`，也可以通过
 `LUMIN_SHARED_MEMORY_PREFIX=/tmp/lumin_trade_shared` 指定其他可写的绝对路径。
 

@@ -101,11 +101,11 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <header>
   <div class="eyebrow">lumin · A 股量化交易系统 · 现货 / 两融 / 期货</div>
   <h1>总体架构</h1>
-  <p class="lead">一套面向机构投资者的量化交易终端：核心单体为四个 C++ 进程（trade_gateway、query_gateway、策略引擎、行情与信号网关——交易网关拆分为交易路径与查询/推送双进程），以 byte_channel 共享内存 IPC 承载微秒级热路径；Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与集成配置中心、监控聚合和审计能力的 admin-backend 构成接入与管控外围。</p>
+  <p class="lead">一套面向机构投资者的量化交易终端：核心交易链路由五个 C++ 进程组成（trade-manager、trade_gateway、query_gateway、策略引擎、行情与信号网关），以 byte_channel 共享内存 IPC 承载微秒级热路径；trade-manager 统一承接订单命令、历史交易数据和交易后处理，Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与集成配置中心、监控聚合和审计能力的 admin-backend 构成接入与管控外围。</p>
   <div class="meta">
     <span><b>架构形态</b> 核心单体 + 周边服务</span>
     <span><b>中间件</b> byte_channel · Redis · MySQL · gRPC</span>
-    <span><b>依据</b> 产品 / 框架 / 终端 / 后台 / AI 信号源 / 通信契约 设计文档（V1.0–V1.3）</span>
+    <span><b>依据</b> 产品 / 框架 / 终端 / 后台 / trade-manager / AI 信号源 / 通信契约设计文档（V1.0–V1.5）</span>
   </div>
 </header>
 
@@ -113,7 +113,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
   <div class="sec-head"><span class="sec-no">图一</span><h2 class="sec-title">总体架构拓扑</h2></div>
   <figure>
     <div class="fig-scroll fig-main">
-<svg viewBox="0 0 1440 970" role="img" aria-label="lumin 总体架构拓扑：用户层两个终端经 BFF 层接入 C++ 四进程交易核心（trade_gateway、query_gateway、策略引擎、行情与信号网关）与 Python AI 信号服务，向下对接 LDP/CTP 柜台与行情源">
+<svg viewBox="0 0 1440 970" role="img" aria-label="lumin 总体架构拓扑：用户层两个终端经 BFF 层接入 C++ 五进程交易核心（trade-manager、trade_gateway、query_gateway、策略引擎、行情与信号网关）与 Python AI 信号服务，向下对接 LDP/CTP 柜台与行情源">
 <defs>
 <marker id="an" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--fg)"/></marker>
 <marker id="ah" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="var(--hot)"/></marker>
@@ -157,7 +157,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 
 <!-- ③ 交易核心容器 -->
 <rect class="bc" x="60" y="400" width="1000" height="390" rx="12"/>
-<text x="80" y="430" font-size="12.5" font-weight="700" fill="var(--fg)">交易核心 · C++ 四进程</text>
+<text x="80" y="430" font-size="12.5" font-weight="700" fill="var(--fg)">交易核心 · C++ 五进程</text>
 
 <rect class="bd" x="100" y="452" width="280" height="280" rx="10"/>
 <text class="tt" x="114" y="482">trade_gateway</text>
@@ -170,7 +170,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <text class="tm" x="114" y="615">盘中监控 M1–M5<tspan> · 独立线程 → 原子状态位</tspan></text>
 <text class="tm" x="114" y="642">回报路由器<tspan> · 幂等去重 · 双路分发</tspan></text>
 <text class="tm" x="114" y="669">账户 / 持仓<tspan> · 试算 · 母单预占 · STP 索引</tspan></text>
-<text class="tm" x="114" y="696">Journal<tspan> · 顺序落盘 · 异步入 MySQL</tspan></text>
+<text class="tm" x="114" y="696">Redis 状态镜像<tspan> · 同步主库 ACK</tspan></text>
 <text class="tm" x="114" y="723">fanout 投影<tspan> · lumin.gw.fanout → query_gateway</tspan></text>
 
 <rect class="bd" x="430" y="734" width="430" height="50" rx="10"/>
@@ -188,7 +188,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <text class="tm" x="444" y="567">母单执行器池<tspan> · 拆单 / T0 执行器</tspan></text>
 <text class="tm" x="444" y="600">策略库 IAlgo<tspan> · TWAP / VWAP / POV</tspan></text>
 <text class="tm" x="444" y="633">终审 E1–E3<tspan> · 敞口 / 价格带 / 置信度 · 14:50 强平</tspan></text>
-<text class="tm" x="444" y="666">母单 Journal<tspan> · WAL · 重启回放</tspan></text>
+<text class="tm" x="444" y="666">Redis 状态镜像<tspan> · 母单 / T0 现场</tspan></text>
 <text class="tm" x="444" y="699">进度快照<tspan> · 1s → BFF</tspan></text>
 
 <rect class="bd" x="760" y="452" width="280" height="280" rx="10"/>
@@ -225,8 +225,13 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <path class="en" d="M1235,160 V232" marker-end="url(#an)"/><text class="ln" x="1245" y="202">REST</text>
 <path class="en" d="M1070,276 H1090" marker-end="url(#an)"/>
 
-<!-- BFF → 核心 -->
-<path class="eh" d="M330,320 V368 H200 V452" marker-end="url(#ah)"/><text class="lh" x="338" y="360">gRPC 写路径 · 下单 / 母单动作</text>
+<!-- BFF → trade-manager → 核心 -->
+<rect class="bd" x="100" y="340" width="280" height="48" rx="8"/>
+<text class="tt" x="114" y="361">trade-manager</text>
+<rect class="cp" x="330" y="348" width="36" height="20" rx="10"/><text class="cpt" x="348" y="362" text-anchor="middle">C++</text>
+<text class="tst" x="114" y="378">命令入口 · outbox · 历史 / 结算 / 对账</text>
+<path class="eh" d="M330,320 V340" marker-end="url(#ah)"/><text class="lh" x="338" y="334">gRPC 命令</text>
+<path class="eh" d="M240,388 V452" marker-end="url(#ah)"/><text class="lh" x="252" y="420">byte_channel</text>
 <path class="es" d="M460,320 V382 H860 V452" marker-end="url(#as)"/><text class="ls" x="650" y="375">gRPC 行情流 · quote topic → 页面</text>
 <path class="em" d="M1235,320 V388 H1000 V400" marker-end="url(#am)"/><text class="lm" x="1115" y="381">Redis pub/sub · 阈值 / 急停 ≤2s</text>
 
@@ -246,7 +251,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <path class="em" d="M1255,700 V668" marker-end="url(#am)"/><text class="lm" x="1269" y="690">盘后发布 · 热加载</text>
 
 <!-- T+1 归因回流 -->
-<path class="em" d="M360,732 V812 H1255 V790" marker-end="url(#am)"/><text class="lm" x="770" y="806" text-anchor="middle">T+1 Journal · 成交归因（signal_id 追溯）</text>
+<path class="em" d="M240,388 V812 H1255 V790" marker-end="url(#am)"/><text class="lm" x="770" y="806" text-anchor="middle">trade-manager MySQL · 成交归因（signal_id 追溯）</text>
 
 <!-- ④ 外部柜台与行情源 -->
 <rect class="bd" x="100" y="858" width="280" height="80" rx="10"/>
@@ -280,20 +285,22 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
     <figure id="fig2">
       <div class="sec-head"><span class="sec-no">图二</span><h2 class="sec-title">交易热路径</h2></div>
       <div class="fig-scroll fig-sub">
-      <svg viewBox="0 0 910 340" role="img" aria-label="交易热路径：手工委托与算法子单在委托处理器汇合，共用风控闸与 Journal 落盘后发往柜台，回报原路推回页面">
+      <svg viewBox="0 0 910 340" role="img" aria-label="交易热路径：手工委托先经 trade-manager 的命令事务与 outbox，随后与算法子单在网关委托处理器汇合，共用风控闸和 Redis 状态镜像后发往柜台，回报经多订阅投影到页面">
       <text class="tst" x="455" y="24" text-anchor="middle">所有下单走同一条路径 —— 普通委托与算法子单在委托处理器汇合，六道闸一视同仁</text>
       <!-- 手工委托 -->
       <rect class="bd" x="20" y="48" width="130" height="44" rx="8"/><text x="85" y="75" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">页面 · 下单面板</text>
       <rect class="bd" x="190" y="48" width="120" height="44" rx="8"/><text x="250" y="75" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">交易 BFF</text>
       <path class="en" d="M150,70 H190" marker-end="url(#an)"/><text class="ln" x="170" y="61" text-anchor="middle">REST</text>
-      <path class="eh" d="M310,70 H332 V120 H360" marker-end="url(#ah)"/><text class="lh" x="318" y="62">gRPC ≤5ms</text>
+      <rect class="bd" x="330" y="48" width="120" height="44" rx="8"/><text x="390" y="67" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">trade-manager</text><text class="tst" x="390" y="83" text-anchor="middle">MySQL + outbox</text>
+      <path class="eh" d="M310,70 H330" marker-end="url(#ah)"/><text class="lh" x="320" y="61">gRPC</text>
+      <path class="eh" d="M390,92 V97" marker-end="url(#ah)"/>
       <!-- 算法子单 -->
       <rect class="bd" x="20" y="168" width="190" height="44" rx="8"/><text x="115" y="195" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">策略引擎 · decide 轮询</text>
       <path class="eh" d="M210,190 H420 V143" marker-end="url(#ah)"/><text class="lh" x="315" y="182" text-anchor="middle">byte_channel ≤100μs · 合批</text>
       <!-- 公共路径 -->
       <rect class="bd" x="360" y="97" width="120" height="46" rx="8"/><text x="420" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">委托处理器</text><text class="tst" x="420" y="133" text-anchor="middle">全局 ClOrdID</text>
       <rect class="bd" x="510" y="97" width="120" height="46" rx="8"/><text x="570" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">风控闸 · 嵌入</text><text class="tst" x="570" y="133" text-anchor="middle">K→G1..G6→M6 ≤10μs</text>
-      <rect class="bd" x="650" y="97" width="110" height="46" rx="8"/><text x="705" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Journal</text><text class="tst" x="705" y="133" text-anchor="middle">同步写</text>
+      <rect class="bd" x="650" y="97" width="110" height="46" rx="8"/><text x="705" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Redis 状态</text><text class="tst" x="705" y="133" text-anchor="middle">主库 ACK</text>
       <rect class="bd" x="780" y="97" width="110" height="46" rx="8"/><text x="835" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">柜台适配器</text><text class="tst" x="835" y="133" text-anchor="middle">LDP / CTP</text>
       <path class="eh" d="M480,120 H510" marker-end="url(#ah)"/>
       <path class="eh" d="M630,120 H650" marker-end="url(#ah)"/>
@@ -310,7 +317,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
       <text class="tst" x="455" y="318" text-anchor="middle">柜台回报为唯一事实 · 回报 → 页面 ≤200ms P99 · 算法子单风控额度按母单预占</text>
       </svg>
       </div>
-      <figcaption>风控为嵌入式设计（决策记录见《风控设计规则》§1.5）：G1–G6+M6 同步过闸，M1–M5 盘中监控经原子状态位生效，不阻塞下单路径。母单创建时预占风控额度、子单执行消耗、终止释放，避免并发子单超发；引擎到柜台前置耗时预算 ≤100μs，全链路瓶颈在柜台。网关拆分后，回报路由器的页面推送经 lumin.gw.fanout 线级投影由 query_gateway 承载（ReportStream），交易路径与查询/推送隔离（《通信数据结构设计》§1.1）。</figcaption>
+      <figcaption>trade-manager 先将命令写入 MySQL command/outbox，再通过 byte_channel 投递；风控与 Redis 状态镜像仍在 trade_gateway 热路径完成。风控为嵌入式设计（决策记录见《风控设计规则》§1.5）：G1–G6+M6 同步过闸，M1–M5 盘中监控经原子状态位生效，不阻塞下单路径。母单创建时预占风控额度、子单执行消耗、终止释放，避免并发子单超发；引擎到柜台前置耗时预算 ≤100μs，全链路瓶颈在柜台。网关拆分后，回报路由器的页面推送经 lumin.gw.fanout 线级投影由 query_gateway 承载（ReportStream），交易路径与查询/推送隔离（《通信数据结构设计》§1.1）。</figcaption>
     </figure>
 
     <figure id="fig3">
@@ -326,7 +333,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
       <rect class="bd" x="610" y="64" width="132" height="52" rx="8"/><text x="676" y="85" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">引擎终审</text><text class="tst" x="676" y="102" text-anchor="middle">E1–E3 敞口 / 价格 / 置信度</text>
       <path class="es" d="M150,90 H166" marker-end="url(#as)"/><path class="es" d="M298,90 H314" marker-end="url(#as)"/><path class="es" d="M446,90 H462" marker-end="url(#as)"/><path class="es" d="M594,90 H610" marker-end="url(#as)"/>
       <path class="em" d="M676,116 V196" marker-end="url(#am)"/><text class="lm" x="688" y="160">收盘 · 子单携带 signal_id</text>
-      <rect class="bo" x="610" y="196" width="132" height="52" rx="8"/><text x="676" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">Journal 归因</text><text class="tst" x="676" y="234" text-anchor="middle">join signal_id</text>
+      <rect class="bo" x="610" y="196" width="132" height="52" rx="8"/><text x="676" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">MySQL 绩效归因</text><text class="tst" x="676" y="234" text-anchor="middle">join signal_id</text>
       <rect class="bo" x="462" y="196" width="132" height="52" rx="8"/><text x="528" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">质量报表</text><text class="tst" x="528" y="234" text-anchor="middle">命中率 · 校准曲线</text>
       <rect class="bo" x="314" y="196" width="132" height="52" rx="8"/><text x="380" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">增量训练</text><text class="tst" x="380" y="234" text-anchor="middle">样本外基线对照</text>
       <rect class="bo" x="166" y="196" width="132" height="52" rx="8"/><text x="232" y="217" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--fg)">预检 · 发布</text><text class="tst" x="232" y="234" text-anchor="middle">盘后热加载 · 灰度</text>
@@ -351,7 +358,8 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
         <tr><td>策略引擎</td><td>C++</td><td>母单执行器、拆单算法、T0 信号策略、母单状态机</td></tr>
         <tr><td>行情与信号网关</td><td>C++</td><td>行情接入、L1 + 五档聚合、AI 信号校验接入、订阅扇出</td></tr>
         <tr><td>AI 模型服务</td><td>Python</td><td>双模型推理（LightGBM 截面 / TCN 时序）、盘后训练与模型治理</td></tr>
-        <tr><td>交易 BFF</td><td>Node.js</td><td>交易面鉴权、REST / WS 推送网关、首屏聚合</td></tr>
+        <tr><td>trade-manager</td><td>C++</td><td>订单命令入口、outbox 路由、订单/成交记录、记账、结算、对账和绩效；不写 Redis、不接柜台</td></tr>
+        <tr><td>交易 BFF</td><td>Node.js</td><td>交易面鉴权、REST / WS 推送网关、首屏聚合；命令转发 trade-manager，实时状态转发 query_gateway</td></tr>
         <tr><td>Admin-backend</td><td>Node.js</td><td>管控面 API、配置中心（阈值 / 急停下发）、审批、监控聚合、审计入库；API 与 worker 共用代码库</td></tr>
       </table>
     </div>
@@ -363,7 +371,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
         <tr><td>trade_gateway → query_gateway</td><td>byte_channel 通用扇出（lumin.gw.fanout 线级投影）</td><td><span class="lat">μs 级</span></td></tr>
         <tr><td>行情网关 → 引擎 / trade_gateway</td><td>byte_channel 单向扇出</td><td><span class="lat">μs 级</span></td></tr>
         <tr><td>AI 服务 → 行情与信号网关</td><td>gRPC 推送 AiSignal</td><td><span class="lat">毫秒级</span></td></tr>
-        <tr><td>BFF ↔ trade_gateway / query_gateway</td><td>gRPC 写路径（下单 / 动作）/ 读路径（查询 + ReportStream）</td><td><span class="lat">≤5ms</span></td></tr>
+        <tr><td>BFF ↔ trade-manager / query_gateway</td><td>gRPC 命令与历史查询 / 实时查询与 ReportStream</td><td><span class="lat">≤5ms</span></td></tr>
         <tr><td>配置中心 → 核心进程</td><td>Redis pub/sub + 版本号</td><td><span class="lat">≤5s · 急停 ≤2s</span></td></tr>
         <tr><td>回报 → 页面（P99）</td><td>gRPC 流 + WS</td><td><span class="lat">≤200ms</span></td></tr>
         <tr><td>行情 → 页面（P99）</td><td>gRPC 流 + WS</td><td><span class="lat">≤300ms</span></td></tr>
@@ -373,6 +381,6 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 </section>
 
 <footer>
-  依据：《产品说明文档》V1.0+、《交易系统设计框架》V1.3（2026-11-06 网关拆分双进程）、《风控设计规则》V1.1、《web交易终端设计》V1.1、《运维管理后台系统》V1.1、《AI模型信号源架构设计》V1.1、《策略架构设计》V0.10、《通信数据结构设计》V0.9。梳理日期 2026-11-06。
+  依据：《产品说明文档》V1.0+、《交易系统设计框架》V1.5（2026-11-17 trade-manager 与网关双进程）、《trade-manager 组件设计》V1.0、《风控设计规则》V1.1、《web交易终端设计》V1.2、《运维管理后台系统》V1.1、《AI模型信号源架构设计》V1.1、《策略架构设计》V0.10、《通信数据结构设计》V1.0。梳理日期 2026-11-17。
 </footer>
 </div>

@@ -60,6 +60,8 @@ BFF 端口；可分别用 `LUMIN_MVP_GRPC_ADDR`、`LUMIN_MVP_QUERY_GRPC_ADDR` �
 `parent:{id}`，执行 `start`，并等待 WS 收到进度和终态事件。BFF 依赖目录默认是
 `modules/portal/backend/trade-backend`，可用 `LUMIN_BFF_DIR` 覆盖。
 
-这条链路是当前 MVP：默认验证行情回放、Shared transport、算法拆单、网关
+这条链路是当前 MVP 的网关内核兼容测试：默认验证行情回放、Shared transport、算法拆单、网关
 MockAdapter 和成交回报；开启 `LUMIN_MVP_BFF=1` 后也验证 BFF 的母单 REST/WS
-入口。真实 LDP/CTP、Redis 和生产柜台仍待接入。
+入口。生产架构的订单命令目标是 `trade-manager`，当前脚本保留
+`TRADE_GATEWAY_GRPC_ADDR` 直连仅用于迁移期间的网关回归；真实 LDP/CTP、Redis
+和生产柜台仍待接入。

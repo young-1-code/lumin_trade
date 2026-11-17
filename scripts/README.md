@@ -34,7 +34,7 @@ bash scripts/start_strategy_engine.sh   # Shared 策略引擎
 bash scripts/start_trade_gateway.sh     # 交易网关，默认内存状态
 bash scripts/start_query_gateway.sh     # 查询网关
 bash scripts/start_t0_strategy.sh       # T0 策略进程
-bash scripts/start_trading_core.sh      # 前四个组件按依赖顺序一起启动
+bash scripts/start_trading_core.sh      # 当前已实现的四个核心组件按依赖顺序一起启动；trade-manager 待实现
 ```
 
 核心脚本支持这些常用变量：
