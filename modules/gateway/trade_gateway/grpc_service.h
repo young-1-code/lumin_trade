@@ -49,6 +49,7 @@ class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::S
     grpc::Status place_order(const lumin::trading::v1::PlaceOrderReq& request,
                              lumin::trading::v1::PlaceOrderRsp& response);
     grpc::Status publish_new_reports();
+    static std::string parent_idempotency_key(uint64_t account_id, const std::string& key);
     static wire::ExecutionReport to_wire_report(const lumin::trade_gateway::ExecutionReport& report,
                                                 const lumin::trade_gateway::Order& order);
 

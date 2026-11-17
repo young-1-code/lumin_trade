@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <string>
 
 #include <flux/log.hpp>
@@ -62,13 +63,15 @@ grpc::Status TradeGatewayGrpcService::CreateParent(grpc::ServerContext* context,
     if (!control_sink_) {
         return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "strategy control channel is unavailable");
     }
-    if (request->idempotency_key().empty() || request->account_id() == 0 || request->symbol().empty() ||
+    if (request->idempotency_key().empty() || request->account_id() == 0 ||
+        request->account_id() > std::numeric_limits<uint32_t>::max() || request->symbol().empty() ||
         request->target_qty() <= 0 || request->time_end_ns() <= request->time_start_ns() ||
         (request->side() != lumin::trading::v1::BUY && request->side() != lumin::trading::v1::SELL) ||
         (request->algo() != "twap" && request->algo() != "pov")) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid parent order");
     }
-    const auto existing = parent_idempotency_.find(request->idempotency_key());
+    const auto idempotency_key = parent_idempotency_key(request->account_id(), request->idempotency_key());
+    const auto existing = parent_idempotency_.find(idempotency_key);
     if (existing != parent_idempotency_.end()) {
         response->set_accepted(true);
         response->set_parent_id(existing->second);
@@ -95,11 +98,18 @@ grpc::Status TradeGatewayGrpcService::CreateParent(grpc::ServerContext* context,
     if (control_sink_(control) != 0) {
         return grpc::Status(grpc::StatusCode::UNAVAILABLE, "strategy control channel is unavailable");
     }
-    parent_idempotency_[request->idempotency_key()] = parent_id;
+    parent_idempotency_[idempotency_key] = parent_id;
     response->set_accepted(true);
     response->set_parent_id(parent_id);
     log_rpc("CreateParent", "parent_id=" + std::to_string(parent_id));
     return grpc::Status::OK;
+}
+
+std::string TradeGatewayGrpcService::parent_idempotency_key(uint64_t account_id, const std::string& key)
+{
+    // Idempotency keys are supplied by clients and may be reused safely by
+    // different accounts. Keep the account namespace outside the client key.
+    return std::to_string(account_id) + ":" + key;
 }
 
 grpc::Status TradeGatewayGrpcService::Action(grpc::ServerContext* context,

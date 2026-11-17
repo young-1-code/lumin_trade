@@ -112,6 +112,16 @@ void test_parent_controls_forward_to_strategy_channel()
     assert(duplicate.parent_id() == created.parent_id());
     assert(controls.size() == 1);
 
+    // The same client key is a separate idempotency namespace per account.
+    create.set_account_id(8);
+    lumin::trading::v1::CreateParentRsp other_account;
+    assert(service.CreateParent(&context, &create, &other_account).ok());
+    assert(other_account.parent_id() != created.parent_id());
+    assert(controls.size() == 2);
+    assert(controls.back().acct_id == 8);
+
+    create.set_account_id(7);
+
     lumin::trading::v1::ParentActionReq action;
     action.set_parent_id(created.parent_id());
     action.set_action("start");
@@ -119,7 +129,7 @@ void test_parent_controls_forward_to_strategy_channel()
     lumin::trading::v1::ActionRsp action_response;
     assert(service.Action(&context, &action, &action_response).ok());
     assert(action_response.accepted());
-    assert(controls.size() == 2);
+    assert(controls.size() == 3);
     assert(controls.back().entity_id == created.parent_id());
     assert(controls.back().action == 2);
 }
