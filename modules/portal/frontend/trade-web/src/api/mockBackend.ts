@@ -691,7 +691,7 @@ export function createMockBackend(): MockBackend {
       }
       // 模拟柜台回报时延：真实链路同样是异步回报，前端「待报」乐观态需要这段窗口。
       await new Promise<void>((resolve) => {
-        setTimeout(resolve, 150);
+        setTimeout(resolve, 500);
       });
       const stamp = Date.now();
       orderCounter += 1;
