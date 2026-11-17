@@ -293,6 +293,8 @@ export interface LoginResult {
 }
 
 export interface PlaceOrderRequest {
+  /** Client generated correlation id; keeps optimistic and gateway rows stable. */
+  clientOrderId?: string;
   acctId: string;
   bizType: BizType;
   code: string;

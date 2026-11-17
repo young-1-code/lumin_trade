@@ -325,7 +325,7 @@ export class Ledger {
     const stamp = Date.now();
     const order: Order = {
       orderId: this.nextId('ORD'),
-      clientOrderId: this.nextId('C'),
+      clientOrderId: input.clientOrderId ?? this.nextId('C'),
       acctId: input.acctId,
       bizType: input.bizType,
       code: input.code,

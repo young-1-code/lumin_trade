@@ -224,7 +224,7 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
     const createdAt = Number(fieldBigInt(fields, 6, BigInt(Date.now())));
     return {
       orderId: `GW-${clOrdId.toString()}`,
-      clientOrderId: `GW-${clOrdId.toString()}`,
+      clientOrderId: input.clientOrderId ?? `GW-${clOrdId.toString()}`,
       acctId: input.acctId,
       bizType: input.bizType,
       code: input.code,

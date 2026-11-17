@@ -140,7 +140,7 @@ export default function OrderEntryPanel() {
       const now = Date.now();
       const optimistic: Order = {
         orderId: tempId,
-        clientOrderId: tempId,
+        clientOrderId: input.clientOrderId ?? tempId,
         acctId: input.acctId,
         bizType: input.bizType,
         code: input.code,
@@ -244,7 +244,10 @@ export default function OrderEntryPanel() {
       return;
     }
     submittingRef.current = true;
-    mutation.mutate(input, {
+    mutation.mutate({
+      ...input,
+      clientOrderId: input.clientOrderId ?? `WEB-${crypto.randomUUID()}`,
+    }, {
       onSuccess: () => {
         setConfirmOpen(false);
         form.resetFields(['price', 'quantity']);

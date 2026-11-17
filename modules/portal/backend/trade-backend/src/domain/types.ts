@@ -262,6 +262,8 @@ export interface AuditLog {
 }
 
 export interface PlaceOrderRequest {
+  /** Client generated correlation id used to reconcile asynchronous reports. */
+  clientOrderId?: string;
   acctId: string;
   bizType: BizType;
   code: string;

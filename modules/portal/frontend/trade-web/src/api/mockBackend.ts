@@ -697,7 +697,7 @@ export function createMockBackend(): MockBackend {
       orderCounter += 1;
       const order: Order = {
         orderId: makeId('ORD', orderCounter),
-        clientOrderId: makeId('C', orderCounter),
+        clientOrderId: input.clientOrderId ?? makeId('C', orderCounter),
         acctId: input.acctId,
         bizType: input.bizType,
         code: input.code,

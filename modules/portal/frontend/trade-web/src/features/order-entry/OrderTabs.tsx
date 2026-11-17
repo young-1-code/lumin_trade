@@ -357,7 +357,7 @@ export default function OrderTabs() {
                 key={orderFilter}
                 columnDefs={columns}
                 rowData={visibleOrders}
-                getRowId={(params) => params.data.orderId}
+                getRowId={(params) => params.data.clientOrderId || params.data.orderId}
                 selection="multiple"
                 onSelectionChanged={(rows) => setCheckedOrders(rows.filter(isOpenOrder))}
               />
