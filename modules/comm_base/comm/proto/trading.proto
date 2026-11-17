@@ -177,3 +177,117 @@ message FillQueryRsp {
   uint64 epoch = 3;
   bool has_more = 4;
 }
+
+// trade-manager 北向边界。旧的 OrderService/ParentOrderService 保留给网关
+// MVP；新客户端应通过这里进入 command + outbox，不能绕过 manager 直接写网关。
+service TradeCommandService {
+  rpc PlaceOrder(TradePlaceOrderReq) returns (TradeCommandAck);
+  rpc CancelOrder(TradeCancelOrderReq) returns (TradeCommandAck);
+  rpc CreateParent(TradeCreateParentReq) returns (TradeCommandAck);
+  rpc ParentAction(TradeParentActionReq) returns (TradeCommandAck);
+}
+
+service TradeHistoryService {
+  rpc GetOrders(TradeOrderQuery) returns (stream TradeOrderRow);
+  rpc GetFills(TradeFillQuery) returns (stream TradeFillRow);
+}
+
+message TradeCommandAck {
+  uint64 command_id = 1;
+  uint64 order_id = 2;
+  uint64 parent_id = 3;
+  string request_id = 4;
+  string idempotency_key_digest = 5;
+  string state = 6; // PERSISTED / DISPATCH_PENDING / DISPATCHED / ACCEPTED / REJECTED
+  bool duplicate = 7;
+  uint32 error_code = 8;
+  int64 accepted_at_ns = 9;
+}
+
+message TradePlaceOrderReq {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 account_id = 3;
+  uint32 product_id = 4;
+  string symbol = 5;
+  Side side = 6;
+  int64 price_e4 = 7;
+  int64 quantity = 8;
+  string order_type = 9;
+  string biz_type = 10;
+  uint32 source = 11;
+}
+
+message TradeCancelOrderReq {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 order_id = 3;
+  uint64 client_order_id = 4;
+  uint64 cl_ord_id = 5;
+  uint32 reason = 6;
+}
+
+message TradeCreateParentReq {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 account_id = 3;
+  uint32 product_id = 4;
+  string symbol = 5;
+  Side side = 6;
+  int64 target_qty = 7;
+  uint32 algo = 8;
+  int64 time_start_ns = 9;
+  int64 time_end_ns = 10;
+}
+
+message TradeParentActionReq {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 parent_id = 3;
+  uint32 action = 4;
+  int64 remaining_qty = 5;
+  int64 price_limit_e4 = 6;
+}
+
+message TradeOrderQuery {
+  uint64 account_id = 1;
+  uint64 parent_id = 2;
+  uint32 limit = 3;
+}
+
+message TradeOrderRow {
+  uint64 order_id = 1;
+  uint64 parent_id = 2;
+  uint64 client_order_id = 3;
+  uint64 cl_ord_id = 4;
+  uint32 account_id = 5;
+  string symbol = 6;
+  uint32 order_kind = 7;
+  uint32 state = 8;
+  int64 price_e4 = 9;
+  int64 quantity = 10;
+  int64 filled_quantity = 11;
+  int64 average_fill_price_e4 = 12;
+  uint64 version = 13;
+  int64 updated_at_ns = 14;
+}
+
+message TradeFillQuery {
+  uint64 account_id = 1;
+  uint64 order_id = 2;
+  uint32 limit = 3;
+}
+
+message TradeFillRow {
+  uint64 fill_id = 1;
+  uint64 event_id = 2;
+  uint64 order_id = 3;
+  uint64 cl_ord_id = 4;
+  uint64 fill_no = 5;
+  uint32 account_id = 6;
+  string symbol = 7;
+  int64 price_e4 = 8;
+  int64 quantity = 9;
+  int64 fee_e4 = 10;
+  int64 ts_ns = 11;
+}

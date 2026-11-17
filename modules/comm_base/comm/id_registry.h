@@ -30,15 +30,19 @@ enum class MsgType : uint16_t {
     kMdL1Snapshot = 0x0301,      // lumin.md.snapshot,L1 快照
     kMdSignal = 0x0302,          // lumin.md.signal,AI 信号
     kMdStatus = 0x0303,          // lumin.md.snapshot,行情通道状态
+    kTradeOrderCommand = 0x0401, // lumin.tm.gateway.cmd,普通委托
+    kTradeCancelCommand = 0x0402, // lumin.tm.gateway.cmd,撤单
+    kTradeEntityCommand = 0x0403, // lumin.tm.strategy.cmd,母单/T0 控制
 };
 
 // ---------------------------------------------------------------------------
 // src_id(Spec §2.2):帧头发送进程实例 ID,盘前按角色静态分配;消费端用于
 // 区分帧来源(如心跳 boot_id 变化判生产者重启)。
 // ---------------------------------------------------------------------------
-inline constexpr uint32_t kSrcGateway = 0;    // trade_gateway;3 预留 query_gateway(仅消费,暂不分配)
-inline constexpr uint32_t kSrcEngine = 1;     // 策略引擎;3 预留 query_gateway(仅消费,暂不分配)
-inline constexpr uint32_t kSrcMdGateway = 2;  // 行情网关;3 预留 query_gateway(仅消费,暂不分配)
+inline constexpr uint32_t kSrcGateway = 0;       // trade_gateway;4 预留 query_gateway(仅消费)
+inline constexpr uint32_t kSrcEngine = 1;        // 策略引擎;4 预留 query_gateway(仅消费)
+inline constexpr uint32_t kSrcMdGateway = 2;     // 行情网关;4 预留 query_gateway(仅消费)
+inline constexpr uint32_t kSrcTradeManager = 3; // trade-manager;只发布命令
 
 // ---------------------------------------------------------------------------
 // 通信层错误码(Spec §8):5xxxx 系统异常段内的 51xxx 通信子段;可失败函数

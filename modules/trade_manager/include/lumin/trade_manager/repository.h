@@ -1,0 +1,87 @@
+// trade-manager 的持久化边界。
+//
+// MySQL 适配层只需实现该接口，命令事务、outbox、事实事件和当前订单投影的
+// 业务代码无需知道 SQL。MemoryTradeRepository 用于单元测试和本地 self-check，
+// 不代表生产存储。
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include "lumin/trade_manager/command.h"
+
+namespace lumin::trade_manager {
+
+class TradeRepository {
+public:
+    virtual ~TradeRepository() = default;
+
+    // 同一调用必须原子地产生 command、初始 order 和 outbox。返回 0 表示新建；
+    // kTmErrDuplicate 表示幂等键/command_id 已存在，调用方可读取 existing_ack。
+    virtual int persist_command(const TradeCommand& command,
+                                const TradeOrder& order,
+                                const OutboxRecord& outbox,
+                                CommandAck& ack,
+                                CommandAck* existing_ack) = 0;
+
+    // 领取一个到期的 pending/retry outbox。成功后状态变为 dispatching，调用方
+    // 必须随后调用 mark_outbox_dispatched 或 mark_outbox_retry。
+    virtual int claim_outbox(int64_t now_ns, OutboxRecord& outbox) = 0;
+    virtual int mark_outbox_dispatched(uint64_t outbox_id, int64_t now_ns) = 0;
+    virtual int mark_outbox_retry(uint64_t outbox_id, int error_code, int64_t next_attempt_ns) = 0;
+
+    // 事实事件只插入一次；旧 version 可以进入事实表，但不能覆盖当前订单。
+    virtual int append_order_event(const TradeOrderEvent& event, bool& applied_to_current) = 0;
+    virtual int record_child_order(const wire::ChildOrderMsg& child, uint64_t event_id, bool& applied) = 0;
+    virtual int record_execution_report(const wire::ExecutionReport& report,
+                                        uint64_t event_id,
+                                        bool& applied) = 0;
+    virtual int record_reservation_event(const wire::ResvEvent& event, uint64_t event_id, bool& applied) = 0;
+
+    virtual size_t command_count() const = 0;
+    virtual size_t outbox_count() const = 0;
+    virtual size_t pending_outbox_count() const = 0;
+    virtual size_t order_event_count() const = 0;
+    virtual size_t fill_count() const = 0;
+    virtual size_t ledger_count() const = 0;
+    virtual bool get_order(uint64_t order_id, TradeOrder& order) const = 0;
+    virtual bool get_command_ack(uint64_t command_id, CommandAck& ack) const = 0;
+};
+
+class MemoryTradeRepository final : public TradeRepository {
+public:
+    MemoryTradeRepository();
+    ~MemoryTradeRepository() override;
+
+    int persist_command(const TradeCommand& command,
+                        const TradeOrder& order,
+                        const OutboxRecord& outbox,
+                        CommandAck& ack,
+                        CommandAck* existing_ack) override;
+    int claim_outbox(int64_t now_ns, OutboxRecord& outbox) override;
+    int mark_outbox_dispatched(uint64_t outbox_id, int64_t now_ns) override;
+    int mark_outbox_retry(uint64_t outbox_id, int error_code, int64_t next_attempt_ns) override;
+    int append_order_event(const TradeOrderEvent& event, bool& applied_to_current) override;
+    int record_child_order(const wire::ChildOrderMsg& child, uint64_t event_id, bool& applied) override;
+    int record_execution_report(const wire::ExecutionReport& report,
+                                uint64_t event_id,
+                                bool& applied) override;
+    int record_reservation_event(const wire::ResvEvent& event, uint64_t event_id, bool& applied) override;
+
+    size_t command_count() const override;
+    size_t outbox_count() const override;
+    size_t pending_outbox_count() const override;
+    size_t order_event_count() const override;
+    size_t fill_count() const override;
+    size_t ledger_count() const override;
+    bool get_order(uint64_t order_id, TradeOrder& order) const override;
+    bool get_command_ack(uint64_t command_id, CommandAck& ack) const override;
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace lumin::trade_manager

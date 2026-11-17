@@ -26,7 +26,7 @@ int main()
 {
     using namespace lumin::comm;
 
-    // Spec §2.3:17 个 msg_type 逐值冻结
+    // Spec §2.3:20 个 msg_type 逐值冻结
     assert(mt(MsgType::kHeartbeat) == 0x0001);
     assert(mt(MsgType::kChildOrder) == 0x0101);
     assert(mt(MsgType::kChildCancel) == 0x0102);
@@ -44,11 +44,15 @@ int main()
     assert(mt(MsgType::kMdL1Snapshot) == 0x0301);
     assert(mt(MsgType::kMdSignal) == 0x0302);
     assert(mt(MsgType::kMdStatus) == 0x0303);
+    assert(mt(MsgType::kTradeOrderCommand) == 0x0401);
+    assert(mt(MsgType::kTradeCancelCommand) == 0x0402);
+    assert(mt(MsgType::kTradeEntityCommand) == 0x0403);
 
     // Spec §2.2 src_id:盘前按进程角色静态分配
     assert(kSrcGateway == 0);
     assert(kSrcEngine == 1);
     assert(kSrcMdGateway == 2);
+    assert(kSrcTradeManager == 3);
 
     // Spec §8:通信层错误码归 51xxx 段
     assert(kErrChannelUnavailable == 51001);

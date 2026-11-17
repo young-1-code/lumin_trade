@@ -10,10 +10,12 @@
 
 namespace lumin::gw {
 
-// --- topic(锚 §2.4):引擎→网关事件 / 网关→引擎回报 / 网关线级投影 /
-// 行情快照 / 行情信号,五条通道与锚表一一对应
+// --- topic(锚 §2.4):引擎→网关事件 / 网关→引擎回报 / manager 命令 /
+// 网关线级投影 / 行情快照 / 行情信号,七条通道与锚表一一对应
 inline constexpr const char* kTopicEngEvt = "lumin.eng.evt";
 inline constexpr const char* kTopicGwReports = "lumin.gw.reports";
+inline constexpr const char* kTopicTmGatewayCmd = "lumin.tm.gateway.cmd";
+inline constexpr const char* kTopicTmStrategyCmd = "lumin.tm.strategy.cmd";
 inline constexpr const char* kTopicGwFanout = "lumin.gw.fanout";
 inline constexpr const char* kTopicMdSnapshot = "lumin.md.snapshot";
 inline constexpr const char* kTopicMdSignal = "lumin.md.signal";
@@ -24,6 +26,8 @@ inline constexpr const char* kTopicMdSignal = "lumin.md.signal";
 // >1000 倍,全市场扫描时重估)
 inline constexpr int kCapEngEvt = 1 << 21;
 inline constexpr int kCapGwReports = 1 << 21;
+inline constexpr int kCapTmGatewayCmd = 1 << 20;
+inline constexpr int kCapTmStrategyCmd = 1 << 20;
 inline constexpr int kCapGwFanout = 1 << 21;
 inline constexpr int kCapMdSnapshot = 1 << 22;
 inline constexpr int kCapMdSignal = 1 << 20;

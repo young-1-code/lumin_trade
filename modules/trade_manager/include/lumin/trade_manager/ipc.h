@@ -1,0 +1,67 @@
+// trade-manager 的 byte_channel 接线。
+//
+// 命令通道是 SPSC：manager 是唯一生产者，gateway/strategy 是唯一消费者。
+// 事件通道是 Shared 多订阅：manager 只做快速解帧和投影调用，数据库写入由
+// repository 自己隔离。初始化可失败，返回 0 表示成功；对象不保证线程安全，
+// 每个 publisher/subscriber 只能由一个线程使用。
+
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "spsc_channel.hpp"
+#include "channel.hpp"
+#pragma GCC diagnostic pop
+
+#include "gateway/common/frame_publisher.h"
+#include "gateway/common/frame_subscriber.h"
+#include "lumin/trade_manager/manager.h"
+#include "lumin/trade_manager/projector.h"
+
+namespace lumin::trade_manager {
+
+struct IpcConfig {
+    std::string topic_suffix;
+    gw::Timing timing{};
+};
+
+class IpcTransport final : public OutboxTransport {
+public:
+    IpcTransport();
+    ~IpcTransport() override;
+
+    int init(const IpcConfig& config);
+    int send(const OutboxRecord& outbox) override;
+    bool initialized() const { return initialized_; }
+
+private:
+    gw::FramePublisher<SpscPublisher, SpscSubscriber> gateway_publisher_;
+    gw::FramePublisher<SpscPublisher, SpscSubscriber> strategy_publisher_;
+    bool initialized_ = false;
+};
+
+class IpcEventConsumer {
+public:
+    IpcEventConsumer();
+    ~IpcEventConsumer();
+
+    int init(const IpcConfig& config);
+    size_t poll(TradeProjector& projector, size_t max_frames);
+    uint64_t engine_holes() const { return engine_subscriber_.holes(); }
+    uint64_t gateway_holes() const { return gateway_subscriber_.holes(); }
+
+private:
+    bool consume_engine_frame(const gw::Frame& frame, TradeProjector& projector);
+    bool consume_gateway_frame(const gw::Frame& frame, TradeProjector& projector);
+
+    gw::FrameSubscriber<Subscriber> engine_subscriber_;
+    gw::FrameSubscriber<Subscriber> gateway_subscriber_;
+    bool initialized_ = false;
+    bool engine_first_ = true;
+};
+
+}  // namespace lumin::trade_manager

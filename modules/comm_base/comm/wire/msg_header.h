@@ -43,8 +43,8 @@ struct MsgHeader {      // 所有 byte_channel 消息共用
     uint16_t msg_type;  // §2.3 分配表
     uint16_t body_len;  // 体长度(不含本头), ≤ 通道容量-40
     uint16_t flags;     // bit0: crc32 有效
-    uint32_t src_id;  // 发送进程实例 ID(盘前分配: 0=网关(trade_gateway) 1=引擎 2=行情网关; 3=query_gateway 预留(仅消费,
-                      // 暂不分配))
+    uint32_t src_id;  // 发送进程实例 ID(盘前分配: 0=网关(trade_gateway) 1=引擎 2=行情网关;
+                      // 3=trade-manager; query_gateway 仅消费,不分配)
     uint32_t reserved;  // 0
     uint64_t seq;       // 通道内单调递增(生产者维护); 消费端空洞检测用
     uint64_t ts_ns;     // 发送时刻 epoch ns

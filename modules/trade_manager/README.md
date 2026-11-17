@@ -4,10 +4,24 @@
 
 ## 实现边界
 
-- 北向：C++20 gRPC `TradeCommandService`、`TradeHistoryService`；
+- 北向：C++20 gRPC `TradeCommandService`；`TradeHistoryService` 先冻结 proto，查询适配器后续接入；
 - 南向：`lumin.tm.gateway.cmd`、`lumin.tm.strategy.cmd` SPSC 命令通道；
 - 旁路消费：通用多订阅 `lumin.eng.evt`、`lumin.gw.reports`；
 - 持久化：MySQL command/outbox、订单/成交/记账/结算/对账/绩效；
 - 禁止：写 Redis 运行态、连接柜台、执行实时风控、再次转发策略子单。
 
-当前阶段只冻结模块边界和契约，尚未提供生产实现。新增源码前先完成 `modules/comm_base/comm` 中的消息结构、proto 和迁移评审。
+当前第一阶段已提供可独立构建的核心实现：内存 repository、command/outbox 幂等、订单/成交/预占投影、Shared byte_channel/SPSC 接线、可选 gRPC 服务适配器和 MySQL migration。MemoryTradeRepository 只用于测试与本地自检，生产环境需要实现 TradeRepository 的 MySQL 事务适配。
+
+构建和测试：
+
+~~~bash
+cmake -S modules/trade_manager -B /tmp/lumin_trade_manager_build
+cmake --build /tmp/lumin_trade_manager_build -j2
+ctest --test-dir /tmp/lumin_trade_manager_build --output-on-failure
+/tmp/lumin_trade_manager_build/lumin-trade-manager --self-check
+~~~
+
+有 gRPC C++ 依赖时会生成 trading.proto 绑定，并额外提供
+`lumin::trade_manager::TradeManagerGrpcService`；启动参数为
+`lumin-trade-manager --grpc-addr 127.0.0.1:19992`。未安装 gRPC 时核心、IPC 和
+self-check 仍可构建。

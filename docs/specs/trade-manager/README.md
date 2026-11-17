@@ -4,6 +4,8 @@
 
 它不负责实时风控、柜台连接或 Redis 运行态写入。实时交易状态由 `trade_gateway` 和 `strategy_engine` 分别维护在各自 Redis 运行态中；`trade-manager` 通过 byte_channel 接收低延迟事件，并通过状态事件流补偿后写入 MySQL。
 
+实现模块位于 [`modules/trade_manager`](../../modules/trade_manager/README.md)。第一阶段提供 command/outbox、内存投影、byte_channel 接线、可选 gRPC 适配器和 MySQL 初始迁移；MySQL 客户端生产适配、历史查询和对账/结算/绩效 worker 按开发方案后续接入。
+
 ## 文档
 
 - [组件设计](01-组件设计.md)：目标、职责边界、数据流、接口、可靠性和验收基线。

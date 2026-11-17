@@ -1,0 +1,47 @@
+// trade-manager 北向 gRPC 适配器。
+//
+// 服务只负责把请求映射成 TradeManagerCore 命令并返回持久化/outbox 状态；
+// 不在 RPC 线程直接写 byte_channel，也不把 MySQL ACK 解释为柜台 ACK。实例
+// 由调用方持有，内部 mutex 保护命令 ID 分配和 repository 调用。
+
+#pragma once
+
+#include <mutex>
+
+#include <grpcpp/grpcpp.h>
+
+#include "lumin/trade_manager/manager.h"
+#include "trading.grpc.pb.h"
+
+namespace lumin::trade_manager {
+
+class TradeManagerGrpcService final : public lumin::trading::v1::TradeCommandService::Service {
+public:
+    explicit TradeManagerGrpcService(TradeManagerCore& core);
+
+    grpc::Status PlaceOrder(grpc::ServerContext* context,
+                            const lumin::trading::v1::TradePlaceOrderReq* request,
+                            lumin::trading::v1::TradeCommandAck* response) override;
+    grpc::Status CancelOrder(grpc::ServerContext* context,
+                             const lumin::trading::v1::TradeCancelOrderReq* request,
+                             lumin::trading::v1::TradeCommandAck* response) override;
+    grpc::Status CreateParent(grpc::ServerContext* context,
+                              const lumin::trading::v1::TradeCreateParentReq* request,
+                              lumin::trading::v1::TradeCommandAck* response) override;
+    grpc::Status ParentAction(grpc::ServerContext* context,
+                              const lumin::trading::v1::TradeParentActionReq* request,
+                              lumin::trading::v1::TradeCommandAck* response) override;
+
+private:
+    static uint64_t hash_key(const std::string& value);
+    static grpc::Status fill_response(const CommandAck& ack,
+                                      const std::string& request_id,
+                                      const std::string& idempotency_digest,
+                                      lumin::trading::v1::TradeCommandAck& response);
+    static bool valid_side(lumin::trading::v1::Side side);
+
+    TradeManagerCore& core_;
+    std::mutex mutex_;
+};
+
+}  // namespace lumin::trade_manager

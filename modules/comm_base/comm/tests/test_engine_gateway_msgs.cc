@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "comm/wire/engine_gateway_msgs.h"
+#include "comm/wire/trade_manager_msgs.h"
 
 namespace {
 
@@ -25,6 +26,9 @@ using lumin::wire::ResvRequest;
 using lumin::wire::ResyncMark;
 using lumin::wire::T0EventMsg;
 using lumin::wire::TerminalCmd;
+using lumin::wire::TradeCancelCommand;
+using lumin::wire::TradeEntityCommand;
+using lumin::wire::TradeOrderCommand;
 
 void check_sizes()
 {
@@ -42,6 +46,9 @@ void check_sizes()
     assert(sizeof(ResyncMark) == 24);
     assert(sizeof(ParamSlot) == 12);
     assert(sizeof(EntityCtrl) == 200);
+    assert(sizeof(TradeOrderCommand) == 112);
+    assert(sizeof(TradeCancelCommand) == 56);
+    assert(sizeof(TradeEntityCommand) == 224);
 }
 
 void check_offsets()
