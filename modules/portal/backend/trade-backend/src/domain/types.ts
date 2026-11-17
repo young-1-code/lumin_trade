@@ -97,6 +97,8 @@ export interface GatewayExecutionReport {
   reportSeq: string;
   clOrdId: string;
   clientOrderId?: string;
+  /** Numeric parent id from the gateway wire report, when this is a child order. */
+  parentId?: string;
   reportType: GatewayReportType;
   symbol?: string;
   acctId?: string;
@@ -109,6 +111,34 @@ export interface GatewayExecutionReport {
   errorCode?: number;
   tsNs?: string;
 }
+
+/** Parent state projection streamed by query_gateway (ReportEvent.event_kind=2). */
+export interface GatewayParentState {
+  eventKind: 'parent_state';
+  /** Kept optional for callers that inspect all decoded gateway events uniformly. */
+  price?: string;
+  parentId: string;
+  state: number;
+  termReason?: number;
+  filledQty: number;
+  avgFillPrice?: string;
+  tsNs?: string;
+}
+
+/** Parent progress projection streamed by query_gateway (ReportEvent.event_kind=3). */
+export interface GatewayParentProgress {
+  eventKind: 'parent_progress';
+  /** Kept optional for callers that inspect all decoded gateway events uniformly. */
+  price?: string;
+  parentId: string;
+  targetQty: number;
+  filledQty: number;
+  avgFillPrice?: string;
+  progressPpm: number;
+  tsNs?: string;
+}
+
+export type GatewayReportEvent = GatewayExecutionReport | GatewayParentState | GatewayParentProgress;
 
 export interface Position {
   acctId: string;

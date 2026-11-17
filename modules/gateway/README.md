@@ -34,8 +34,9 @@ modules/gateway/
 
 当 CMake 找到 gRPC C++ 运行时和 `grpc_cpp_plugin` 时，`lumin-trade-gw`
 会编译交易 BFF 写入服务。启动时增加 `--grpc-addr HOST:PORT`，提供
-`OrderService.PlaceOrder/CancelOrder/CancelBatch`；当前服务使用 MockAdapter
-完成普通限价单的 ACK，便于先跑通 Web → BFF → 网关链路。
+`OrderService.PlaceOrder/CancelOrder/CancelBatch` 和
+`ParentOrderService.CreateParent/Action`；当前服务使用 MockAdapter 完成
+普通限价单和算法子单的 ACK/成交回报，便于跑通 Web → BFF → 网关 → 策略引擎链路。
 
 同一地址上的 `lumin-query-gw` 同时提供查询侧的
 `ReportStream.Subscribe` 和 `QueryService.GetFills`。`GetFills` 从最近 1024
@@ -88,10 +89,11 @@ ctest --test-dir modules/gateway/build --output-on-failure
 (锚 §2.5);因此 query_gateway 可以先于 trade_gateway 启动。收到
 SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
 
-## 骨架边界
+## 当前 MVP 边界
 
-- trade_gateway 对 `0x0101–0x0104`(子单/撤单/回执/预占)只计数,业务
-  内核 ↔ 通道桥接尚未接入;`0x0105–0x0107` 已按线级投影到 fanout。
+- `0x0101–0x0103`(子单/撤单/回执)已经由 strategy_engine、trade_gateway
+  和 MockAdapter 闭环；预占 `0x0104` 仍保留为后续风控接入点，`0x0105–0x0107`
+  按线级投影到 fanout，并通过 ReportStream 回传母单状态/进度。
 - 引擎 boot 变化时向 reports/fanout 各发一对 `RESYNC_BEGIN/END`
   (`record_count=0`);实体快照重放属业务桥接阶段。
 - query_gateway 的副本完全由 RESYNC 标记驱动重建;成交镜像上限 1024 条,

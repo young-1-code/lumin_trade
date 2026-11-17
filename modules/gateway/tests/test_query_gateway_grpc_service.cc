@@ -25,7 +25,11 @@ using lumin::comm::kSrcGateway;
 using lumin::gw::QueryGatewayQueryService;
 using lumin::gw::QueryGwApp;
 using lumin::gw::QueryGwConfig;
+using lumin::gw::to_parent_event;
+using lumin::gw::to_progress_event;
 using lumin::wire::ExecutionReport;
+using lumin::wire::ParentStateMsg;
+using lumin::wire::ProgressSnapshotMsg;
 using lumin::wire::RptType;
 
 constexpr int kCapacity = 1 << 16;
@@ -117,10 +121,46 @@ void test_fill_query_pagination_and_account_filter()
     assert(status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
 }
 
+void test_parent_event_mapping()
+{
+    ParentStateMsg state{};
+    state.parent_id = 77;
+    state.state = 2;
+    state.term_reason = 1;
+    state.filled_qty = 250;
+    state.avg_fill_price = 16990000;
+    state.ts_ns = 1730000000000000000LL;
+    const auto state_event = to_parent_event(state);
+    assert(state_event.event_kind() == 2);
+    assert(state_event.parent_id() == 77);
+    assert(state_event.parent_state() == 2);
+    assert(state_event.parent_term_reason() == 1);
+    assert(state_event.parent_filled_qty() == 250);
+    assert(state_event.parent_avg_fill_price_e4() == 16990000);
+    assert(state_event.parent_ts_ns() == state.ts_ns);
+
+    ProgressSnapshotMsg progress{};
+    progress.parent_id = 77;
+    progress.target_qty = 1000;
+    progress.filled_qty = 250;
+    progress.avg_fill_price = 16990000;
+    progress.progress_ppm = 250000;
+    progress.ts_ns = state.ts_ns;
+    const auto progress_event = to_progress_event(progress);
+    assert(progress_event.event_kind() == 3);
+    assert(progress_event.parent_id() == 77);
+    assert(progress_event.target_qty() == 1000);
+    assert(progress_event.progress_filled_qty() == 250);
+    assert(progress_event.progress_avg_fill_price_e4() == 16990000);
+    assert(progress_event.progress_ppm() == 250000);
+    assert(progress_event.progress_ts_ns() == progress.ts_ns);
+}
+
 }  // namespace
 
 int main()
 {
     test_fill_query_pagination_and_account_filter();
+    test_parent_event_mapping();
     return 0;
 }

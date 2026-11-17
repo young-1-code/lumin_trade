@@ -45,6 +45,8 @@ class QueryGwApp {
         // one epoch, so consumers use this value to reset their cursors.
         uint64_t epoch = 0;
         std::vector<wire::ExecutionReport> reports;
+        std::vector<wire::ParentStateMsg> parent_states;
+        std::vector<wire::ProgressSnapshotMsg> progress_snapshots;
     };
 
     int init(const QueryGwConfig& cfg)
@@ -100,7 +102,10 @@ class QueryGwApp {
                     ++report_epoch_;
                     ++report_version_;
                     notify_report = true;
-                } else if (result == 0 && frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kExecReport)) {
+                } else if (result == 0 &&
+                           (frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kExecReport) ||
+                            frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kParentState) ||
+                            frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kProgressSnapshot))) {
                     ++report_version_;
                     notify_report = true;
                 }
@@ -142,6 +147,12 @@ class QueryGwApp {
                 result.reports.push_back(*report);
             }
         }
+        // ParentState/Progress wire records do not carry account_id in the
+        // frozen layout. The BFF correlates them with the authorized parent
+        // created through ParentOrderService, so expose the current projection
+        // alongside execution reports.
+        result.parent_states = replica_.parent_states();
+        result.progress_snapshots = replica_.progress_snapshots();
         return result;
     }
 

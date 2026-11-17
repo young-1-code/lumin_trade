@@ -1,8 +1,13 @@
 import http2 from 'node:http2';
-import type { GatewayExecutionReport, GatewayReportType } from '../domain/types.js';
+import type {
+  GatewayParentProgress,
+  GatewayParentState,
+  GatewayReportEvent,
+  GatewayReportType,
+} from '../domain/types.js';
 
 export interface GatewayReportSource {
-  start(onReport: (report: GatewayExecutionReport) => void): void;
+  start(onReport: (report: GatewayReportEvent) => void): void;
   stop(): void;
 }
 
@@ -105,9 +110,35 @@ function fixed(value: bigint): string | undefined {
   return value === 0n ? undefined : value.toString();
 }
 
-/** Decode ReportEvent fields 1..17 from trading.proto. */
-export function decodeGatewayReport(message: Buffer): GatewayExecutionReport {
+/** Decode ReportEvent fields 1..28 from trading.proto. */
+export function decodeGatewayReport(message: Buffer): GatewayReportEvent {
   const fields = decodeMessage(message);
+  const eventKind = Number(bigintField(fields, 18));
+  const parentId = bigintField(fields, 4);
+  if (eventKind === 2 && parentId !== 0n) {
+    const event: GatewayParentState = {
+      eventKind: 'parent_state',
+      parentId: parentId.toString(),
+      state: Number(bigintField(fields, 19)),
+      termReason: Number(bigintField(fields, 20)),
+      filledQty: Number(signedBigintField(fields, 21)),
+      avgFillPrice: fixed(signedBigintField(fields, 22)),
+      tsNs: fixed(signedBigintField(fields, 23)),
+    };
+    return event;
+  }
+  if (eventKind === 3 && parentId !== 0n) {
+    const event: GatewayParentProgress = {
+      eventKind: 'parent_progress',
+      parentId: parentId.toString(),
+      targetQty: Number(signedBigintField(fields, 24)),
+      filledQty: Number(signedBigintField(fields, 25)),
+      avgFillPrice: fixed(signedBigintField(fields, 26)),
+      progressPpm: Number(bigintField(fields, 27)),
+      tsNs: fixed(signedBigintField(fields, 28)),
+    };
+    return event;
+  }
   const account = bigintField(fields, 6);
   const fillNo = bigintField(fields, 16);
   const price = signedBigintField(fields, 12);
@@ -119,6 +150,7 @@ export function decodeGatewayReport(message: Buffer): GatewayExecutionReport {
     reportSeq: bigintField(fields, 1).toString(),
     clientOrderId: bigintField(fields, 2).toString(),
     clOrdId: bigintField(fields, 3).toString(),
+    parentId: parentId === 0n ? undefined : parentId.toString(),
     reportType: reportType(bigintField(fields, 8)),
     symbol: stringField(fields, 5),
     acctId: account === 0n ? undefined : `A${account.toString()}`,
@@ -155,7 +187,7 @@ export class TradeGatewayReportStream implements GatewayReportSource {
   private reconnectTimer: NodeJS.Timeout | undefined;
   private session: http2.ClientHttp2Session | undefined;
   private request: http2.ClientHttp2Stream | undefined;
-  private onReport: ((report: GatewayExecutionReport) => void) | undefined;
+  private onReport: ((report: GatewayReportEvent) => void) | undefined;
 
   constructor(address: string, private readonly reconnectMs = 500) {
     const normalized = address.includes('://') ? address : `http://${address}`;
@@ -164,7 +196,7 @@ export class TradeGatewayReportStream implements GatewayReportSource {
     this.origin = url.origin;
   }
 
-  start(onReport: (report: GatewayExecutionReport) => void): void {
+  start(onReport: (report: GatewayReportEvent) => void): void {
     this.onReport = onReport;
     this.stopped = false;
     this.connect();

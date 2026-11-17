@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 
 namespace lumin::gw {
 
@@ -18,11 +19,27 @@ grpc::Status QueryGatewayReportService::Subscribe(
     uint64_t report_epoch = 0;
     uint64_t observed_version = app_.report_version();
     uint64_t last_sent_seq = 0;
+    std::unordered_map<uint64_t, wire::ParentStateMsg> sent_states;
+    std::unordered_map<uint64_t, wire::ProgressSnapshotMsg> sent_progress;
     while (!context->IsCancelled()) {
         const QueryGwApp::ReportSnapshot snapshot = app_.reports_snapshot(account_id);
         if (snapshot.epoch != report_epoch) {
             report_epoch = snapshot.epoch;
             last_sent_seq = 0;
+            sent_states.clear();
+            sent_progress.clear();
+        }
+        for (const auto& state : snapshot.parent_states) {
+            const auto found = sent_states.find(state.parent_id);
+            if (found != sent_states.end() && std::memcmp(&found->second, &state, sizeof(state)) == 0) continue;
+            if (!writer->Write(to_parent_event(state))) return grpc::Status::OK;
+            sent_states[state.parent_id] = state;
+        }
+        for (const auto& progress : snapshot.progress_snapshots) {
+            const auto found = sent_progress.find(progress.parent_id);
+            if (found != sent_progress.end() && std::memcmp(&found->second, &progress, sizeof(progress)) == 0) continue;
+            if (!writer->Write(to_progress_event(progress))) return grpc::Status::OK;
+            sent_progress[progress.parent_id] = progress;
         }
         for (const auto& report : snapshot.reports) {
             // report_seq is the ordered idempotency key defined by the wire
@@ -67,6 +84,33 @@ lumin::trading::v1::ReportEvent to_report_event(const wire::ExecutionReport& rep
     result.set_avg_fill_price_e4(report.avg_fill_price);
     result.set_fill_no(report.fill_no);
     result.set_ts_ns(report.ts_ns);
+    result.set_event_kind(1);
+    return result;
+}
+
+lumin::trading::v1::ReportEvent to_parent_event(const wire::ParentStateMsg& state)
+{
+    lumin::trading::v1::ReportEvent result;
+    result.set_event_kind(2);
+    result.set_parent_id(state.parent_id);
+    result.set_parent_state(state.state);
+    result.set_parent_term_reason(state.term_reason);
+    result.set_parent_filled_qty(state.filled_qty);
+    result.set_parent_avg_fill_price_e4(state.avg_fill_price);
+    result.set_parent_ts_ns(state.ts_ns);
+    return result;
+}
+
+lumin::trading::v1::ReportEvent to_progress_event(const wire::ProgressSnapshotMsg& progress)
+{
+    lumin::trading::v1::ReportEvent result;
+    result.set_event_kind(3);
+    result.set_parent_id(progress.parent_id);
+    result.set_target_qty(progress.target_qty);
+    result.set_progress_filled_qty(progress.filled_qty);
+    result.set_progress_avg_fill_price_e4(progress.avg_fill_price);
+    result.set_progress_ppm(progress.progress_ppm);
+    result.set_progress_ts_ns(progress.ts_ns);
     return result;
 }
 

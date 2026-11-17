@@ -70,6 +70,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       : undefined
   );
   gatewayReports?.start((report) => {
+    // Ledger owns the event-kind dispatch so embedded and streaming callers
+    // share the same de-duplication and WS publication path.
     ledger.ingestGatewayReport(report);
   });
 

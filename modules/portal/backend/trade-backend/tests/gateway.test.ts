@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/main.js';
 import type { TradeGatewayClient } from '../src/gateway/tradeGatewayGrpc.js';
 import { Ledger } from '../src/domain/ledger.js';
-import type { GatewayExecutionReport, Order } from '../src/domain/types.js';
+import type { GatewayExecutionReport, GatewayParentProgress, GatewayParentState, Order } from '../src/domain/types.js';
 import { decodeGatewayReport } from '../src/gateway/tradeGatewayReports.js';
 import type { GatewayReportSource } from '../src/gateway/tradeGatewayReports.js';
 import { PushGateway } from '../src/push/gateway.js';
@@ -160,6 +160,55 @@ describe('trade_gateway gRPC write adapter', () => {
       .find((item) => item.orderId === 'GW-8')?.status).toBe('cancelled');
   });
 
+  test('routes parent create and actions through the gateway control client', async () => {
+    const calls: string[] = [];
+    const gateway: TradeGatewayClient = {
+      async placeOrder(input): Promise<Order> {
+        return {
+          orderId: 'GW-9', clientOrderId: 'GW-9', acctId: input.acctId, bizType: input.bizType,
+          code: input.code, codeName: '贵州茅台', side: input.side, orderType: input.orderType,
+          price: input.price, quantity: input.quantity, filledQty: 0, avgPrice: null,
+          status: 'submitted', createdAt: 1, updatedAt: 1,
+        };
+      },
+      async cancelOrder() {},
+      async cancelBatch() { return { cancelled: 0 }; },
+      async createParent(input, idempotencyKey, actor) {
+        calls.push(`create:${input.code}:${idempotencyKey}:${actor}`);
+        return { parentId: 'P-77' };
+      },
+      async parentAction(parentId, action, params, idempotencyKey, actor) {
+        calls.push(`action:${parentId}:${action}:${String(params?.remainingQty ?? '')}:${idempotencyKey}:${actor}`);
+      },
+    };
+    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    await app.ready();
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
+    const token = (login.json() as { data: { token: string } }).data.token;
+    const headers = { authorization: `Bearer ${token}`, 'idempotency-key': 'parent-control-1' };
+    const created = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders', headers,
+      payload: {
+        name: '网关母单', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+        targetQty: 1000, benchmark: 'TWAP', startTime: '09:30', endTime: '14:30', priceLimit: '1700.00',
+      },
+    });
+    expect(created.statusCode).toBe(200);
+    expect((created.json() as { data: { parentId: string; status: string } }).data)
+      .toMatchObject({ parentId: 'P-77', status: 'PENDING' });
+    const action = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders/P-77/actions',
+      headers: { authorization: headers.authorization, 'idempotency-key': 'parent-action-1' },
+      payload: { action: 'start' },
+    });
+    expect(action.statusCode).toBe(200);
+    expect((action.json() as { data: { status: string } }).data.status).toBe('RUNNING');
+    expect(calls).toEqual([
+      'create:600519:parent-control-1:trader01',
+      'action:P-77:start::parent-action-1:trader01',
+    ]);
+  });
+
   test('applies asynchronous gateway fills once and broadcasts order/account events', () => {
     const events: Array<{ topic: string; type: string }> = [];
     const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));
@@ -198,6 +247,27 @@ describe('trade_gateway gRPC write adapter', () => {
     expect(ledger.listFills({ acctId: 'A1001' })).toHaveLength(initialFillCount + 1);
     expect(events.filter((event) => event.type === 'order.fill')).toHaveLength(1);
     expect(events.filter((event) => event.type === 'account.changed')).toHaveLength(1);
+  });
+
+  test('projects strategy parent state and progress into the parent WS topic', () => {
+    const events: Array<{ topic: string; type: string }> = [];
+    const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));
+    const parent = ledger.createParent({
+      name: '策略母单', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+      targetQty: 1000, benchmark: 'TWAP', startTime: '09:30', endTime: '14:30', priceLimit: '1700.00',
+    }, 'trader01', 'P-77');
+    const progress: GatewayParentProgress = {
+      eventKind: 'parent_progress', parentId: '77', targetQty: 1000, filledQty: 250,
+      avgFillPrice: '16990000', progressPpm: 250000, tsNs: '1730000000000000000',
+    };
+    const state: GatewayParentState = {
+      eventKind: 'parent_state', parentId: '77', state: 1, termReason: 0,
+      filledQty: 250, avgFillPrice: '16990000', tsNs: '1730000000000000000',
+    };
+    expect(ledger.ingestGatewayReport(progress)).toMatchObject({ parentId: parent.parentId, filledQty: 250, progressPpm: 250000 });
+    expect(ledger.ingestGatewayReport(state)).toMatchObject({ parentId: parent.parentId, status: 'RUNNING' });
+    expect(ledger.getParent('77').progressSeries).toHaveLength(1);
+    expect(events.filter((event) => event.topic === 'parent:P-77' && event.type === 'parent.updated')).toHaveLength(3);
   });
 
   test('buildApp wires an injected report stream into the ledger', async () => {

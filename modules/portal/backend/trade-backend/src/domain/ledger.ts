@@ -21,6 +21,9 @@ import {
   type CreateT0Request,
   type Fill,
   type GatewayExecutionReport,
+  type GatewayParentProgress,
+  type GatewayParentState,
+  type GatewayReportEvent,
   type MarginType,
   type Order,
   type ParentAction,
@@ -28,6 +31,7 @@ import {
   type ParentOrder,
   type ParentStatus,
   type PlaceOrderRequest,
+  type ProgressPoint,
   type PositionsData,
   type Quote,
   type QuoteTick,
@@ -135,6 +139,26 @@ function epochNsToMs(value: string): number {
   }
 }
 
+/** Gateway allocates numeric parent ids while the local seed uses P-<id>. */
+function parentIdKey(value: string): string {
+  return value.replace(/^(?:P-|parent-)/i, '');
+}
+
+function stateToParentStatus(state: number): ParentStatus {
+  switch (state) {
+    case 1: return 'RUNNING';
+    case 2: return 'PAUSED';
+    case 0: return 'PENDING';
+    // Strategy engine also reports STOPPED/REJECTED (4/5). The web contract
+    // represents both terminal outcomes as FINISHED and keeps the reason in
+    // the gateway event rather than inventing a second status vocabulary.
+    case 3:
+    case 4:
+    case 5:
+    default: return 'FINISHED';
+  }
+}
+
 function quoteFor(code: string, now: number): Quote {
   const base = PRICE_BASE[code] ?? '1000000';
   const baseInt = BigInt(base);
@@ -196,6 +220,11 @@ export class Ledger {
   private readonly lastQuote = new Map<string, Quote>();
   private readonly replay?: MarketReplay;
   private readonly processedGatewayReports = new Set<string>();
+  /** Per-child cumulative quantities let parent progress aggregate split orders. */
+  private readonly gatewayChildFills = new Map<string, number>();
+  private readonly gatewayProgress = new Map<string, ProgressPoint[]>();
+  private readonly processedParentStates = new Map<string, string>();
+  private readonly processedParentProgress = new Map<string, string>();
 
   constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
     this.replay = options.replay;
@@ -251,7 +280,7 @@ export class Ledger {
     const direct = /^(?:orders|risk|account):([^:]+)$/.exec(topic);
     if (direct) return direct[1];
     const parent = /^parent:([^:]+)$/.exec(topic);
-    if (parent) return this.parents.find((item) => item.parentId === parent[1])?.acctId;
+    if (parent) return this.findParentByGatewayId(parent[1])?.acctId;
     const instance = /^t0:([^:]+)$/.exec(topic);
     if (instance) return this.instances.find((item) => item.instanceId === instance[1])?.acctId;
     return undefined;
@@ -392,13 +421,50 @@ export class Ledger {
    * 回报以 gateway cl_ord_id 为主键，reportSeq 在同一委托内去重；重复 ACK
    * 或网络重放不会重复推送成交和账户变更。
    */
-  ingestGatewayReport(report: GatewayExecutionReport): Order | null {
+  ingestGatewayReport(event: GatewayReportEvent): Order | ParentOrder | null {
+    if ('eventKind' in event) {
+      if (event.eventKind === 'parent_state') return this.ingestGatewayParentState(event);
+      return this.ingestGatewayParentProgress(event);
+    }
+    const report = event;
     const numericId = report.clOrdId.replace(/^GW-/, '');
     const clientId = report.clientOrderId?.replace(/^GW-/, '');
-    const order = this.orders.find(
+    let order = this.orders.find(
       (item) => item.orderId === `GW-${numericId}` || item.clientOrderId === `GW-${numericId}` ||
         (clientId !== undefined && (item.orderId === `GW-${clientId}` || item.clientOrderId === `GW-${clientId}`)),
     );
+    // Child reports carry the parent id and arrive before the BFF has a local
+    // child row. Materialize that row from the authoritative gateway report so
+    // parent detail and account/order WS topics expose the real execution.
+    if (!order && report.parentId && numericId !== '0') {
+      const parent = this.findParentByGatewayId(report.parentId);
+      if (parent) {
+        const quantity = Math.max(0, Math.trunc(report.qty ?? report.filledQty ?? 0));
+        if (quantity > 0) {
+          const stamp = report.tsNs ? epochNsToMs(report.tsNs) : Date.now();
+          order = {
+            orderId: `GW-${numericId}`,
+            clientOrderId: report.clientOrderId ? `ENG-${clientId}` : `GW-${numericId}`,
+            parentId: parent.parentId,
+            acctId: report.acctId ?? parent.acctId,
+            bizType: parent.bizType,
+            code: report.symbol ?? parent.code,
+            codeName: codeName(report.symbol ?? parent.code),
+            side: report.side ?? parent.side,
+            orderType: 'limit',
+            price: report.price ?? parent.benchmarkPrice,
+            quantity,
+            filledQty: 0,
+            avgPrice: null,
+            status: 'submitted',
+            createdAt: stamp,
+            updatedAt: stamp,
+          };
+          this.orders = [order, ...this.orders];
+          this.emit(`orders:${order.acctId}`, 'order.accept', { ...order });
+        }
+      }
+    }
     if (!order) return null;
 
     const dedupeKey = `${order.orderId}:${report.reportSeq}`;
@@ -466,7 +532,93 @@ export class Ledger {
         break;
     }
     order.updatedAt = now;
+    if (report.parentId) this.ingestGatewayChildReport(report);
     return { ...order };
+  }
+
+  ingestGatewayParentState(event: GatewayParentState): ParentOrder | null {
+    const parent = this.findParentByGatewayId(event.parentId);
+    if (!parent) return null;
+    const eventKey = `${event.state}:${event.filledQty}:${event.avgFillPrice ?? ''}:${event.tsNs ?? ''}`;
+    if (this.processedParentStates.get(parent.parentId) === eventKey) {
+      return { ...parent, signalParams: { ...parent.signalParams } };
+    }
+    this.processedParentStates.set(parent.parentId, eventKey);
+    const status = stateToParentStatus(event.state);
+    if (parent.status === 'FINISHED' && status !== 'FINISHED') return { ...parent, signalParams: { ...parent.signalParams } };
+    // Create emits an initial PENDING state asynchronously. An optimistic
+    // REST start can therefore be visible before that event arrives; never
+    // let the initial snapshot regress a newer local RUNNING/PAUSED state.
+    if (status === 'PENDING' && parent.status !== 'PENDING') {
+      return { ...parent, signalParams: { ...parent.signalParams } };
+    }
+    parent.status = status;
+    parent.filledQty = Math.min(parent.targetQty, Math.max(parent.filledQty, Math.max(0, Math.trunc(event.filledQty))));
+    if (event.avgFillPrice !== undefined) parent.avgPrice = event.avgFillPrice;
+    parent.progressPpm = parent.targetQty > 0
+      ? Math.min(1_000_000, Math.round((parent.filledQty / parent.targetQty) * 1_000_000))
+      : 0;
+    parent.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent, signalParams: { ...parent.signalParams } });
+    return { ...parent, signalParams: { ...parent.signalParams } };
+  }
+
+  ingestGatewayParentProgress(event: GatewayParentProgress): ParentOrder | null {
+    const parent = this.findParentByGatewayId(event.parentId);
+    if (!parent) return null;
+    const eventKey = `${event.targetQty}:${event.filledQty}:${event.progressPpm}:${event.avgFillPrice ?? ''}:${event.tsNs ?? ''}`;
+    if (this.processedParentProgress.get(parent.parentId) === eventKey) {
+      return { ...parent, signalParams: { ...parent.signalParams } };
+    }
+    this.processedParentProgress.set(parent.parentId, eventKey);
+    if (event.targetQty > 0) parent.targetQty = Math.trunc(event.targetQty);
+    parent.filledQty = Math.min(parent.targetQty, Math.max(parent.filledQty, Math.max(0, Math.trunc(event.filledQty))));
+    const derivedPpm = parent.targetQty > 0 ? Math.round((parent.filledQty / parent.targetQty) * 1_000_000) : 0;
+    parent.progressPpm = Math.max(0, Math.min(1_000_000, Math.trunc(event.progressPpm || derivedPpm)));
+    if (event.avgFillPrice !== undefined) parent.avgPrice = event.avgFillPrice;
+    parent.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
+    const point: ProgressPoint = { ts: parent.updatedAt, filled: parent.filledQty, benchmark: parent.benchmarkPrice };
+    const points = this.gatewayProgress.get(parent.parentId) ?? [];
+    if (points.at(-1)?.ts === point.ts) points[points.length - 1] = point;
+    else points.push(point);
+    if (points.length > 200) points.splice(0, points.length - 200);
+    this.gatewayProgress.set(parent.parentId, points);
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent, signalParams: { ...parent.signalParams } });
+    return { ...parent, signalParams: { ...parent.signalParams } };
+  }
+
+  private findParentByGatewayId(parentId: string): ParentOrder | undefined {
+    const key = parentIdKey(parentId);
+    return this.parents.find((item) => item.parentId === parentId || parentIdKey(item.parentId) === key);
+  }
+
+  private ingestGatewayChildReport(report: Extract<GatewayReportEvent, { reportType: GatewayExecutionReport['reportType'] }>): ParentOrder | null {
+    if (!report.parentId) return null;
+    const parent = this.findParentByGatewayId(report.parentId);
+    if (!parent || report.reportType !== 'fill') return parent ? { ...parent, signalParams: { ...parent.signalParams } } : null;
+    const dedupeKey = `${parent.parentId}:${report.reportSeq}`;
+    if (report.reportSeq && this.processedGatewayReports.has(dedupeKey)) return { ...parent, signalParams: { ...parent.signalParams } };
+    if (report.reportSeq) this.processedGatewayReports.add(dedupeKey);
+    const childKey = `${parent.parentId}:${report.clOrdId || report.clientOrderId || report.reportSeq}`;
+    const previousChild = this.gatewayChildFills.get(childKey) ?? 0;
+    const qty = Math.max(0, Math.trunc(report.qty ?? 0));
+    const nextChild = Math.max(previousChild, report.filledQty && report.filledQty > 0 ? Math.trunc(report.filledQty) : previousChild + qty);
+    this.gatewayChildFills.set(childKey, nextChild);
+    const delta = nextChild - previousChild;
+    if (delta <= 0) return { ...parent, signalParams: { ...parent.signalParams } };
+    const previousParent = parent.filledQty;
+    parent.filledQty = Math.min(parent.targetQty, previousParent + delta);
+    const fillPrice = report.price ?? report.avgFillPrice;
+    if (fillPrice !== undefined && parent.filledQty > 0) {
+      parent.avgPrice = ((BigInt(parent.avgPrice || '0') * BigInt(previousParent) + BigInt(fillPrice) * BigInt(delta)) /
+        BigInt(parent.filledQty)).toString();
+    }
+    parent.progressPpm = parent.targetQty > 0 ? Math.round((parent.filledQty / parent.targetQty) * 1_000_000) : 0;
+    if (parent.filledQty >= parent.targetQty) parent.status = 'FINISHED';
+    parent.updatedAt = report.tsNs ? epochNsToMs(report.tsNs) : Date.now();
+    this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent, signalParams: { ...parent.signalParams } });
+    this.emit(`account:${parent.acctId}`, 'account.changed', { acctId: parent.acctId, reason: 'parent.fill' });
+    return { ...parent, signalParams: { ...parent.signalParams } };
   }
 
   private findOrder(orderId: string): Order {
@@ -612,23 +764,26 @@ export class Ledger {
   }
 
   getParent(parentId: string): ParentDetail {
-    const parent = this.parents.find((item) => item.parentId === parentId);
+    const parent = this.findParentByGatewayId(parentId);
     if (!parent) {
       throw new ApiError(20002, '母单不存在', 404);
     }
-    const progressSeries = Array.from({ length: 20 }, (_, i) => ({
+    const progressSeries = this.gatewayProgress.get(parent.parentId) ?? Array.from({ length: 20 }, (_, i) => ({
       ts: parent.createdAt + i * 120_000,
       filled: Math.round((parent.filledQty * (i + 1)) / 20),
       benchmark: parent.benchmarkPrice,
     }));
+    const gatewayChildren = this.orders
+      .filter((item) => item.parentId === parent.parentId)
+      .map((item): ChildOrder => ({ ...item, parentId: parent.parentId }));
     return {
       parent: { ...parent, signalParams: { ...parent.signalParams } },
-      children: childrenOf(parent),
+      children: gatewayChildren.length > 0 ? gatewayChildren : childrenOf(parent),
       progressSeries,
     };
   }
 
-  createParent(input: CreateParentRequest, actor: string): ParentOrder {
+  createParent(input: CreateParentRequest, actor: string, parentIdOverride?: string): ParentOrder {
     if (!input.name || !input.code) {
       throw new ApiError(10001, '名称与代码不能为空');
     }
@@ -653,7 +808,7 @@ export class Ledger {
     }
     const stamp = Date.now();
     const parent: ParentOrder = {
-      parentId: this.nextId('P'),
+      parentId: parentIdOverride ?? this.nextId('P'),
       name: input.name,
       acctId: input.acctId,
       bizType: input.bizType,
@@ -689,7 +844,7 @@ export class Ledger {
     params: Record<string, unknown> | undefined,
     actor: string,
   ): ParentOrder {
-    const parent = this.parents.find((item) => item.parentId === parentId);
+    const parent = this.findParentByGatewayId(parentId);
     if (!parent) {
       throw new ApiError(20002, '母单不存在', 404);
     }

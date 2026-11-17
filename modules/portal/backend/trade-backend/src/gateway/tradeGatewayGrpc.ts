@@ -1,11 +1,26 @@
 import http2 from 'node:http2';
-import { ApiError, type Order, type PlaceOrderRequest } from '../domain/types.js';
+import {
+  ApiError,
+  type CreateParentRequest,
+  type Order,
+  type ParentAction,
+  type PlaceOrderRequest,
+  type ParentOrder,
+} from '../domain/types.js';
 import { codeName } from '../domain/seed.js';
 
 export interface TradeGatewayClient {
   placeOrder(input: PlaceOrderRequest, idempotencyKey: string, actor: string): Promise<Order>;
   cancelOrder(orderId: string, idempotencyKey: string, actor: string): Promise<void>;
   cancelBatch(orderIds: string[], idempotencyKey: string, actor: string): Promise<{ cancelled: number }>;
+  createParent?(input: CreateParentRequest, idempotencyKey: string, actor: string): Promise<Pick<ParentOrder, 'parentId'>>;
+  parentAction?(
+    parentId: string,
+    action: ParentAction,
+    params: Record<string, unknown> | undefined,
+    idempotencyKey: string,
+    actor: string,
+  ): Promise<void>;
 }
 
 type Decoded = Map<number, bigint | string | boolean | bigint[]>;
@@ -112,6 +127,31 @@ function orderIdNumber(orderId: string): bigint {
   const match = orderId.match(/(?:GW-|ORD-)?(\d+)$/);
   if (!match) throw new ApiError(20002, '网关订单号格式无效');
   return BigInt(match[1]);
+}
+
+function parentIdNumber(parentId: string): bigint {
+  const match = parentId.match(/(?:P-|parent-)?(\d+)$/i);
+  if (!match) throw new ApiError(20002, '母单号格式无效');
+  return BigInt(match[1]);
+}
+
+function clockNs(value: string): bigint {
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
+  if (!match) throw new ApiError(10001, '时间必须为 HH:MM 或 HH:MM:SS');
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3] ?? 0);
+  if (hours > 23 || minutes > 59 || seconds > 59) throw new ApiError(10001, '时间格式无效');
+  const date = new Date();
+  date.setHours(hours, minutes, seconds, 0);
+  return BigInt(date.getTime()) * 1_000_000n;
+}
+
+function priceE4(value: string): bigint {
+  const text = value.trim();
+  if (!text || !/^\d+(?:\.\d{1,4})?$/.test(text)) return 0n;
+  const [whole, fraction = ''] = text.split('.');
+  return BigInt(whole) * 10_000n + BigInt(fraction.padEnd(4, '0') || '0');
 }
 
 function statusOf(value: string): Order['status'] {
@@ -264,5 +304,67 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
       { 'idempotency-key': idempotencyKey },
     ));
     return { cancelled: Number(fieldBigInt(response, 2)) };
+  }
+
+  async createParent(input: CreateParentRequest, idempotencyKey: string, actor: string): Promise<Pick<ParentOrder, 'parentId'>> {
+    const startNs = clockNs(input.startTime);
+    const endNs = clockNs(input.endTime);
+    if (endNs <= startNs) {
+      throw new ApiError(10001, '母单结束时间必须晚于开始时间');
+    }
+    const message = Buffer.concat([
+      stringField(1, String(Date.now())),
+      stringField(2, idempotencyKey),
+      intField(3, accountNumber(input.acctId)),
+      stringField(4, input.code),
+      intField(5, input.side === 'sell' ? 2n : 1n),
+      intField(6, BigInt(input.targetQty)),
+      // The gateway MVP accepts TWAP/POV; map the UI's VWAP choice to POV
+      // until a dedicated VWAP executor is available in strategy_engine.
+      stringField(7, input.benchmark === 'VWAP' ? 'pov' : 'twap'),
+      intField(8, startNs),
+      intField(9, endNs),
+      intField(10, priceE4(input.priceLimit)),
+      stringField(11, actor),
+    ]);
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.ParentOrderService/CreateParent',
+      message,
+      { 'idempotency-key': idempotencyKey },
+    ));
+    if (!fieldBool(fields, 1)) {
+      throw new ApiError(Number(fieldBigInt(fields, 3, 10001n)), fieldString(fields, 4, '交易网关拒绝母单'));
+    }
+    const parentId = fieldBigInt(fields, 2);
+    if (parentId <= 0n) throw new ApiError(50200, '交易网关返回了无效母单号', 502);
+    return { parentId: `P-${parentId.toString()}` };
+  }
+
+  async parentAction(
+    parentId: string,
+    action: ParentAction,
+    params: Record<string, unknown> | undefined,
+    idempotencyKey: string,
+    actor: string,
+  ): Promise<void> {
+    const actionName = action;
+    const message = Buffer.concat([
+      intField(1, parentIdNumber(parentId)),
+      stringField(2, actionName),
+      ...(action === 'amend' ? [
+        intField(3, BigInt(Number(params?.remainingQty ?? 0))),
+        intField(4, priceE4(String(params?.priceLimit ?? ''))),
+      ] : []),
+      stringField(5, idempotencyKey),
+      stringField(6, actor),
+    ]);
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.ParentOrderService/Action',
+      message,
+      { 'idempotency-key': idempotencyKey },
+    ));
+    if (!fieldBool(fields, 1)) {
+      throw new ApiError(Number(fieldBigInt(fields, 2, 40003n)), fieldString(fields, 3, '交易网关拒绝母单动作'));
+    }
   }
 }

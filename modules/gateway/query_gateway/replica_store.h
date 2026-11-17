@@ -60,6 +60,20 @@ class ReplicaStore {
     const wire::ProgressSnapshotMsg* progress(uint64_t id) const { return find(progress_, id); }
     const wire::T0EventMsg* t0_event(uint64_t id) const { return find(t0_events_, id); }
 
+    std::vector<wire::ParentStateMsg> parent_states() const {
+        std::vector<wire::ParentStateMsg> result;
+        result.reserve(parents_.size());
+        for (const auto& entry : parents_) result.push_back(entry.second);
+        return result;
+    }
+
+    std::vector<wire::ProgressSnapshotMsg> progress_snapshots() const {
+        std::vector<wire::ProgressSnapshotMsg> result;
+        result.reserve(progress_.size());
+        for (const auto& entry : progress_) result.push_back(entry.second);
+        return result;
+    }
+
     size_t fill_count() const { return fills_.size(); }
     const wire::ExecutionReport* fill_at(size_t i) const { return i < fills_.size() ? &fills_[i] : nullptr; }
     uint64_t dropped_fills() const { return dropped_fills_; }

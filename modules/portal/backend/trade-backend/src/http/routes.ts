@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { bearerToken, type AuthService } from '../auth/authService.js';
 import type { Ledger } from '../domain/ledger.js';
+import { canTransition } from '../domain/stateMachine.js';
 import {
   ApiError,
   type CancelBatchFilter,
@@ -271,7 +272,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/v1/parent-orders', (request, reply) => {
+  app.post('/api/v1/parent-orders', async (request, reply) => {
     try {
       const session = guard(request);
       const input = request.body as { acctId?: string };
@@ -280,23 +281,57 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       if (replay(idempotency, request, reply, scope)) {
         return;
       }
-      const parent = ledger.createParent(request.body as never, session.name);
+      const keyHeader = request.headers['idempotency-key'];
+      const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+        ? keyHeader
+        : `parent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      const parent = deps.gateway?.createParent
+        ? ledger.createParent(
+            request.body as never,
+            session.name,
+            (await deps.gateway.createParent(request.body as never, gatewayKey, session.name)).parentId,
+          )
+        : ledger.createParent(request.body as never, session.name);
       void reply.status(200).send(remember(idempotency, request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.post('/api/v1/parent-orders/:parentId/actions', (request, reply) => {
+  app.post('/api/v1/parent-orders/:parentId/actions', async (request, reply) => {
     try {
       const session = guard(request);
       const { parentId } = request.params as { parentId: string };
       const body = request.body as { action: ParentAction } & Record<string, unknown>;
       const current = ledger.getParent(parentId);
       auth.requireAccount(session, current.parent.acctId);
+      // Validate the local state and amend payload before forwarding to the
+      // external strategy process, otherwise a rejected BFF request could
+      // still mutate the live strategy.
+      if (!canTransition(current.parent.status, body.action)) {
+        throw new ApiError(40003, '非法状态迁移');
+      }
+      if (body.action === 'amend') {
+        const remainingQty = Number(body.remainingQty);
+        if (!Number.isInteger(remainingQty) || remainingQty <= 0) {
+          throw new ApiError(40001, '剩余量必须为正整数');
+        }
+      }
       const scope = operationScope(request, session.userId, current.parent.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
+      }
+      if (deps.gateway?.parentAction) {
+        const keyHeader = request.headers['idempotency-key'];
+        const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+          ? keyHeader
+          : `parent-action-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        // The REST contract expresses amend as a remaining quantity, while
+        // strategy_engine's wire control carries the new total quantity.
+        const gatewayParams = body.action === 'amend'
+          ? { ...body, remainingQty: Number(body.remainingQty) + current.parent.filledQty }
+          : body;
+        await deps.gateway.parentAction(parentId, body.action, gatewayParams, gatewayKey, session.name);
       }
       const parent = ledger.parentAction(parentId, body.action, body, session.name);
       void reply.status(200).send(remember(idempotency, request, parent, scope));

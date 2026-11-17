@@ -138,6 +138,19 @@ message ReportEvent {
   int64 avg_fill_price_e4 = 15;
   uint64 fill_no = 16;
   int64 ts_ns = 17;
+  // 1=execution report, 2=parent state, 3=parent progress. Older clients
+  // treat the omitted value as an execution report.
+  uint32 event_kind = 18;
+  uint32 parent_state = 19;
+  uint32 parent_term_reason = 20;
+  int64 parent_filled_qty = 21;
+  int64 parent_avg_fill_price_e4 = 22;
+  int64 parent_ts_ns = 23;
+  int64 target_qty = 24;
+  int64 progress_filled_qty = 25;
+  int64 progress_avg_fill_price_e4 = 26;
+  uint32 progress_ppm = 27;
+  int64 progress_ts_ns = 28;
 }
 
 message FillQueryReq {
