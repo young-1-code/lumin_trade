@@ -3,6 +3,7 @@
 /product/.claude
 /modules/base
 /modules/test
+/modules/assert
 /.serena
 __pycache__/
 *.py[cod]
