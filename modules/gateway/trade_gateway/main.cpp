@@ -152,6 +152,30 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
     auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(child_adapter, child_state);
     child_core->start();
     lumin::gw::ReservationLedger reservations;
+#ifdef LUMIN_GATEWAY_HAS_REDIS
+    // Reservation balances and idempotency keys live outside GatewayCore's
+    // order snapshot, so restore them before wiring child-order handlers.
+    // The ledger callback commits every successful mutation synchronously;
+    // a restart therefore cannot replay a reserve request against stale
+    // in-memory balances.
+    if (redis_cache) {
+        std::string reservation_snapshot;
+        if (redis_cache->get("reservations", reservation_snapshot)) {
+            if (!reservations.restore(reservation_snapshot)) {
+                log_line("trade-gateway", "invalid reservation snapshot; refusing stateful startup");
+                return 1;
+            }
+        }
+        reservations.set_persist_callback([cache = redis_cache.get(), &reservations] {
+            if (!cache->put_sync("reservations", reservations.serialize())) {
+                // A reservation mutation without a durable snapshot is unsafe:
+                // stop the process before accepting another child order.
+                log_line("trade-gateway", "reservation snapshot commit failed; stopping stateful gateway");
+                g_stop.store(true, std::memory_order_relaxed);
+            }
+        });
+    }
+#endif
     lumin::gw::ChildOrderBridge child_bridge(app, *child_core, &reservations);
     app.set_child_order_handler([&child_bridge](const lumin::wire::ChildOrderMsg& child) {
         return child_bridge.on_child_order(child);

@@ -12,7 +12,14 @@
 
 namespace lumin::strategy {
 
-enum class InputKind : uint8_t { EntityControl, Market, ExecutionReport, ReservationEvent };
+enum class InputKind : uint8_t {
+    EntityControl,
+    Market,
+    ExecutionReport,
+    ReservationEvent,
+    ResyncBegin,
+    ResyncEnd,
+};
 
 struct Input {
     InputKind kind{InputKind::Market};
@@ -20,6 +27,7 @@ struct Input {
     lumin::wire::MdL1Snapshot market{};
     lumin::wire::ExecutionReport report{};
     lumin::wire::ResvEvent reservation{};
+    lumin::wire::ResyncMark resync{};
 };
 
 class IProcessTransport {
@@ -42,12 +50,14 @@ public:
     bool stopping() const { return stopping_.load(); }
     size_t executor_count() const { return executors_.size(); }
     IExecutor* find(uint64_t parent_id);
+    bool resyncing() const { return resyncing_; }
 
 private:
     bool handle_control(const lumin::wire::EntityCtrl& control);
     void handle_market(const lumin::wire::MdL1Snapshot& market);
     void handle_report(const lumin::wire::ExecutionReport& report);
     void handle_reservation(const lumin::wire::ResvEvent& event);
+    void handle_resync(const lumin::wire::ResyncMark& mark, bool begin);
     void publish_outputs(IExecutor& executor);
     static Config decode_config(const lumin::wire::EntityCtrl& control);
     static MarketData decode_market(const lumin::wire::MdL1Snapshot& market);
@@ -56,6 +66,7 @@ private:
     std::unique_ptr<IProcessTransport> transport_;
     std::unordered_map<uint64_t, std::unique_ptr<IExecutor>> executors_;
     std::atomic<bool> stopping_{false};
+    bool resyncing_{false};
     size_t published_outputs_{0};
 };
 

@@ -53,5 +53,23 @@ int main()
     ResvEvent overflow{};
     assert(!ledger.release_consumed(42, 1, 0, 2'000'000, overflow));
     assert(overflow.err_code == ReservationLedger::kErrOverflow);
+
+    // A process restart must preserve both balances and request idempotency.
+    const std::string snapshot = ledger.serialize();
+    ReservationLedger restored;
+    assert(restored.restore(snapshot));
+    ResvEvent duplicate_after_restart{};
+    assert(restored.apply(reserve, duplicate_after_restart) == 0);
+    assert(duplicate_after_restart.evt == 1 && duplicate_after_restart.balance == 800'000);
+    ResvEvent release_after_restart{};
+    ResvRequest release_again = release;
+    release_again.request_id = 10;
+    assert(restored.apply(release_again, release_after_restart) == 0);
+    assert(release_after_restart.evt == 3 && release_after_restart.balance == 0);
+
+    int persisted = 0;
+    restored.set_persist_callback([&persisted] { ++persisted; });
+    restored.set_limits(42, 1, {2'000'000, 0});
+    assert(persisted == 1);
     return 0;
 }

@@ -95,9 +95,18 @@ bool SharedTransport::decode_report(const lumin::gw::Frame& frame, Input& input)
             std::memcpy(&input.reservation, frame.body, sizeof(input.reservation));
             input.kind = InputKind::ReservationEvent;
             return true;
+        case lumin::comm::MsgType::kResyncBegin:
+        case lumin::comm::MsgType::kResyncEnd:
+            if (frame.body_len != sizeof(lumin::wire::ResyncMark)) return false;
+            std::memcpy(&input.resync, frame.body, sizeof(input.resync));
+            input.kind = static_cast<lumin::comm::MsgType>(frame.hdr.msg_type) ==
+                                 lumin::comm::MsgType::kResyncBegin
+                             ? InputKind::ResyncBegin
+                             : InputKind::ResyncEnd;
+            return true;
         default:
-            // Heartbeats, RESYNC marks and terminal commands are handled by
-            // the channel/session layer in later MVP iterations.
+            // Heartbeats and terminal commands are handled by the channel/
+            // session layer; unknown frames are ignored by the MVP decoder.
             return false;
     }
 }

@@ -194,6 +194,37 @@ void test_delayed_reservation_reply_is_released_after_stop()
     assert(releases >= 2);
 }
 
+void test_resync_pauses_timer_outputs()
+{
+    auto transport = std::make_unique<Transport>();
+    auto* out = transport.get();
+    StrategyProcess process(std::move(transport));
+    assert(process.submit(Input{InputKind::EntityControl, control(47, AlgoKind::Twap, Action::Create), {}, {}}));
+    assert(process.submit(Input{InputKind::EntityControl, control(47, AlgoKind::Twap, Action::Start), {}, {}}));
+    assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(47, 1)}));
+    assert(process.submit(Input{InputKind::Market, {}, market(1, 1000), {}}));
+
+    out->outputs.clear();
+    Input begin{};
+    begin.kind = InputKind::ResyncBegin;
+    begin.resync.boot_id = 11;
+    assert(process.submit(begin));
+    assert(process.resyncing());
+    process.run_once(1);
+    assert(out->outputs.empty());
+
+    Input end{};
+    end.kind = InputKind::ResyncEnd;
+    end.resync.boot_id = 11;
+    end.resync.record_count = 1;
+    assert(process.submit(end));
+    assert(!process.resyncing());
+    process.run_once(1);
+    bool emitted_order = false;
+    for (const auto& item : out->outputs) emitted_order |= item.kind == OutputKind::ChildOrder;
+    assert(emitted_order);
+}
+
 }  // namespace
 
 int main() {
@@ -202,5 +233,6 @@ int main() {
     test_reservation_rejection_blocks_orders();
     test_terminal_window_releases_reservation();
     test_delayed_reservation_reply_is_released_after_stop();
+    test_resync_pauses_timer_outputs();
     return 0;
 }

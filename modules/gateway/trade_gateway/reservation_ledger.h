@@ -1,9 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <cstring>
+#include <functional>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <unordered_map>
+#include <utility>
 
 #include "comm/wire/engine_gateway_msgs.h"
 
@@ -25,9 +29,81 @@ class ReservationLedger final {
         int64_t qty = std::numeric_limits<int64_t>::max() / 4;
     };
 
+    // Persisted representation used by trade_gateway when Redis is enabled.
+    // The wire ResvEvent stream remains the audit source; this snapshot keeps
+    // the in-memory idempotency and balances across a process restart.
+    void set_persist_callback(std::function<void()> callback) { persist_callback_ = std::move(callback); }
+
+    std::string serialize() const
+    {
+        Writer writer;
+        writer.u32(kSnapshotMagic);
+        writer.u32(static_cast<uint32_t>(limits_.size()));
+        for (const auto& entry : limits_) {
+            writer.u64(entry.first);
+            writer.i64(entry.second.amount);
+            writer.i64(entry.second.qty);
+        }
+        writer.u32(static_cast<uint32_t>(states_.size()));
+        for (const auto& entry : states_) {
+            writer.u64(entry.first);
+            writer.i64(entry.second.amount);
+            writer.i64(entry.second.qty);
+        }
+        writer.u32(static_cast<uint32_t>(requests_.size()));
+        for (const auto& entry : requests_) {
+            writer.string(entry.first);
+            writer.bytes(&entry.second, sizeof(entry.second));
+        }
+        return std::move(writer).finish();
+    }
+
+    bool restore(std::string_view encoded)
+    {
+        Reader reader(encoded);
+        uint32_t magic = 0;
+        uint32_t count = 0;
+        if (!reader.u32(magic) || magic != kSnapshotMagic || !reader.u32(count) || count > kMaxEntries) return false;
+        std::unordered_map<uint64_t, Limits> limits;
+        limits.reserve(count);
+        for (uint32_t i = 0; i != count; ++i) {
+            uint64_t key = 0;
+            Limits value{};
+            if (!reader.u64(key) || !reader.i64(value.amount) || !reader.i64(value.qty) ||
+                !limits.emplace(key, value).second)
+                return false;
+        }
+        if (!reader.u32(count) || count > kMaxEntries) return false;
+        std::unordered_map<uint64_t, State> states;
+        states.reserve(count);
+        for (uint32_t i = 0; i != count; ++i) {
+            uint64_t key = 0;
+            State value{};
+            if (!reader.u64(key) || !reader.i64(value.amount) || !reader.i64(value.qty) ||
+                !states.emplace(key, value).second)
+                return false;
+        }
+        if (!reader.u32(count) || count > kMaxEntries) return false;
+        std::unordered_map<std::string, wire::ResvEvent> requests;
+        requests.reserve(count);
+        for (uint32_t i = 0; i != count; ++i) {
+            std::string key;
+            wire::ResvEvent value{};
+            if (!reader.string(key) || key.empty() || !reader.bytes(&value, sizeof(value)) ||
+                !requests.emplace(std::move(key), value).second)
+                return false;
+        }
+        if (!reader.done()) return false;
+        limits_ = std::move(limits);
+        states_ = std::move(states);
+        requests_ = std::move(requests);
+        return true;
+    }
+
     void set_limits(uint64_t parent_id, uint8_t kind, Limits limits)
     {
         limits_[key(parent_id, kind)] = limits;
+        persist();
     }
 
     int apply(const wire::ResvRequest& request, wire::ResvEvent& event)
@@ -75,6 +151,7 @@ class ReservationLedger final {
             release_all(request.parent_id, request.kind, event);
         }
         requests_[request_key] = event;
+        persist();
         return 0;
     }
 
@@ -104,6 +181,7 @@ class ReservationLedger final {
         if (kind == 2) state.qty -= needed;
         else state.amount -= needed;
         event.balance = kind == 2 ? state.qty : state.amount;
+        persist();
         return true;
     }
 
@@ -137,10 +215,49 @@ class ReservationLedger final {
             state.amount += event.delta;
         }
         event.balance = kind == 2 ? state.qty : state.amount;
+        persist();
         return true;
     }
 
  private:
+    static constexpr uint32_t kSnapshotMagic = 0x4c525631;  // LRV1
+    static constexpr uint32_t kMaxEntries = 1'000'000;
+
+    class Writer {
+     public:
+        void u8(uint8_t value) { data_.push_back(static_cast<char>(value)); }
+        void u32(uint32_t value) { for (unsigned i = 0; i != 4; ++i) u8(static_cast<uint8_t>(value >> (i * 8))); }
+        void u64(uint64_t value) { for (unsigned i = 0; i != 8; ++i) u8(static_cast<uint8_t>(value >> (i * 8))); }
+        void i64(int64_t value) { uint64_t encoded = 0; std::memcpy(&encoded, &value, sizeof(value)); u64(encoded); }
+        void string(std::string_view value) { u32(static_cast<uint32_t>(value.size())); data_.append(value.data(), value.size()); }
+        void bytes(const void* data, size_t size) { data_.append(static_cast<const char*>(data), size); }
+        std::string finish() && { return std::move(data_); }
+     private:
+        std::string data_;
+    };
+
+    class Reader {
+     public:
+        explicit Reader(std::string_view data) : data_(data) {}
+        bool u8(uint8_t& value) { if (remaining() < 1) return false; value = static_cast<uint8_t>(data_[offset_++]); return true; }
+        bool u32(uint32_t& value) { if (remaining() < 4) return false; value = 0; for (unsigned i = 0; i != 4; ++i) value |= static_cast<uint32_t>(static_cast<uint8_t>(data_[offset_++])) << (i * 8); return true; }
+        bool u64(uint64_t& value) { if (remaining() < 8) return false; value = 0; for (unsigned i = 0; i != 8; ++i) value |= static_cast<uint64_t>(static_cast<uint8_t>(data_[offset_++])) << (i * 8); return true; }
+        bool i64(int64_t& value) { uint64_t encoded = 0; if (!u64(encoded)) return false; std::memcpy(&value, &encoded, sizeof(value)); return true; }
+        bool string(std::string& value) { uint32_t size = 0; if (!u32(size) || size > kMaxString || remaining() < size) return false; value.assign(data_.data() + offset_, size); offset_ += size; return true; }
+        bool bytes(void* dst, size_t size) { if (remaining() < size) return false; std::memcpy(dst, data_.data() + offset_, size); offset_ += size; return true; }
+        bool done() const { return offset_ == data_.size(); }
+     private:
+        size_t remaining() const { return data_.size() - offset_; }
+        static constexpr uint32_t kMaxString = 4 * 1024 * 1024;
+        std::string_view data_;
+        size_t offset_{0};
+    };
+
+    void persist() const
+    {
+        if (persist_callback_) persist_callback_();
+    }
+
     struct State {
         int64_t qty{0};
         int64_t amount{0};
@@ -164,6 +281,7 @@ class ReservationLedger final {
     {
         reject(event, error);
         requests_[request_key] = event;
+        persist();
         return 0;
     }
 
@@ -214,6 +332,7 @@ class ReservationLedger final {
     std::unordered_map<uint64_t, Limits> limits_;
     std::unordered_map<uint64_t, State> states_;
     std::unordered_map<std::string, wire::ResvEvent> requests_;
+    std::function<void()> persist_callback_;
 };
 
 }  // namespace lumin::gw

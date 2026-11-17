@@ -69,6 +69,12 @@ bool StrategyProcess::submit(const Input& input)
         case InputKind::ReservationEvent:
             handle_reservation(input.reservation);
             return true;
+        case InputKind::ResyncBegin:
+            handle_resync(input.resync, true);
+            return true;
+        case InputKind::ResyncEnd:
+            handle_resync(input.resync, false);
+            return true;
     }
     return false;
 }
@@ -85,6 +91,7 @@ size_t StrategyProcess::run_once(int64_t now_ns)
         }
         if (transport_->closed()) stopping_.store(true);
     }
+    if (resyncing_) return polled;
     for (auto& entry : executors_) {
         entry.second->on_timer(now_ns);
         publish_outputs(*entry.second);
@@ -177,8 +184,17 @@ void StrategyProcess::handle_reservation(const lumin::wire::ResvEvent& event)
     publish_outputs(*executor);
 }
 
+void StrategyProcess::handle_resync(const lumin::wire::ResyncMark&, bool begin)
+{
+    // Keep existing executors alive while the gateway replays authoritative
+    // reports. Their state is reconciled by the replayed fills/reservations;
+    // timer-driven child orders remain paused until RESYNC_END arrives.
+    resyncing_ = begin;
+}
+
 void StrategyProcess::publish_outputs(IExecutor& executor)
 {
+    if (resyncing_) return;
     for (const Output& output : executor.drain()) {
         if (transport_ && transport_->publish(output)) ++published_outputs_;
     }

@@ -107,12 +107,41 @@ void test_corrupt_redis_state_is_read_only()
     assert(adapter->state() == AdapterState::kDisconnected);
 }
 
+void test_memory_store_restart_preserves_order_and_sequence()
+{
+    auto store = std::make_shared<MemoryStateStore>();
+    uint64_t order_id = 0;
+    {
+        auto adapter = std::make_shared<MockAdapter>();
+        GatewayCore gateway(adapter, store);
+        gateway.start();
+        order_id = gateway.place(request("memory-restart"));
+        assert(order_id == 1);
+        assert(gateway.find(order_id) != nullptr);
+        assert(gateway.find(order_id)->status == OrderStatus::kReported);
+        // The ACK consumed sequence 1; this explicit gateway-side sequence
+        // reservation must survive the next process instance as well.
+        assert(gateway.allocate_report_seq() == 2);
+    }
+    {
+        auto adapter = std::make_shared<MockAdapter>();
+        GatewayCore gateway(adapter, store);
+        assert(gateway.persistence_healthy());
+        assert(gateway.idempotent_result(7, "memory-restart") == order_id);
+        assert(gateway.find(order_id) != nullptr);
+        assert(gateway.find(order_id)->status == OrderStatus::kReported);
+        assert(gateway.place(request("memory-restart")) == order_id);
+        assert(gateway.allocate_report_seq() == 3);
+    }
+}
+
 }  // namespace
 
 int main()
 {
     test_redis_recovery();
     test_corrupt_redis_state_is_read_only();
+    test_memory_store_restart_preserves_order_and_sequence();
 
     auto adapter = std::make_shared<MockAdapter>();
     auto state = std::make_shared<MemoryStateStore>();
