@@ -9,6 +9,13 @@ GATEWAY_BUILD="${BUILD_DIR}/gateway"
 STRATEGY_BUILD="${BUILD_DIR}/strategy_engine"
 LOG_DIR="${BUILD_DIR}/logs"
 SUFFIX="${LUMIN_MVP_TOPIC_SUFFIX:---mvp-${$}}"
+BFF_DIR="${LUMIN_BFF_DIR:-${ROOT_DIR}/modules/portal/backend/trade-backend}"
+BFF_PORT="${LUMIN_MVP_BFF_PORT:-19991}"
+BFF_ENABLED="${LUMIN_MVP_BFF:-0}"
+BFF_SUMMARY=""
+if [[ "$BFF_ENABLED" == "1" ]]; then
+  BFF_SUMMARY="trade-backend REST/WS parent-order smoke enabled"
+fi
 
 # byte_channel maps Shared channels through regular files. Linux keeps the
 # historical /dev/shm location; macOS uses a writable temporary directory.
@@ -64,6 +71,9 @@ echo "[1/4] start query_gateway"
 query_args=(--topic-suffix "$SUFFIX")
 if [[ -n "${LUMIN_MVP_QUERY_GRPC_ADDR:-}" ]]; then
   query_args+=(--grpc-addr "$LUMIN_MVP_QUERY_GRPC_ADDR")
+elif [[ "$BFF_ENABLED" == "1" ]]; then
+  LUMIN_MVP_QUERY_GRPC_ADDR="127.0.0.1:55054"
+  query_args+=(--grpc-addr "$LUMIN_MVP_QUERY_GRPC_ADDR")
 fi
 "${GATEWAY_BUILD}/lumin-query-gw" "${query_args[@]}" >"$LOG_DIR/query.log" 2>&1 &
 pids+=("$!")
@@ -78,14 +88,33 @@ echo "[3/4] start trade_gateway demo MockAdapter"
 gateway_args=(--demo --topic-suffix "$SUFFIX")
 if [[ -n "${LUMIN_MVP_GRPC_ADDR:-}" ]]; then
   gateway_args+=(--grpc-addr "$LUMIN_MVP_GRPC_ADDR")
+elif [[ "$BFF_ENABLED" == "1" ]]; then
+  LUMIN_MVP_GRPC_ADDR="127.0.0.1:55051"
+  gateway_args+=(--grpc-addr "$LUMIN_MVP_GRPC_ADDR")
 fi
 "${GATEWAY_BUILD}/lumin-trade-gw" "${gateway_args[@]}" >"$LOG_DIR/trade.log" 2>&1 &
 pids+=("$!")
 
+if [[ "$BFF_ENABLED" == "1" ]]; then
+  if [[ ! -x "$BFF_DIR/node_modules/.bin/tsx" ]]; then
+    echo "error: BFF dependencies are missing: $BFF_DIR/node_modules/.bin/tsx" >&2
+    exit 2
+  fi
+  echo "[4/5] start trade-backend BFF"
+  (
+    cd "$BFF_DIR"
+    PORT="$BFF_PORT" HOST=127.0.0.1 \
+      TRADE_GATEWAY_GRPC_ADDR="$LUMIN_MVP_GRPC_ADDR" \
+      QUERY_GATEWAY_GRPC_ADDR="$LUMIN_MVP_QUERY_GRPC_ADDR" \
+      node_modules/.bin/tsx src/main.ts
+  ) >"$LOG_DIR/bff.log" 2>&1 &
+  pids+=("$!")
+fi
+
 # TradeGwApp waits for md.snapshot during init, so start the replay producer
 # before waiting for the gateway ready log.  Keep a small interval so both
 # consumers attach before the fixture is exhausted.
-echo "[4/4] replay market_data into the live chain"
+echo "[$([[ "$BFF_ENABLED" == "1" ]] && echo 5 || echo 4)/$([[ "$BFF_ENABLED" == "1" ]] && echo 5 || echo 4)] replay market_data into the live chain"
 "${MARKET_BUILD}/lumin-market-data" --topic-suffix "$SUFFIX" \
   --replay "$SNAPSHOTS" --signals "$SIGNALS" --once \
   --interval-ms "${LUMIN_MVP_INTERVAL_MS:-10}" \
@@ -123,6 +152,31 @@ if [[ -n "${LUMIN_MVP_QUERY_GRPC_ADDR:-}" ]] && \
   exit 1
 fi
 
+if [[ "$BFF_ENABLED" == "1" ]]; then
+  bff_ready=0
+  for _ in $(seq 1 100); do
+    if curl -fsS -o /dev/null -X POST "http://127.0.0.1:${BFF_PORT}/api/v1/auth/login" \
+      -H 'content-type: application/json' \
+      --data '{"username":"trader01","password":"lumin-trade","totp":"123456"}'; then
+      bff_ready=1
+      break
+    fi
+    sleep 0.1
+  done
+  if [[ "$bff_ready" != "1" ]]; then
+    echo "error: trade-backend BFF did not become ready" >&2
+    cat "$LOG_DIR/bff.log" >&2 || true
+    exit 1
+  fi
+  echo "drive BFF parent REST + WS"
+  if ! LUMIN_MVP_BFF_PORT="$BFF_PORT" LUMIN_MVP_BFF_DIR="$BFF_DIR" \
+      node "$ROOT_DIR/scripts/parent_bff_smoke.mjs"; then
+    echo "error: BFF parent REST/WS smoke failed" >&2
+    cat "$LOG_DIR/bff.log" >&2 || true
+    exit 1
+  fi
+fi
+
 wait "$MARKET_PID"
 
 sleep "${LUMIN_MVP_DRAIN_SECONDS:-1}"
@@ -149,5 +203,6 @@ cat <<MSG
 MVP process smoke passed (Shared IPC, suffix=${SUFFIX}).
   market_data -> strategy_engine -> trade_gateway demo fill -> query_gateway
   ${LUMIN_MVP_QUERY_GRPC_ADDR:+query_gateway ReportStream -> optional gRPC endpoint ${LUMIN_MVP_QUERY_GRPC_ADDR}}
+  ${BFF_SUMMARY}
 Logs: ${LOG_DIR}
 MSG

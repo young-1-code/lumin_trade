@@ -209,6 +209,51 @@ describe('trade_gateway gRPC write adapter', () => {
     ]);
   });
 
+  test('validates a parent locally before calling the gateway', async () => {
+    let createCalls = 0;
+    const gateway: TradeGatewayClient = {
+      async placeOrder(input): Promise<Order> {
+        return {
+          orderId: 'GW-10', clientOrderId: 'GW-10', acctId: input.acctId, bizType: input.bizType,
+          code: input.code, codeName: '贵州茅台', side: input.side, orderType: input.orderType,
+          price: input.price, quantity: input.quantity, filledQty: 0, avgPrice: null,
+          status: 'submitted', createdAt: 1, updatedAt: 1,
+        };
+      },
+      async cancelOrder() {},
+      async cancelBatch() { return { cancelled: 0 }; },
+      async createParent() {
+        createCalls += 1;
+        return { parentId: 'P-88' };
+      },
+    };
+    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    await app.ready();
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
+    const token = (login.json() as { data: { token: string } }).data.token;
+    const response = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders',
+      headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'invalid-parent-1' },
+      payload: {
+        name: '', acctId: 'A1001', bizType: 'spot', code: 'NOT-A-CODE', side: 'buy',
+        targetQty: 0, benchmark: 'TWAP', startTime: '09:30', endTime: '14:30', priceLimit: '1700.00',
+      },
+    });
+    expect(response.statusCode).toBe(400);
+    expect(createCalls).toBe(0);
+
+    const invalidWindow = await app.inject({
+      method: 'POST', url: '/api/v1/parent-orders',
+      headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'invalid-parent-2' },
+      payload: {
+        name: '时间窗无效', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+        targetQty: 100, benchmark: 'TWAP', startTime: '14:30', endTime: '09:30', priceLimit: '1700.00',
+      },
+    });
+    expect(invalidWindow.statusCode).toBe(400);
+    expect(createCalls).toBe(0);
+  });
+
   test('applies asynchronous gateway fills once and broadcasts order/account events', () => {
     const events: Array<{ topic: string; type: string }> = [];
     const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));

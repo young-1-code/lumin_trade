@@ -7,10 +7,10 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
 - 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/portal/web交易终端设计.md`。
 - 鉴权、幂等、推送扇出与聚合在本服务完成。
 - 订单、成交、持仓、资金、风控、母单和 T0 数据按 session 的账户授权范围过滤；客户端传入的 `acctId` 只用于选择已授权账户，不能扩大权限。账户私有 WebSocket topic（`orders:`、`risk:`、`account:`、`parent:`、`t0:`）同样做对象级鉴权。
-- 下单和撤单可通过 `TRADE_GATEWAY_GRPC_ADDR=127.0.0.1:50051` 接入
+- 下单、撤单和母单控制可通过 `TRADE_GATEWAY_GRPC_ADDR=127.0.0.1:50051` 接入
   `trade_gateway` 的 gRPC 写路径；未配置时继续使用内存账本，便于前端离线开发。
-  母单与 T0 实例仍由内存账本承接，后续再接对应 RPC。网关返回的订单会先写入
-  BFF 只读镜像，并由推送网关按 topic 下发。配置
+  `ParentOrderService.CreateParent/Action` 会校验账户归属和幂等键。网关返回的
+  订单和母单状态会先写入 BFF 只读镜像，并由推送网关按 topic 下发。配置
   `QUERY_GATEWAY_GRPC_ADDR=127.0.0.1:55054` 后，BFF 会通过
   `ReportStream.Subscribe` 自动重连并把异步 ACK/成交/撤单回报合并到账本。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
@@ -30,7 +30,8 @@ pnpm typecheck  # tsc --noEmit
 端口与地址用 `PORT`、`HOST` 覆盖。
 
 `TRADE_GATEWAY_GRPC_ADDR` 使用明文 HTTP/2 gRPC 地址，例如
-`127.0.0.1:50051`；当前是 MVP 写路径，支持普通限价单、撤单和批量撤单。
+`127.0.0.1:50051`；当前是 MVP 写路径，支持普通限价单、撤单、批量撤单和
+TWAP/POV 母单控制。生产部署仍需增加 TLS/mTLS 和服务端认证。
 `QUERY_GATEWAY_GRPC_ADDR` 同样使用明文 HTTP/2 地址，连接 query_gateway 的
 `ReportStream` 读流；缺省时不启动后台回报订阅。
 

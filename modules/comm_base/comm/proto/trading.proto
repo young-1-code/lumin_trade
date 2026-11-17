@@ -106,6 +106,8 @@ message ParentActionReq {
   int64 price_limit_e4 = 4;
   string idempotency_key = 5;
   string actor = 6;
+  // Account namespace used for ownership checks and action idempotency.
+  uint64 account_id = 7;
 }
 
 message ActionRsp {

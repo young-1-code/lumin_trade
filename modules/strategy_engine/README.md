@@ -39,5 +39,6 @@ market 600519 1 16880000 10000 1000 1000 1000 1000 1000 1000 1000
 
 `IProcessTransport` 仍是算法层的传输边界；`SharedTransport` 已将线上
 `EntityCtrl`/`ExecutionReport`/`MdL1Snapshot` 映射到该接口，并将执行器输出
-编码到 `lumin.eng.evt`。交易网关的业务 MockAdapter 和 BFF 桥接仍按后续 MVP
-阶段接入。
+编码到 `lumin.eng.evt`。当前 MVP 已由 trade_gateway 的 ChildOrderBridge 接收
+子单并通过 MockAdapter 产生回报；query_gateway 和 trade-backend 会把母单状态、
+进度和成交回报转成 WS 事件。真实柜台、预占风控和 VWAP 仍待后续接入。

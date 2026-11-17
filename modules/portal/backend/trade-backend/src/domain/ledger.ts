@@ -159,6 +159,16 @@ function stateToParentStatus(state: number): ParentStatus {
   }
 }
 
+function clockSeconds(value: string): number | null {
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value ?? '');
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3] ?? 0);
+  if (hours > 23 || minutes > 59 || seconds > 59) return null;
+  return hours * 3600 + minutes * 60 + seconds;
+}
+
 function quoteFor(code: string, now: number): Quote {
   const base = PRICE_BASE[code] ?? '1000000';
   const baseInt = BigInt(base);
@@ -783,7 +793,8 @@ export class Ledger {
     };
   }
 
-  createParent(input: CreateParentRequest, actor: string, parentIdOverride?: string): ParentOrder {
+  /** Validate a parent request without mutating the in-memory ledger. */
+  validateCreateParent(input: CreateParentRequest): void {
     if (!input.name || !input.code) {
       throw new ApiError(10001, '名称与代码不能为空');
     }
@@ -792,6 +803,17 @@ export class Ledger {
     }
     if (!Number.isInteger(input.targetQty) || input.targetQty <= 0) {
       throw new ApiError(10001, '目标数量必须为正整数');
+    }
+    if (input.side !== 'buy' && input.side !== 'sell') {
+      throw new ApiError(10001, '母单方向无效');
+    }
+    if (input.benchmark !== 'TWAP' && input.benchmark !== 'VWAP') {
+      throw new ApiError(10001, '算法类型无效');
+    }
+    const startSeconds = clockSeconds(input.startTime);
+    const endSeconds = clockSeconds(input.endTime);
+    if (startSeconds === null || endSeconds === null || endSeconds <= startSeconds) {
+      throw new ApiError(10001, '母单时间窗无效');
     }
     if (!CODES.some((item) => item.code === input.code)) {
       throw new ApiError(10002, '标的不存在');
@@ -806,6 +828,11 @@ export class Ledger {
     if (marginType && input.side !== (MARGIN_BUY_TYPES.has(marginType) ? 'buy' : 'sell')) {
       throw new ApiError(10001, '母单方向与两融交易方向不一致');
     }
+  }
+
+  createParent(input: CreateParentRequest, actor: string, parentIdOverride?: string): ParentOrder {
+    this.validateCreateParent(input);
+    const marginType = input.bizType === 'margin' ? input.marginType ?? null : null;
     const stamp = Date.now();
     const parent: ParentOrder = {
       parentId: parentIdOverride ?? this.nextId('P'),

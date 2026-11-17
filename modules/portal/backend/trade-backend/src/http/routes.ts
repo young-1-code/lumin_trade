@@ -277,6 +277,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const session = guard(request);
       const input = request.body as { acctId?: string };
       auth.requireAccount(session, input?.acctId);
+      // Validate before crossing the process boundary. A malformed request
+      // must never create an orphan parent in trade_gateway.
+      ledger.validateCreateParent(request.body as never);
       const scope = operationScope(request, session.userId, input.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
@@ -329,8 +332,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         // The REST contract expresses amend as a remaining quantity, while
         // strategy_engine's wire control carries the new total quantity.
         const gatewayParams = body.action === 'amend'
-          ? { ...body, remainingQty: Number(body.remainingQty) + current.parent.filledQty }
-          : body;
+          ? { ...body, acctId: current.parent.acctId, remainingQty: Number(body.remainingQty) + current.parent.filledQty }
+          : { ...body, acctId: current.parent.acctId };
         await deps.gateway.parentAction(parentId, body.action, gatewayParams, gatewayKey, session.name);
       }
       const parent = ledger.parentAction(parentId, body.action, body, session.name);

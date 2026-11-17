@@ -50,6 +50,8 @@ class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::S
                              lumin::trading::v1::PlaceOrderRsp& response);
     grpc::Status publish_new_reports();
     static std::string parent_idempotency_key(uint64_t account_id, const std::string& key);
+    static std::string parent_action_idempotency_key(uint64_t account_id, uint64_t parent_id,
+                                                     const std::string& key);
     static wire::ExecutionReport to_wire_report(const lumin::trade_gateway::ExecutionReport& report,
                                                 const lumin::trade_gateway::Order& order);
 
@@ -60,6 +62,8 @@ class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::S
     uint64_t next_parent_id_{1};
     uint64_t next_control_id_{1};
     std::unordered_map<std::string, uint64_t> parent_idempotency_;
+    std::unordered_map<uint64_t, uint32_t> parent_accounts_;
+    std::unordered_map<std::string, uint64_t> parent_action_idempotency_;
     std::mutex mutex_;
 };
 

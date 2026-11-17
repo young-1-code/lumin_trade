@@ -357,6 +357,7 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
       ] : []),
       stringField(5, idempotencyKey),
       stringField(6, actor),
+      intField(7, accountNumber(String(params?.acctId ?? ''))),
     ]);
     const fields = decodeMessage(await this.unary(
       '/lumin.trading.v1.ParentOrderService/Action',

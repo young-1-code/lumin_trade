@@ -126,12 +126,33 @@ void test_parent_controls_forward_to_strategy_channel()
     action.set_parent_id(created.parent_id());
     action.set_action("start");
     action.set_idempotency_key("parent-action-1");
+    action.set_account_id(7);
     lumin::trading::v1::ActionRsp action_response;
     assert(service.Action(&context, &action, &action_response).ok());
     assert(action_response.accepted());
     assert(controls.size() == 3);
     assert(controls.back().entity_id == created.parent_id());
     assert(controls.back().action == 2);
+
+    // Retries with the same account/parent/key are acknowledged without
+    // sending a second strategy control.
+    lumin::trading::v1::ActionRsp duplicate_action;
+    assert(service.Action(&context, &action, &duplicate_action).ok());
+    assert(duplicate_action.accepted());
+    assert(controls.size() == 3);
+
+    // The same key is isolated by parent account ownership.
+    action.set_account_id(8);
+    lumin::trading::v1::ActionRsp forbidden_action;
+    const auto forbidden_status = service.Action(&context, &action, &forbidden_action);
+    assert(forbidden_status.error_code() == grpc::StatusCode::PERMISSION_DENIED);
+    assert(controls.size() == 3);
+
+    action.set_account_id(0);
+    lumin::trading::v1::ActionRsp missing_account;
+    const auto missing_account_status = service.Action(&context, &action, &missing_account);
+    assert(missing_account_status.error_code() == grpc::StatusCode::INVALID_ARGUMENT);
+    assert(controls.size() == 3);
 }
 
 }  // namespace
