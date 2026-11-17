@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -37,6 +38,8 @@ class ReplicaStore {
                 return upsert(hdr, body, progress_);
             case comm::MsgType::kT0Event:
                 return upsert(hdr, body, t0_events_);
+            case comm::MsgType::kResvEvent:
+                return upsert_reservation(hdr, body);
             case comm::MsgType::kExecReport:
                 return append_fill(hdr, body);
             case comm::MsgType::kResyncBegin:
@@ -62,6 +65,13 @@ class ReplicaStore {
     const wire::ParentStateMsg* parent_state(uint64_t id) const { return find(parents_, id); }
     const wire::ProgressSnapshotMsg* progress(uint64_t id) const { return find(progress_, id); }
     const wire::T0EventMsg* t0_event(uint64_t id) const { return find(t0_events_, id); }
+    const wire::ResvEvent* reservation(uint64_t parent_id, uint8_t kind) const
+    {
+        const auto parent = reservations_.find(parent_id);
+        if (parent == reservations_.end()) return nullptr;
+        const auto event = parent->second.find(kind);
+        return event == parent->second.end() ? nullptr : &event->second;
+    }
 
     std::vector<wire::ParentStateMsg> parent_states() const {
         std::vector<wire::ParentStateMsg> result;
@@ -84,6 +94,14 @@ class ReplicaStore {
         return result;
     }
 
+    std::vector<wire::ResvEvent> reservation_events() const {
+        std::vector<wire::ResvEvent> result;
+        for (const auto& parent : reservations_) {
+            for (const auto& entry : parent.second) result.push_back(entry.second);
+        }
+        return result;
+    }
+
     size_t fill_count() const { return fills_.size(); }
     const wire::ExecutionReport* fill_at(size_t i) const { return i < fills_.size() ? &fills_[i] : nullptr; }
     uint64_t dropped_fills() const { return dropped_fills_; }
@@ -97,6 +115,7 @@ class ReplicaStore {
         ctrl_acks_.clear();
         progress_.clear();
         t0_events_.clear();
+        reservations_.clear();
         fills_.clear();
         resyncing_ = false;
         last_resync_count_ = 0;
@@ -131,6 +150,16 @@ class ReplicaStore {
     static uint64_t key_of(const wire::ProgressSnapshotMsg& msg) { return msg.parent_id; }
     static uint64_t key_of(const wire::CtrlAck& msg) { return msg.ctrl_id; }
     static uint64_t key_of(const wire::T0EventMsg& msg) { return msg.instance_id; }
+    int upsert_reservation(const wire::MsgHeader& hdr, const void* body)
+    {
+        if (hdr.body_len < sizeof(wire::ResvEvent) || body == nullptr) {
+            return comm::kErrFrameCheck;
+        }
+        wire::ResvEvent event{};
+        std::memcpy(&event, body, sizeof(event));
+        reservations_[event.parent_id][event.kind] = event;
+        return 0;
+    }
 
     int append_fill(const wire::MsgHeader& hdr, const void* body)
     {
@@ -151,6 +180,7 @@ class ReplicaStore {
     Store<wire::CtrlAck> ctrl_acks_;
     Store<wire::ProgressSnapshotMsg> progress_;
     Store<wire::T0EventMsg> t0_events_;
+    std::map<uint64_t, std::map<uint8_t, wire::ResvEvent>> reservations_;
     std::deque<wire::ExecutionReport> fills_;
     uint64_t dropped_fills_ = 0;
     bool resyncing_ = false;

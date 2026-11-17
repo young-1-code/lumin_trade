@@ -15,6 +15,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@
 #pragma GCC diagnostic pop
 
 #include "comm/id_registry.h"
+#include "comm/codec/time.h"
 #include "comm/wire/engine_gateway_msgs.h"
 #include "comm/wire/msg_header.h"
 #include "gateway/common/boot.h"
@@ -142,6 +144,8 @@ class TradeGwApp {
     uint64_t demo_order_count() const { return demo_order_count_; }
     uint64_t demo_report_count() const { return demo_report_count_; }
     uint64_t reservation_event_count() const { return reservation_event_count_; }
+    uint64_t resync_epoch() const { return resync_epoch_; }
+    uint32_t last_resync_record_count() const { return last_resync_record_count_; }
 
     // The strategy engine emits child orders on the same single-consumer step
     // loop. The business bridge is injected by the process host so this
@@ -152,6 +156,10 @@ class TradeGwApp {
 
     int publish_reservation_event(const wire::ResvEvent& event)
     {
+        // Keep the latest ledger event even if a downstream channel is
+        // temporarily congested. The event is authoritative once accepted
+        // and will be replayed at RESYNC.
+        reservation_events_[std::make_pair(event.parent_id, event.kind)] = event;
         int result = reports_.push(static_cast<uint16_t>(comm::MsgType::kResvEvent), comm::kSrcGateway,
                                    &event, sizeof(event));
         if (result != 0) return result;
@@ -246,6 +254,7 @@ class TradeGwApp {
             if (result != 0) {
                 return result;
             }
+            remember_execution_report(pending.report);
             external_reports_.pop_front();
         }
         return 0;
@@ -395,7 +404,9 @@ class TradeGwApp {
     {
         int result = reports_.push(static_cast<uint16_t>(comm::MsgType::kExecReport), comm::kSrcGateway, &report, sizeof(report));
         if (result != 0) return result;
-        return fanout_.push(static_cast<uint16_t>(comm::MsgType::kExecReport), comm::kSrcGateway, &report, sizeof(report));
+        result = fanout_.push(static_cast<uint16_t>(comm::MsgType::kExecReport), comm::kSrcGateway, &report, sizeof(report));
+        if (result == 0) remember_execution_report(report);
+        return result;
     }
 
     // 投影保留 msg_type/src_id/ts_ns,只重编本通道 seq 并重算 CRC。
@@ -404,34 +415,141 @@ class TradeGwApp {
         wire::MsgHeader projected = hdr;
         projected.seq = fanout_.last_seq() + 1;
         wire::finalize_crc32(projected, body);
-        return fanout_.push_raw(projected, body, body_len);
+        const int result = fanout_.push_raw(projected, body, body_len);
+        if (result != 0) return result;
+        remember_engine_snapshot(static_cast<comm::MsgType>(hdr.msg_type), body, body_len);
+        return 0;
     }
 
-    // 引擎重启:reports(给引擎)与 fanout(给 query_gateway)同发
-    // RESYNC_BEGIN/END(0 条记录),src_id=0 标识网关自产(裁决 2)。
+    // 引擎重启:reports(给引擎)与 fanout(给 query_gateway)分别发送
+    // RESYNC_BEGIN → 快照 → RESYNC_END。fanout 重放完整查询快照;
+    // reports 只重放引擎能消费的成交/预占事件,避免把引擎自产的状态消息
+    // 反向投递到 reports 通道。每个通道的 END.record_count 只统计实际发送的记录数。
     int send_resync(uint64_t boot_id)
     {
-        wire::ResyncMark mark{};
-        mark.boot_id = boot_id;
-        mark.record_count = 0;  // 骨架阶段无实体快照,记录数为 0
-        mark.ts_ns = 0;
+        const auto make_mark = [boot_id](uint32_t count) {
+            wire::ResyncMark mark{};
+            mark.boot_id = boot_id;
+            mark.record_count = count;
+            mark.ts_ns = lumin::codec::epoch_ns_now();
+            return mark;
+        };
+        const auto push_mark = [](auto& publisher, uint16_t type, const wire::ResyncMark& mark) {
+            return publisher.push(type, comm::kSrcGateway, &mark, sizeof(mark));
+        };
 
-        int result =
-            reports_.push(static_cast<uint16_t>(comm::MsgType::kResyncBegin), comm::kSrcGateway, &mark, sizeof(mark));
-        if (result != 0) {
-            return result;
+        // Reports channel: strategy engine consumes only ExecutionReport and
+        // ResvEvent from this channel.
+        const wire::ResyncMark reports_begin = make_mark(0);
+        int result = push_mark(reports_, static_cast<uint16_t>(comm::MsgType::kResyncBegin), reports_begin);
+        if (result != 0) return result;
+        uint32_t reports_count = 0;
+        for (const auto& entry : reservation_events_) {
+            result = reports_.push(static_cast<uint16_t>(comm::MsgType::kResvEvent), comm::kSrcGateway,
+                                   &entry.second, sizeof(entry.second));
+            if (result != 0) return result;
+            ++reports_count;
         }
-        result =
-            reports_.push(static_cast<uint16_t>(comm::MsgType::kResyncEnd), comm::kSrcGateway, &mark, sizeof(mark));
-        if (result != 0) {
-            return result;
+        for (const auto& report : execution_reports_) {
+            result = reports_.push(static_cast<uint16_t>(comm::MsgType::kExecReport), comm::kSrcGateway,
+                                   &report, sizeof(report));
+            if (result != 0) return result;
+            ++reports_count;
         }
-        result =
-            fanout_.push(static_cast<uint16_t>(comm::MsgType::kResyncBegin), comm::kSrcGateway, &mark, sizeof(mark));
-        if (result != 0) {
-            return result;
+        const wire::ResyncMark reports_end = make_mark(reports_count);
+        result = push_mark(reports_, static_cast<uint16_t>(comm::MsgType::kResyncEnd), reports_end);
+        if (result != 0) return result;
+
+        // Fanout channel: deterministic order keeps replay stable across runs.
+        const wire::ResyncMark fanout_begin = make_mark(0);
+        result = push_mark(fanout_, static_cast<uint16_t>(comm::MsgType::kResyncBegin), fanout_begin);
+        if (result != 0) return result;
+        uint32_t fanout_count = 0;
+        result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kCtrlAck),
+                            comm::kSrcEngine, ctrl_acks_, fanout_count);
+        if (result != 0) return result;
+        result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kParentState),
+                            comm::kSrcEngine, parent_states_, fanout_count);
+        if (result != 0) return result;
+        result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kProgressSnapshot),
+                            comm::kSrcEngine, progress_snapshots_, fanout_count);
+        if (result != 0) return result;
+        result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kT0Event),
+                            comm::kSrcEngine, t0_events_, fanout_count);
+        if (result != 0) return result;
+        for (const auto& entry : reservation_events_) {
+            result = fanout_.push(static_cast<uint16_t>(comm::MsgType::kResvEvent), comm::kSrcGateway,
+                                  &entry.second, sizeof(entry.second));
+            if (result != 0) return result;
+            ++fanout_count;
         }
-        return fanout_.push(static_cast<uint16_t>(comm::MsgType::kResyncEnd), comm::kSrcGateway, &mark, sizeof(mark));
+        for (const auto& report : execution_reports_) {
+            result = fanout_.push(static_cast<uint16_t>(comm::MsgType::kExecReport), comm::kSrcGateway,
+                                  &report, sizeof(report));
+            if (result != 0) return result;
+            ++fanout_count;
+        }
+        const wire::ResyncMark fanout_end = make_mark(fanout_count);
+        result = push_mark(fanout_, static_cast<uint16_t>(comm::MsgType::kResyncEnd), fanout_end);
+        if (result != 0) return result;
+        ++resync_epoch_;
+        last_resync_record_count_ = fanout_count;
+        return 0;
+    }
+
+    template <typename Msg, typename Publisher>
+    static int replay_map(Publisher& publisher, uint16_t msg_type, uint32_t src_id,
+                          const std::map<uint64_t, Msg>& records, uint32_t& count)
+    {
+        for (const auto& entry : records) {
+            const int result = publisher.push(msg_type, src_id, &entry.second, sizeof(entry.second));
+            if (result != 0) return result;
+            ++count;
+        }
+        return 0;
+    }
+
+    void remember_execution_report(const wire::ExecutionReport& report)
+    {
+        execution_reports_.push_back(report);
+        while (execution_reports_.size() > kMaxResyncReports) execution_reports_.pop_front();
+    }
+
+    void remember_engine_snapshot(comm::MsgType type, const void* body, uint16_t body_len)
+    {
+        if (body == nullptr) return;
+        switch (type) {
+            case comm::MsgType::kCtrlAck:
+                if (body_len == sizeof(wire::CtrlAck)) {
+                    wire::CtrlAck msg{};
+                    std::memcpy(&msg, body, sizeof(msg));
+                    ctrl_acks_[msg.ctrl_id] = msg;
+                }
+                break;
+            case comm::MsgType::kParentState:
+                if (body_len == sizeof(wire::ParentStateMsg)) {
+                    wire::ParentStateMsg msg{};
+                    std::memcpy(&msg, body, sizeof(msg));
+                    parent_states_[msg.parent_id] = msg;
+                }
+                break;
+            case comm::MsgType::kProgressSnapshot:
+                if (body_len == sizeof(wire::ProgressSnapshotMsg)) {
+                    wire::ProgressSnapshotMsg msg{};
+                    std::memcpy(&msg, body, sizeof(msg));
+                    progress_snapshots_[msg.parent_id] = msg;
+                }
+                break;
+            case comm::MsgType::kT0Event:
+                if (body_len == sizeof(wire::T0EventMsg)) {
+                    wire::T0EventMsg msg{};
+                    std::memcpy(&msg, body, sizeof(msg));
+                    t0_events_[msg.instance_id] = msg;
+                }
+                break;
+            default:
+                break;
+        }
     }
 
     TradeGwConfig cfg_{};
@@ -449,6 +567,15 @@ class TradeGwApp {
     uint64_t demo_report_count_ = 0;
     uint64_t reservation_event_count_ = 0;
     uint64_t external_report_seq_ = 0;
+    static constexpr size_t kMaxResyncReports = 1024;
+    std::map<uint64_t, wire::CtrlAck> ctrl_acks_;
+    std::map<uint64_t, wire::ParentStateMsg> parent_states_;
+    std::map<uint64_t, wire::ProgressSnapshotMsg> progress_snapshots_;
+    std::map<uint64_t, wire::T0EventMsg> t0_events_;
+    std::map<std::pair<uint64_t, uint8_t>, wire::ResvEvent> reservation_events_;
+    std::deque<wire::ExecutionReport> execution_reports_;
+    uint64_t resync_epoch_ = 0;
+    uint32_t last_resync_record_count_ = 0;
     ChildOrderHandler child_order_handler_;
     ChildCancelHandler child_cancel_handler_;
     ReservationHandler reservation_handler_;

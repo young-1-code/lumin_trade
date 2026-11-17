@@ -96,6 +96,13 @@ void test_replica_and_resync()
     fill.cl_ord_id = 77;
     fill.report_seq = 3;
     fill.filled_qty = 1000;
+    lumin::wire::ResvEvent reservation{};
+    reservation.parent_id = 100;
+    reservation.kind = 1;
+    reservation.evt = 1;
+    reservation.delta = 500000;
+    reservation.balance = 500000;
+    reservation.request_id = 77;
 
     push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kParentState), kSrcGateway, 1, &parent_a, sizeof(parent_a));
     push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kParentState), kSrcGateway, 2, &parent_b, sizeof(parent_b));
@@ -103,6 +110,8 @@ void test_replica_and_resync()
                sizeof(progress));
     push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kCtrlAck), kSrcGateway, 4, &ctrl_ack, sizeof(ctrl_ack));
     push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kExecReport), kSrcGateway, 5, &fill, sizeof(fill));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kResvEvent), kSrcGateway, 6, &reservation,
+               sizeof(reservation));
     assert(app.step(get_ns_monotonic()) == 0);
 
     const ReplicaStore& replica = app.replica();
@@ -117,6 +126,9 @@ void test_replica_and_resync()
     assert(std::memcmp(&ctrl_acks[0], &ctrl_ack, sizeof(ctrl_ack)) == 0);
     assert(replica.fill_count() == 1);
     assert(std::memcmp(replica.fill_at(0), &fill, sizeof(fill)) == 0);
+    assert(replica.reservation(100, 1) != nullptr);
+    assert(std::memcmp(replica.reservation(100, 1), &reservation, sizeof(reservation)) == 0);
+    assert(replica.reservation_events().size() == 1);
     assert(!replica.resyncing());
 
     const auto report_snapshot = app.reports_snapshot();
@@ -136,6 +148,7 @@ void test_replica_and_resync()
     assert(replica.parent_state(100) == nullptr);
     assert(replica.progress(100) == nullptr);
     assert(replica.fill_count() == 0);
+    assert(replica.reservation(100, 1) == nullptr);
     assert(app.reports_snapshot().epoch > initial_report_epoch);
 
     lumin::wire::ResyncMark end{};

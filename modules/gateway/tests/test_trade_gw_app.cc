@@ -1,8 +1,8 @@
 // trade_gw_app 集成测试(计划 Task 4 / 锚 §2.2·§2.5):
 // 1) 投影链路:引擎 0x0105(src=1, seq=7) → step → fanout 收回同体、src_id=1、
 //    seq 为 fanout 自身计数 1(帧头 seq 重编);
-// 2) 引擎 boot:heartbeat A 建立、B 变化 → reports/fanout 各收 RESYNC 对
-//    (0x0206+0x0207,ResyncMark.boot_id=B,END.record_count=0,src_id=0);
+// 2) 引擎 boot:heartbeat A 建立、B 变化 → reports/fanout 各收 RESYNC 对;
+//    fanout 在标记之间重放缓存的母单快照,END.record_count 为实际记录数;
 // 3) md.snapshot(pop-lock)帧只计数不投影;
 // 4) 心跳到期:两个生产通道各出一帧 0x0001。
 
@@ -138,6 +138,7 @@ void test_fanout_projection_and_resync()
     assert(app.engine_boot_changed());
 
     lumin::wire::ResyncMark mark{};
+    // reports 只重放引擎可消费的回报/预占记录,当前缓存为空。
     for (int i = 0; i < 2; ++i) {
         assert(pop_and_decode(reports_sub, hdr, body, body_len));
         assert(hdr.src_id == kSrcGateway);
@@ -147,15 +148,22 @@ void test_fanout_projection_and_resync()
         assert(mark.boot_id == 0xBBBB);
         assert(mark.record_count == 0);
     }
-    for (int i = 0; i < 2; ++i) {
-        assert(pop_and_decode(fanout_sub, hdr, body, body_len));
-        assert(hdr.src_id == kSrcGateway);
-        assert(hdr.msg_type == static_cast<uint16_t>(i == 0 ? MsgType::kResyncBegin : MsgType::kResyncEnd));
-        assert(body_len == sizeof(mark));
-        std::memcpy(&mark, body, sizeof(mark));
-        assert(mark.boot_id == 0xBBBB);
-        assert(mark.record_count == 0);
-    }
+    // fanout 重放一条最新 ParentState:BEGIN → ParentState → END。
+    assert(pop_and_decode(fanout_sub, hdr, body, body_len));
+    assert(hdr.src_id == kSrcGateway);
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kResyncBegin));
+    std::memcpy(&mark, body, sizeof(mark));
+    assert(mark.boot_id == 0xBBBB && mark.record_count == 0);
+    assert(pop_and_decode(fanout_sub, hdr, body, body_len));
+    assert(hdr.src_id == kSrcEngine);
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kParentState));
+    assert(body_len == sizeof(parent));
+    assert(std::memcmp(body, &parent, sizeof(parent)) == 0);
+    assert(pop_and_decode(fanout_sub, hdr, body, body_len));
+    assert(hdr.src_id == kSrcGateway);
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kResyncEnd));
+    std::memcpy(&mark, body, sizeof(mark));
+    assert(mark.boot_id == 0xBBBB && mark.record_count == 1);
 
     // --- ③ md.snapshot 只计数,不投影 ---
     uint8_t md_body[16]{};
@@ -176,7 +184,7 @@ void test_fanout_projection_and_resync()
     assert(pop_and_decode(fanout_sub, hdr, body, body_len));
     assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kHeartbeat));
     assert(hdr.src_id == kSrcGateway);
-    assert(hdr.seq == 4);  // fanout: 投影 1 → RESYNC 2/3 → 到期心跳 4
+    assert(hdr.seq == 5);  // 投影 1 → RESYNC_BEGIN/快照/END 2/3/4 → 到期心跳 5
 }
 
 void test_external_report_bridge()

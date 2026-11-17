@@ -228,16 +228,18 @@ void test_e2e_projection_restart_and_silence()
     assert(mark.boot_id == 0xBBBB);
     std::memcpy(&mark, end->body, sizeof(mark));
     assert(mark.boot_id == 0xBBBB);
-    assert(mark.record_count == 0);
+    assert(mark.record_count == 2);
 
     const std::vector<Decoded> resync_reports = drain(reports_sub);
     assert_seq_continuous(resync_reports);
     assert(find_type(resync_reports, static_cast<uint16_t>(MsgType::kResyncBegin)) != nullptr);
     assert(find_type(resync_reports, static_cast<uint16_t>(MsgType::kResyncEnd)) != nullptr);
 
-    // query 副本被 RESYNC_BEGIN 清空,END 收尾 → 空且非 resyncing。
-    assert(replica.parent_state(100) == nullptr);
-    assert(replica.progress(100) == nullptr);
+    // query 副本先清空,再由 RESYNC 快照重建,END 收尾后可继续查询。
+    assert(replica.parent_state(100) != nullptr);
+    assert(std::memcmp(replica.parent_state(100), &parent, sizeof(parent)) == 0);
+    assert(replica.progress(100) != nullptr);
+    assert(std::memcmp(replica.progress(100), &progress, sizeof(progress)) == 0);
     assert(replica.fill_count() == 0);
     assert(!replica.resyncing());
 
