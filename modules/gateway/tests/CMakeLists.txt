@@ -58,7 +58,7 @@ target_compile_options(test_reservation_ledger PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_reservation_ledger COMMAND test_reservation_ledger)
 
 add_executable(test_redis_config test_redis_config.cc)
-target_link_libraries(test_redis_config PRIVATE lumin::gw)
+target_link_libraries(test_redis_config PRIVATE lumin::tomlplusplus)
 target_compile_options(test_redis_config PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_redis_config COMMAND test_redis_config)
 

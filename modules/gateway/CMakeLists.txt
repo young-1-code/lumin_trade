@@ -66,7 +66,7 @@ target_include_directories(lumin_gw_common INTERFACE
 # query_gateway 只读 fanout。App 逻辑已由 tests 内的 T4/T5 用例覆盖,
 # 这里只做进程接线;--self-check 作为冒烟用例注册。
 add_executable(lumin-trade-gw trade_gateway/main.cpp)
-target_link_libraries(lumin-trade-gw PRIVATE lumin::gw lumin_trade_core)
+target_link_libraries(lumin-trade-gw PRIVATE lumin::gw lumin_trade_core lumin::tomlplusplus)
 target_compile_options(lumin-trade-gw PRIVATE -Wall -Wextra -Wpedantic)
 if(LUMIN_REDIS_CACHE_WITH_HIREDIS)
     target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_REDIS=1)
@@ -79,6 +79,10 @@ target_compile_options(lumin-query-gw PRIVATE -Wall -Wextra -Wpedantic)
 # Redis 封装由工程内 modules/comm_base/redis_cache 提供；网关状态镜像只依赖其
 # Client/RedisCache 抽象，不把 hiredis 直接带入业务层。
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/redis_cache lumin_redis_cache)
+
+# 配置读取统一走 comm_base 的 toml++。网关作为子目录引入时关掉它自带的测试。
+set(LUMIN_CONFIG_BUILD_TESTS OFF)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus lumin_tomlplusplus)
 
 # trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Redis 状态镜像/基础风控。
 # 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。

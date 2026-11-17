@@ -2,69 +2,32 @@
 
 #include <charconv>
 #include <cstdint>
-#include <fstream>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 
-namespace lumin::gw {
+#include <toml++/toml.hpp>
 
-struct RedisConnectionSettings {
+namespace lumin::config {
+
+struct RedisSettings {
     std::string host = "127.0.0.1";
     int port = 6379;
     std::string password;
     int database = 0;
 };
 
+// Deployment settings shared by every C++ process. Keys match config/env.toml.
+struct EnvConfig {
+    std::string data_base;
+    RedisSettings redis;
+};
+
 namespace detail {
 
-inline std::string trim(std::string value)
+inline bool parse_port(std::string_view value, int& result)
 {
-    const auto first = value.find_first_not_of(" \t\r\n");
-    if (first == std::string::npos) return {};
-    const auto last = value.find_last_not_of(" \t\r\n");
-    return value.substr(first, last - first + 1);
-}
-
-inline std::string toml_string(std::string value)
-{
-    value = trim(std::move(value));
-    if (value.size() < 2 || (value.front() != '"' && value.front() != '\'')) return {};
-    const char quote = value.front();
-    const auto end = value.find(quote, 1);
-    if (end == std::string::npos) return {};
-    return value.substr(1, end - 1);
-}
-
-inline void strip_comment(std::string& value)
-{
-    char quote = 0;
-    bool escaped = false;
-    for (std::size_t i = 0; i < value.size(); ++i) {
-        const char current = value[i];
-        if (escaped) {
-            escaped = false;
-            continue;
-        }
-        if (quote != 0 && current == '\\') {
-            escaped = true;
-            continue;
-        }
-        if ((current == '"' || current == '\'') && (quote == 0 || quote == current)) {
-            quote = quote == 0 ? current : 0;
-            continue;
-        }
-        if (current == '#' && quote == 0) {
-            value.resize(i);
-            return;
-        }
-    }
-}
-
-inline bool parse_integer(std::string_view value, int& result)
-{
-    const auto end = value.find_first_of("?# \t\r\n");
-    value = value.substr(0, end);
     if (value.empty()) return false;
     int parsed = 0;
     const auto conversion = std::from_chars(value.data(), value.data() + value.size(), parsed);
@@ -74,11 +37,12 @@ inline bool parse_integer(std::string_view value, int& result)
     return true;
 }
 
-inline bool parse_redis_url(std::string_view url, RedisConnectionSettings& result)
+// redis://[:password@]host[:port][/database], or redis://[:password@][ipv6][:port][/database].
+inline bool parse_redis_url(std::string_view url, RedisSettings& result)
 {
     constexpr std::string_view scheme = "redis://";
     if (url.substr(0, scheme.size()) != scheme) return false;
-    result = RedisConnectionSettings{};
+    result = RedisSettings{};
     url.remove_prefix(scheme.size());
     const auto slash = url.find('/');
     const auto authority = url.substr(0, slash == std::string_view::npos ? url.size() : slash);
@@ -112,7 +76,7 @@ inline bool parse_redis_url(std::string_view url, RedisConnectionSettings& resul
         }
     }
     if (result.host.empty()) return false;
-    if (!port_text.empty() && !parse_integer(port_text, result.port)) return false;
+    if (!port_text.empty() && !parse_port(port_text, result.port)) return false;
 
     result.database = 0;
     if (slash != std::string_view::npos) {
@@ -131,22 +95,25 @@ inline bool parse_redis_url(std::string_view url, RedisConnectionSettings& resul
 
 }  // namespace detail
 
-inline bool load_redis_settings(const std::string& path, RedisConnectionSettings& result)
+// Missing file or a malformed document returns nullopt. A present but unusable
+// redis_url is also a failure; an absent redis_url leaves RedisSettings at its defaults.
+inline std::optional<EnvConfig> load_env(const std::string& path)
 {
-    std::ifstream input(path);
-    if (!input) return false;
-    std::string line;
-    while (std::getline(input, line)) {
-        detail::strip_comment(line);
-        line = detail::trim(std::move(line));
-        if (line.empty()) continue;
-        const auto equal = line.find('=');
-        if (equal == std::string::npos) continue;
-        if (detail::trim(line.substr(0, equal)) != "redis_url") continue;
-        const auto value = detail::toml_string(line.substr(equal + 1));
-        return !value.empty() && detail::parse_redis_url(value, result);
+    toml::table document;
+    try {
+        document = toml::parse_file(path);
+    } catch (const toml::parse_error&) {
+        return std::nullopt;
     }
-    return false;
+
+    EnvConfig config;
+    if (auto value = document["data_base"].value<std::string>()) config.data_base = std::move(*value);
+
+    if (document.contains("redis_url")) {
+        const auto value = document["redis_url"].value<std::string>();
+        if (!value || !detail::parse_redis_url(*value, config.redis)) return std::nullopt;
+    }
+    return config;
 }
 
-}  // namespace lumin::gw
+}  // namespace lumin::config

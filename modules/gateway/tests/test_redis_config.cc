@@ -1,18 +1,19 @@
 #include <cassert>
 #include <fstream>
+#include <string>
 
-#include "gateway/trade_gateway/redis_config.h"
+#include "lumin/config/env.hpp"
 
 int main()
 {
-    lumin::gw::RedisConnectionSettings settings;
-    assert(lumin::gw::detail::parse_redis_url("redis://:secret@127.0.0.1:6380/2", settings));
+    lumin::config::RedisSettings settings;
+    assert(lumin::config::detail::parse_redis_url("redis://:secret@127.0.0.1:6380/2", settings));
     assert(settings.host == "127.0.0.1");
     assert(settings.port == 6380);
     assert(settings.password == "secret");
     assert(settings.database == 2);
 
-    assert(lumin::gw::detail::parse_redis_url("redis://[::1]", settings));
+    assert(lumin::config::detail::parse_redis_url("redis://[::1]", settings));
     assert(settings.host == "::1");
     assert(settings.port == 6379);
     assert(settings.password.empty());
@@ -24,10 +25,11 @@ int main()
         output << "data_base = \"ignored\" # comment\n";
         output << "redis_url = \"redis://:pw@redis.example:6371/4\"\n";
     }
-    assert(lumin::gw::load_redis_settings(path, settings));
-    assert(settings.host == "redis.example");
-    assert(settings.port == 6371);
-    assert(settings.password == "pw");
-    assert(settings.database == 4);
+    const auto config = lumin::config::load_env(path);
+    assert(config.has_value());
+    assert(config->redis.host == "redis.example");
+    assert(config->redis.port == 6371);
+    assert(config->redis.password == "pw");
+    assert(config->redis.database == 4);
     return 0;
 }

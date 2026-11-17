@@ -34,8 +34,8 @@
 #include "gateway/common/topics.h"
 #include "gateway/trade_gateway/child_bridge.h"
 #include "gateway/trade_gateway/reservation_ledger.h"
-#include "gateway/trade_gateway/redis_config.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
+#include "lumin/config/env.hpp"
 #include "trade_gateway/adapter/adapter.hpp"
 #include "trade_gateway/core/core.hpp"
 #include "trade_gateway/state/state.hpp"
@@ -113,13 +113,13 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
     std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_rpc_state;
 #endif
     if (!force_memory) {
-        std::ifstream config_probe(config_path);
-        if (config_probe.good()) {
-            lumin::gw::RedisConnectionSettings settings;
-            if (!lumin::gw::load_redis_settings(config_path, settings)) {
-                log_line("trade-gateway", "invalid redis_url in config: " + config_path);
+        if (std::ifstream config_probe(config_path); config_probe.good()) {
+            const auto config = lumin::config::load_env(config_path);
+            if (!config) {
+                log_line("trade-gateway", "invalid config: " + config_path);
                 return 2;
             }
+            const auto& settings = config->redis;
 #ifdef LUMIN_GATEWAY_HAS_REDIS
             lumin::redis::HiredisConfig redis_config;
             redis_config.host = settings.host;
@@ -143,6 +143,7 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
             log_line("trade-gateway", "Redis state backend ready at " + settings.host + ":" +
                                       std::to_string(settings.port));
 #else
+            (void)settings;
             log_line("trade-gateway", "Redis config found but hiredis is unavailable; using memory state");
 #endif
         }
