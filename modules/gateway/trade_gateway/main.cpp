@@ -13,6 +13,9 @@
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
+#include <fstream>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -31,9 +34,15 @@
 #include "gateway/common/topics.h"
 #include "gateway/trade_gateway/child_bridge.h"
 #include "gateway/trade_gateway/reservation_ledger.h"
+#include "gateway/trade_gateway/redis_config.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
 #include "trade_gateway/adapter/adapter.hpp"
 #include "trade_gateway/core/core.hpp"
+#include "trade_gateway/state/state.hpp"
+#ifdef LUMIN_GATEWAY_HAS_REDIS
+#include "lumin/redis/hiredis_client.hpp"
+#include "lumin/redis/redis_cache.hpp"
+#endif
 #ifdef LUMIN_GATEWAY_HAS_GRPC
 #include <grpcpp/grpcpp.h>
 
@@ -63,7 +72,7 @@ void print_help()
         "lumin-trade-gw: trade_gateway 骨架(双进程拆分)\n"
         "  subscribe: %s, %s\n"
         "  publish:   %s, %s\n"
-        "  usage:     lumin-trade-gw [--help|--self-check] [--topic-suffix SUFFIX] [--demo] [--grpc-addr HOST:PORT]\n"
+        "  usage:     lumin-trade-gw [--help|--self-check] [--topic-suffix SUFFIX] [--demo] [--grpc-addr HOST:PORT] [--config PATH] [--memory-state]\n"
         "  defaults:  heartbeat=1000ms silence=3000ms push_timeout=200ms retry=100ms\n",
         lumin::gw::kTopicEngEvt, lumin::gw::kTopicMdSnapshot, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout);
 }
@@ -75,7 +84,8 @@ void init_logging()
     flux::init(std::move(config));
 }
 
-int run_default(const std::string& topic_suffix = {}, bool demo = false, const std::string& grpc_addr = {})
+int run_default(const std::string& topic_suffix = {}, bool demo = false, const std::string& grpc_addr = {},
+                const std::string& config_path = "config/env.toml", bool force_memory = false)
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
@@ -91,9 +101,55 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
         log_line("trade-gateway", "init failed, refusing to start: " + std::to_string(init_result));
         return 1;
     }
+
+    std::shared_ptr<lumin::trade_gateway::IStateStore> child_state =
+        std::make_shared<lumin::trade_gateway::MemoryStateStore>();
+    std::shared_ptr<lumin::trade_gateway::IStateStore> rpc_state =
+        std::make_shared<lumin::trade_gateway::MemoryStateStore>();
+#ifdef LUMIN_GATEWAY_HAS_REDIS
+    std::unique_ptr<lumin::redis::HiredisClient> redis_client;
+    std::unique_ptr<lumin::redis::RedisCache> redis_cache;
+    std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_child_state;
+    std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_rpc_state;
+#endif
+    if (!force_memory) {
+        std::ifstream config_probe(config_path);
+        if (config_probe.good()) {
+            lumin::gw::RedisConnectionSettings settings;
+            if (!lumin::gw::load_redis_settings(config_path, settings)) {
+                log_line("trade-gateway", "invalid redis_url in config: " + config_path);
+                return 2;
+            }
+#ifdef LUMIN_GATEWAY_HAS_REDIS
+            lumin::redis::HiredisConfig redis_config;
+            redis_config.host = settings.host;
+            redis_config.port = settings.port;
+            redis_config.password = settings.password;
+            redis_config.database = settings.database;
+            redis_client = std::make_unique<lumin::redis::HiredisClient>(std::move(redis_config));
+            if (!redis_client->ping()) {
+                log_line("trade-gateway", "Redis connection failed; refusing stateful startup");
+                return 1;
+            }
+            redis_cache = std::make_unique<lumin::redis::RedisCache>(*redis_client, "lumin:gateway:");
+            if (!redis_client->ping()) {
+                log_line("trade-gateway", "Redis connection lost while loading state cache");
+                return 1;
+            }
+            redis_child_state = std::make_shared<lumin::trade_gateway::RedisStateStore>(*redis_cache, "state");
+            redis_rpc_state = std::make_shared<lumin::trade_gateway::RedisStateStore>(*redis_cache, "rpc_state");
+            child_state = redis_child_state;
+            rpc_state = redis_rpc_state;
+            log_line("trade-gateway", "Redis state backend ready at " + settings.host + ":" +
+                                      std::to_string(settings.port));
+#else
+            log_line("trade-gateway", "Redis config found but hiredis is unavailable; using memory state");
+#endif
+        }
+    }
     auto child_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
     if (demo) child_adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kFill);
-    auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(child_adapter);
+    auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(child_adapter, child_state);
     child_core->start();
     lumin::gw::ReservationLedger reservations;
     lumin::gw::ChildOrderBridge child_bridge(app, *child_core, &reservations);
@@ -121,7 +177,7 @@ int run_default(const std::string& topic_suffix = {}, bool demo = false, const s
     std::unique_ptr<grpc::Server> grpc_server;
     if (!grpc_addr.empty()) {
         grpc_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-        grpc_core = std::make_unique<lumin::trade_gateway::GatewayCore>(grpc_adapter);
+        grpc_core = std::make_unique<lumin::trade_gateway::GatewayCore>(grpc_adapter, rpc_state);
         grpc_core->start();
         grpc_service = std::make_unique<lumin::gw::TradeGatewayGrpcService>(
             *grpc_core, [&app](const lumin::wire::ExecutionReport& report) {
@@ -250,6 +306,9 @@ int main(int argc, char** argv)
     std::string topic_suffix;
     bool demo = false;
     std::string grpc_addr;
+    std::string config_path = std::getenv("LUMIN_ENV_FILE") != nullptr ? std::getenv("LUMIN_ENV_FILE")
+                                                                           : "config/env.toml";
+    bool force_memory = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--topic-suffix") == 0 && i + 1 < argc) {
             topic_suffix = argv[++i];
@@ -257,6 +316,10 @@ int main(int argc, char** argv)
             demo = true;
         } else if (std::strcmp(argv[i], "--grpc-addr") == 0 && i + 1 < argc) {
             grpc_addr = argv[++i];
+        } else if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
+            config_path = argv[++i];
+        } else if (std::strcmp(argv[i], "--memory-state") == 0) {
+            force_memory = true;
         } else {
             FLUX_ERROR(flux::get("trade-gateway"), "unknown argument: {}", argv[i]);
             print_help();
@@ -267,7 +330,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, demo, grpc_addr);
+    const int result = run_default(topic_suffix, demo, grpc_addr, config_path, force_memory);
     flux::shutdown();
     return result;
 }

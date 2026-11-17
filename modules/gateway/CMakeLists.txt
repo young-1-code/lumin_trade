@@ -24,6 +24,25 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
 
+# Prefer the existing hiredis-backed client when the host provides it. The
+# gateway still builds in environments without hiredis; those builds keep the
+# in-memory test backend and can be switched to Redis after installing hiredis.
+option(LUMIN_GATEWAY_WITH_HIREDIS "Enable the hiredis Redis state backend when available" ON)
+set(LUMIN_REDIS_CACHE_WITH_HIREDIS OFF CACHE BOOL "" FORCE)
+if(LUMIN_GATEWAY_WITH_HIREDIS)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LUMIN_HIREDIS QUIET hiredis)
+        if(LUMIN_HIREDIS_FOUND)
+            set(LUMIN_REDIS_CACHE_WITH_HIREDIS ON CACHE BOOL "" FORCE)
+        else()
+            message(STATUS "hiredis not found; Redis runtime backend disabled")
+        endif()
+    else()
+        message(STATUS "pkg-config not found; Redis runtime backend disabled")
+    endif()
+endif()
+
 # gateway 公共库 header-only: include 根 = modules/, 头文件一律以
 # "gateway/common/xxx.h" 引用(与 comm 模块 "comm/xxx.h" 同一上移一级风格)
 add_library(lumin_gw_common INTERFACE)
@@ -49,6 +68,9 @@ target_include_directories(lumin_gw_common INTERFACE
 add_executable(lumin-trade-gw trade_gateway/main.cpp)
 target_link_libraries(lumin-trade-gw PRIVATE lumin::gw lumin_trade_core)
 target_compile_options(lumin-trade-gw PRIVATE -Wall -Wextra -Wpedantic)
+if(LUMIN_REDIS_CACHE_WITH_HIREDIS)
+    target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_REDIS=1)
+endif()
 
 add_executable(lumin-query-gw query_gateway/main.cpp)
 target_link_libraries(lumin-query-gw PRIVATE lumin::gw)

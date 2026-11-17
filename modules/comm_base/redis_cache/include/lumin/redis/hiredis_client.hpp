@@ -23,6 +23,7 @@ class HiredisClient final : public Client {
     HiredisClient(const HiredisClient&) = delete;
     HiredisClient& operator=(const HiredisClient&) = delete;
 
+    bool ping() override;
     bool get(std::string_view, std::string&) override;
     bool set(std::string_view, std::string_view) override;
     bool del(std::string_view) override;

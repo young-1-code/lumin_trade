@@ -66,6 +66,11 @@ ctest --test-dir modules/gateway/build --output-on-failure
 ./modules/gateway/build/lumin-trade-gw --self-check
 ```
 
+如果本机安装了 hiredis，CMake 会自动启用 Redis 状态后端。网关默认读取
+`config/env.toml` 的 `redis_url`，也可以通过 `LUMIN_ENV_FILE` 或 `--config PATH`
+指定配置文件；`--memory-state` 仅用于没有 Redis 客户端的本地开发和测试。密码只在
+运行时使用，不写入日志。没有 hiredis 时仍可编译，但会明确记录并使用内存状态。
+
 `--self-check` 自建带 pid 后缀的模拟生产者,跑几轮 `step` 后退出,作为
 进程接线的冒烟用例(已注册进 ctest)。
 
@@ -99,5 +104,7 @@ SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
   (`record_count=0`);实体快照重放属业务桥接阶段。
 - query_gateway 的副本完全由 RESYNC 标记驱动重建;成交镜像上限 1024 条,
   权威状态在 trade_gateway 的 Redis 主快照。
+- trade_gateway 已按 `config/env.toml` 接入 RedisStateStore；子单状态使用 `state`
+  快照，gRPC 普通委托使用独立的 `rpc_state` 快照，避免两个 GatewayCore 互相覆盖。
 - 完整计划与后续任务见
   `docs/plans/2026-11-09-gateway-dual-process.md`。

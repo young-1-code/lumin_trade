@@ -53,6 +53,15 @@ static redisReply* command(HiredisClient::Impl& impl, F&& f)
     return static_cast<redisReply*>(reply);
 }
 
+bool HiredisClient::ping()
+{
+    std::lock_guard l(mutex_);
+    auto* r = command(*impl_, [&](auto* c) { return redisCommand(c, "PING"); });
+    const bool ok = r && r->type == REDIS_REPLY_STATUS && std::string(r->str, r->len) == "PONG";
+    if (r) freeReplyObject(r);
+    return ok;
+}
+
 bool HiredisClient::get(std::string_view key, std::string& value)
 {
     std::lock_guard l(mutex_);

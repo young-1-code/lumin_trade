@@ -12,6 +12,9 @@ namespace lumin::redis {
 class Client {
  public:
     virtual ~Client() = default;
+    // Connectivity probe used by process startup. Lightweight in-memory
+    // clients may keep the default implementation.
+    virtual bool ping() { return true; }
     virtual bool get(std::string_view key, std::string& value) = 0;
     virtual bool set(std::string_view key, std::string_view value) = 0;
     virtual bool del(std::string_view key) = 0;
@@ -60,6 +63,7 @@ class PooledClient final : public Client {
  public:
     explicit PooledClient(ConnectionPool& pool) : pool_(pool) {}
 
+    bool ping() override { return call([&](Client& c) { return c.ping(); }); }
     bool get(std::string_view key, std::string& value) override
     {
         return call([&](Client& c) { return c.get(key, value); });

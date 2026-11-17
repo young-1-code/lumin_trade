@@ -94,7 +94,7 @@ lumin_trade/
 | 模块 | 路径 | 现状 |
 |---|---|---|
 | 通信契约 | `modules/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
-| Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；生产客户端待接入 |
+| Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；hiredis 客户端可选启用 |
 | 交易/查询网关 | `modules/gateway` | C++20 + `flux-log` 双进程 Shared 通道、交易 gRPC 写入和 query_gateway ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
 | 行情与信号网关 | `modules/market_data` | C++20 + `flux-log` 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
@@ -107,7 +107,7 @@ lumin_trade/
 | 管理后台服务 | `modules/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
 | 自动化运维监控 Agent | `modules/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
-尚未在本仓库实现：真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade_gateway 已提供普通限价单/撤单的 gRPC MVP 写路径，真实柜台和完整母单业务桥接仍待接入。
+尚未在本仓库实现：真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。trade_gateway 已可从 `config/env.toml` 读取 `redis_url` 并在启用 hiredis 时使用 RedisStateStore；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade_gateway 已提供普通限价单/撤单的 gRPC MVP 写路径，真实柜台和完整母单业务桥接仍待接入。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
