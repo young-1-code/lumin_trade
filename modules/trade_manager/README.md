@@ -1,6 +1,6 @@
 # lumin-trade-manager
 
-这是 `trade-manager` 的实现模块预留目录。产品边界、数据流、通道和数据库模型以 [`product/trade-manager/01-组件设计.md`](../../product/trade-manager/01-组件设计.md) 为准，实施顺序以 [`docs/plans/trade-manager开发方案.md`](../../docs/plans/trade-manager开发方案.md) 为准。
+这是 `trade-manager` 的实现模块预留目录。产品边界、数据流、通道和数据库模型以 [`docs/specs/trade-manager/01-组件设计.md`](../../docs/specs/trade-manager/01-组件设计.md) 为准，实施顺序以 [`docs/plans/trade-manager开发方案.md`](../../docs/plans/trade-manager开发方案.md) 为准。
 
 ## 实现边界
 

@@ -4,7 +4,7 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
 
 ## 职责
 
-- 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/portal/web交易终端设计.md`。
+- 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `docs/specs/portal/web交易终端设计.md`。
 - 鉴权、幂等、推送扇出与聚合在本服务完成。
 - 订单、成交、持仓、资金、风控、母单和 T0 数据按 session 的账户授权范围过滤；客户端传入的 `acctId` 只用于选择已授权账户，不能扩大权限。账户私有 WebSocket topic（`orders:`、`risk:`、`account:`、`parent:`、`t0:`）同样做对象级鉴权。
 - 生产目标：下单、撤单和母单控制通过 `trade-manager` 的 gRPC 写路径；历史订单、成交、对账和绩效也由

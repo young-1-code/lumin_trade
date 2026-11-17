@@ -8,7 +8,7 @@
 
 **Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，进程内 Thread 模式做集成测试）、Python3（codec 对拍，无第三方依赖）。
 
-**Spec:** `product/architecture/通信数据结构设计.md`（V0.9）。字段、尺寸、枚举值一律以该文档为准，本计划不重复转写结构体全文；执行者须对照 Spec §2.2/§2.3/§3.1–§3.4/§4/§8 抄录。编码规范：`docs/standards/C与C++编码规范.md`。
+**Spec:** `docs/specs/architecture/通信数据结构设计.md`（V0.9）。字段、尺寸、枚举值一律以该文档为准，本计划不重复转写结构体全文；执行者须对照 Spec §2.2/§2.3/§3.1–§3.4/§4/§8 抄录。编码规范：`docs/standards/C与C++编码规范.md`。
 
 ## Global Constraints
 
@@ -19,7 +19,7 @@
 - 常量：magic `0x4C554D31`、帧版本 `1`、flags bit0=crc32 有效；错误码 51001–51006（Spec §8）
 - 注释中文写 why；类型大驼峰、函数/变量 snake_case、常量 `k` 前缀、`enum class`、include 三段式（编码规范 §1/§2）
 - 提交前对所有改动文件执行 `clang-format -i`（仓库根 `.clang-format`）
-- 不修改 `modules/comm_base/byte_channel/**` 与 `product/**`
+- 不修改 `modules/comm_base/byte_channel/**` 与 `docs/specs/**`
 
 ## Review Focus
 
@@ -300,7 +300,7 @@ Expected: FAIL（测试文件空/未注册）
 
 - [ ] **Step 3: 实现测试 + README**
 
-README：模块定位（消息契约单一事实源，指向 `product/architecture/通信数据结构设计.md`）、目录结构、`cmake -S modules/comm_base/comm -B modules/comm_base/comm/build && cmake --build ... && ctest` 构建命令、演化规则一句话（只增不改不删，变更走架构评审，Spec §1.4/§8）。
+README：模块定位（消息契约单一事实源，指向 `docs/specs/architecture/通信数据结构设计.md`）、目录结构、`cmake -S modules/comm_base/comm -B modules/comm_base/comm/build && cmake --build ... && ctest` 构建命令、演化规则一句话（只增不改不删，变更走架构评审，Spec §1.4/§8）。
 
 - [ ] **Step 4: 全量测试 + clang-format**
 

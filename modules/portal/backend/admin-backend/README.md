@@ -54,4 +54,4 @@ export OPS_AGENT_STALE_MS=60000
 
 当前实现将阈值提审状态与生效状态分开：`POST /admin/risk/thresholds` 只生成“待复核”版本，`POST /admin/risk/thresholds/:id/review` 通过后才切换生效版本并记录下发。
 
-完整接口与状态机约束见 `product/portal/admin-backend服务设计.md`。
+完整接口与状态机约束见 `docs/specs/portal/admin-backend服务设计.md`。

@@ -8,7 +8,7 @@
 
 **Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，只读依赖）、`modules/comm_base/comm`（已交付的 lumin::comm/lumin::wire/lumin::codec）。
 
-**Spec:** `product/architecture/通信数据结构设计.md` V0.9（锚文档：§2.2 帧/心跳/seq、§2.4 通道清单、§2.5 生命周期与恢复协议、§3.1/§3.2 消息、§8 错误码）+ `product/architecture/交易系统设计框架.md` V1.3（§1.1 拆分注、§2.1/§2.2 模块职责、§5.3 启动序列）。编码规范：`docs/standards/C与C++编码规范.md`。
+**Spec:** `docs/specs/architecture/通信数据结构设计.md` V0.9（锚文档：§2.2 帧/心跳/seq、§2.4 通道清单、§2.5 生命周期与恢复协议、§3.1/§3.2 消息、§8 错误码）+ `docs/specs/architecture/交易系统设计框架.md` V1.3（§1.1 拆分注、§2.1/§2.2 模块职责、§5.3 启动序列）。编码规范：`docs/standards/C与C++编码规范.md`。
 
 ## Global Constraints
 
@@ -16,7 +16,7 @@
 - **帧编解码一律复用 `comm/wire/msg_header.h`（make_header/finalize_crc32/encode_frame/decode_frame/seq_gap），禁止重新实现帧逻辑**；消息结构复用 `comm/wire/engine_gateway_msgs.h` / `md_msgs.h`
 - 本地节奏（心跳间隔/静默判定/重试周期）用 `CLOCK_MONOTONIC`（byte_channel `channel_comm.h` 的 `get_ns_monotonic()`，锚文档 §1.3：monotonic 不上传输、仅进程内计时）；帧内 `ts_ns` 用 `codec::epoch_ns_now()`
 - 命名空间 `lumin::gw`；类型大驼峰、函数/变量 snake_case、常量 `k` 前缀、`enum class`；注释中文写 why（标注锚文档节号）；`#pragma once`；include 三段式（系统库/项目内排序，同 comm 模块风格）
-- 不修改 `modules/comm_base/**`（byte_channel，含符号链接指向的主检出）、`modules/comm_base/comm/**`（已定版契约）、`product/**`、`docs/**`（本计划文件除外）
+- 不修改 `modules/comm_base/**`（byte_channel，含符号链接指向的主检出）、`modules/comm_base/comm/**`（已定版契约）、`docs/specs/**`、`docs/**`（本计划文件除外）
 - 时间参数可注入：默认值 = 锚文档值（心跳 1000ms / 静默 3000ms / push 超时 200ms / 订阅重试 100ms），测试注入小值加速；Config 结构统一承载
 - 提交前 `clang-format -i` 改动文件并重编译复验；沙盒注意：Bash 命令中路径用 `./src/...` 形式（裸 `source` 开头会被 hook 拦）
 

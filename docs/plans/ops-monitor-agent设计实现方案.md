@@ -577,9 +577,9 @@ MySQL、Redis、日志、指标和模型服务分别使用独立凭证，凭证�
 
 ## 12. 与现有文档和代码的衔接
 
-- `product/architecture/交易系统设计框架.md` 中 `admin-backend` 的配置/监控模块是本组件的宿主边界；本方案不改变交易核心进程划分。
-- `product/architecture/通信数据结构设计.md` 中的 heartbeat、seq、boot_id、RESYNC、`MdStatus`、`MdSignal` 是监控规则的事实来源；不新增热路径消息类型。
-- `product/portal/运维管理后台系统.md` 的运行监控、告警中心和审计查询由 `admin-backend` 对接本组件；浏览器不直接访问 Agent。
+- `docs/specs/architecture/交易系统设计框架.md` 中 `admin-backend` 的配置/监控模块是本组件的宿主边界；本方案不改变交易核心进程划分。
+- `docs/specs/architecture/通信数据结构设计.md` 中的 heartbeat、seq、boot_id、RESYNC、`MdStatus`、`MdSignal` 是监控规则的事实来源；不新增热路径消息类型。
+- `docs/specs/portal/运维管理后台系统.md` 的运行监控、告警中心和审计查询由 `admin-backend` 对接本组件；浏览器不直接访问 Agent。
 - `admin-backend` 与 Agent 通过内网 mTLS API 双向通信：Agent 推送事件/诊断，admin-backend API 查询详情并转发人工认领/关闭请求。
 - `modules/portal/backend/admin-backend` 当前的监控数据和告警是内存实现，接入本组件时改为通过 Agent 内部 API 获取监控数据，并保留现有权限和审计边界；不直接连接 Agent 的数据源。
 - `modules/ai_signal/*/health.py` 的模型 smoke check 可作为模型健康数据源，但需要补充运行时推理延迟、信号新鲜度和断供指标。

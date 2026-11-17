@@ -6,8 +6,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 产品基线 | [`product/产品说明文档.md`](product/产品说明文档.md) |
-| 软件架构 | [`product/architecture/交易系统设计框架.md`](product/architecture/交易系统设计框架.md)（V1.5，trade-manager 与网关双进程） |
+| 产品基线 | [`docs/specs/产品说明文档.md`](docs/specs/产品说明文档.md) |
+| 软件架构 | [`docs/specs/architecture/交易系统设计框架.md`](docs/specs/architecture/交易系统设计框架.md)（V1.5，trade-manager 与网关双进程） |
 | 读者 | 产品、交易核心、门户前后端、测试、风控合规 |
 
 ## 产品范围
@@ -51,7 +51,7 @@
        LDP 行情 / CTP 行情；柜台侧 LDP（现货/两融）+ CTP（期货）
 ```
 
-进程间报文以 [`product/architecture/通信数据结构设计.md`](product/architecture/通信数据结构设计.md) 为单一事实源，可编译投影在 `modules/comm_base/comm`。基础公共组件集中在 `modules/comm_base`，其中 `byte_channel` 和 `flux-log` 作为 Git 子模块提供。线上结构只增不改不删。
+进程间报文以 [`docs/specs/architecture/通信数据结构设计.md`](docs/specs/architecture/通信数据结构设计.md) 为单一事实源，可编译投影在 `modules/comm_base/comm`。基础公共组件集中在 `modules/comm_base`，其中 `byte_channel` 和 `flux-log` 作为 Git 子模块提供。线上结构只增不改不删。
 
 主要通道：
 
@@ -68,7 +68,7 @@
 
 ```text
 lumin_trade/
-├── product/                 产品规格：需求、架构、契约、原型（改这里等于改规格）
+├── docs/specs/                 产品规格：需求、架构、契约、原型（改这里等于改规格）
 │   ├── architecture/        系统 / 通信 / 策略 / AI 信号架构
 │   ├── risk/                风控规则
 │   ├── portal/              交易终端与管理后台设计
@@ -84,7 +84,7 @@ lumin_trade/
     │   ├── flux-log/        统一异步日志（C++20）
     │   └── redis_cache/     Redis 两级缓存（本地读 + 异步写）
     ├── gateway/             trade_gateway + query_gateway 双进程
-    ├── trade_manager/       trade-manager 组件实现（设计见 product/trade-manager）
+    ├── trade_manager/       trade-manager 组件实现（设计见 docs/specs/trade-manager）
     ├── market_data/          行情与信号网关（AkShare 回放）
     ├── t0_strategy/         T0 策略进程（不嵌入网关）
     ├── ai_signal/           AI 信号源（cross 选股 / timing 择时，互相隔离）
@@ -118,7 +118,7 @@ lumin_trade/
 
 尚未在本仓库实现：`trade-manager` 代码模块和 MySQL 生产投影、真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。trade_gateway 已可从 `config/env.toml` 读取 `redis_url` 并在启用 hiredis 时使用 RedisStateStore；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade_gateway 的普通限价单/撤单 gRPC MVP 将迁移到 `trade-manager` 北向入口，真实柜台和完整母单业务桥接仍待接入。
 
-各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `product/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
+各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `docs/specs/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
 ## 本地构建与测试
 
@@ -212,26 +212,26 @@ npm run dev
 
 ## 文档地图
 
-两边按「会不会改产品规格」分开，目录说明见 [`product/README.md`](product/README.md) 与 [`docs/README.md`](docs/README.md)。
+两边按「会不会改产品规格」分开，目录说明见 [`docs/specs/README.md`](docs/specs/README.md) 与 [`docs/README.md`](docs/README.md)。
 
-产品规格（`product/`，先读根上的产品说明）：
+产品规格（`docs/specs/`，先读根上的产品说明）：
 
 | 文档 | 内容 |
 |---|---|
-| [产品说明文档](product/产品说明文档.md) | 范围、角色、普通委托 / 母单 / T0 的验收基线 |
-| [交易系统设计框架](product/architecture/交易系统设计框架.md) | 进程划分、通道、网关与策略引擎 |
-| [通信数据结构设计](product/architecture/通信数据结构设计.md) | 帧格式、msg_type、标识符；`comm` 与之冲突时改代码 |
-| [策略架构设计](product/architecture/策略架构设计.md) | 策略族、做 T 执行器、拆单算法 |
-| [AI模型信号源架构设计](product/architecture/AI模型信号源架构设计.md) | cross / timing 两个隔离信号源 |
-| [风控设计规则](product/risk/风控设计规则.md) | 同步闸链、盘中监控、预占与急停 |
-| [web交易终端设计](product/portal/web交易终端设计.md) | 交易终端页面与 `/api/v1`、`/ws` 契约 |
-| [运维管理后台系统](product/portal/运维管理后台系统.md) | 管控面信息架构与权限 |
-| [admin-backend服务设计](product/portal/admin-backend服务设计.md) | 管理 BFF 接口与状态机 |
-| [gateway/](product/gateway/README.md) | 网关第一阶段：MockAdapter、状态机、Redis 状态镜像 |
-| [trade-manager/](product/trade-manager/README.md) | 订单命令入口、IPC 路由、订单/成交记录、记账、结算、对账和绩效 |
-| [prototypes/](product/prototypes/) | 总体架构图、运维后台页面原型 |
+| [产品说明文档](docs/specs/产品说明文档.md) | 范围、角色、普通委托 / 母单 / T0 的验收基线 |
+| [交易系统设计框架](docs/specs/architecture/交易系统设计框架.md) | 进程划分、通道、网关与策略引擎 |
+| [通信数据结构设计](docs/specs/architecture/通信数据结构设计.md) | 帧格式、msg_type、标识符；`comm` 与之冲突时改代码 |
+| [策略架构设计](docs/specs/architecture/策略架构设计.md) | 策略族、做 T 执行器、拆单算法 |
+| [AI模型信号源架构设计](docs/specs/architecture/AI模型信号源架构设计.md) | cross / timing 两个隔离信号源 |
+| [风控设计规则](docs/specs/risk/风控设计规则.md) | 同步闸链、盘中监控、预占与急停 |
+| [web交易终端设计](docs/specs/portal/web交易终端设计.md) | 交易终端页面与 `/api/v1`、`/ws` 契约 |
+| [运维管理后台系统](docs/specs/portal/运维管理后台系统.md) | 管控面信息架构与权限 |
+| [admin-backend服务设计](docs/specs/portal/admin-backend服务设计.md) | 管理 BFF 接口与状态机 |
+| [gateway/](docs/specs/gateway/README.md) | 网关第一阶段：MockAdapter、状态机、Redis 状态镜像 |
+| [trade-manager/](docs/specs/trade-manager/README.md) | 订单命令入口、IPC 路由、订单/成交记录、记账、结算、对账和绩效 |
+| [prototypes/](docs/specs/prototypes/) | 总体架构图、运维后台页面原型 |
 
-工程资料（`docs/`，不定义对外行为）：
+工程资料（`docs/` 下除 `specs/` 外的目录，不定义对外行为）：
 
 | 文档 | 内容 |
 |---|---|
@@ -246,7 +246,7 @@ npm run dev
 
 ## 开发约定
 
-- 热路径报文以 `product/architecture/通信数据结构设计.md` 为准。`modules/comm_base/comm` 是它的可编译投影：字段名、顺序、类型不在代码里「优化」。变更只增字段、升 `version`、登记表只顺延不复用。
+- 热路径报文以 `docs/specs/architecture/通信数据结构设计.md` 为准。`modules/comm_base/comm` 是它的可编译投影：字段名、顺序、类型不在代码里「优化」。变更只增字段、升 `version`、登记表只顺延不复用。
 - T0、网关业务内核不要在模块内复制线上协议，复用 `comm`。
 - AI 信号源两个目录禁止互相导入运行时代码，也不读取账户或成交。
 - 交易 BFF 与管理 BFF 分开部署。管理面不直连下单链路；阈值和急停经配置中心下发生效。

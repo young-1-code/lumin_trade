@@ -1,11 +1,11 @@
-# product
+# docs/specs
 
 产品规格。放在这里的文档定义系统对外行为和设计契约：范围、架构、报文、风控规则、门户接口。改这些文件等于改规格，实现与文档冲突时以这里为准并回改代码。
 
-不放实现计划、编码规范、调研笔记和使用手册，那些在 [`docs/`](../docs/README.md)。
+不放实现计划、编码规范、调研笔记和使用手册，那些在 [`docs/`](../README.md)。
 
 ```text
-product/
+docs/specs/
 ├── 产品说明文档.md          需求基线：范围、角色、普通委托 / 母单 / T0
 ├── architecture/            目标架构（进程、通道、策略、AI 信号）
 ├── risk/                    风控规则（闸链、监控、预占、急停）
@@ -38,7 +38,7 @@ product/
 |---|---|
 | [风控设计规则](risk/风控设计规则.md) | 同步闸链、盘中监控、预占额度、急停；规则语义与代码落点 |
 
-监管条文原文摘录不在这里，见 [`docs/research/沪深交易所异常交易行为细则解析.md`](../docs/research/沪深交易所异常交易行为细则解析.md)。本手册引用它做对照，阈值以手册自身的规则为准。
+监管条文原文摘录不在这里，见 [`docs/research/沪深交易所异常交易行为细则解析.md`](../research/沪深交易所异常交易行为细则解析.md)。本手册引用它做对照，阈值以手册自身的规则为准。
 
 ### portal
 
@@ -52,7 +52,7 @@ product/
 
 ### gateway
 
-[gateway/README.md](gateway/README.md) 是交易网关第一阶段的入口：普通委托闭环、MockAdapter、状态机、Redis 状态镜像与恢复。它只覆盖 `trade_gateway` 的业务内核，不含双进程通道平面（通道计划在 [`docs/plans/`](../docs/plans/)）。
+[gateway/README.md](gateway/README.md) 是交易网关第一阶段的入口：普通委托闭环、MockAdapter、状态机、Redis 状态镜像与恢复。它只覆盖 `trade_gateway` 的业务内核，不含双进程通道平面（通道计划在 [`docs/plans/`](../plans/)）。
 
 ### trade-manager
 

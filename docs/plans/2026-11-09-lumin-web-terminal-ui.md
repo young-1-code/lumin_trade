@@ -8,7 +8,7 @@
 
 **Tech Stack:** React 18.3 + TypeScript 5.6 + Vite 5 / Ant Design 5 / AG Grid Community 32 / ECharts 5（SVG renderer）/ TanStack Query 5 / Zustand 4 / React Router 6 / Vitest 2 + Testing Library。
 
-**Spec:** `product/portal/web交易终端设计.md`（V1.1）
+**Spec:** `docs/specs/portal/web交易终端设计.md`（V1.1）
 
 ## Global Constraints
 
@@ -20,7 +20,7 @@
 - 变更类请求带 `Idempotency-Key`；同一草稿提交期间按钮必须禁用。
 - WS 信封：`{seq, topic, type, ts, data}`；topic：`quote:{code}`、`orders:{acct}`、`parent:{id}`、`t0:{id}`、`risk:{acct}`、`account:{acct}`；seq 连接内单调；重连携带每 topic `lastSeq`；30s ping/pong；静默 45s 判死；重连退避 ≤3s。
 - 中文交易配色：涨/买=红，跌/卖=绿。
-- 本计划只做前端（`modules/portal/frontend/trade-web/`），不实现 BFF、不修改 `product/**`、`src/**`、`docs/**`。
+- 本计划只做前端（`modules/portal/frontend/trade-web/`），不实现 BFF、不修改 `docs/specs/**`、`src/**`、`docs/**`。
 - 测试命令：`npm test`（Vitest run）；构建命令：`npm run build`。
 
 ## Review Focus

@@ -1,6 +1,6 @@
 # trade-manager 开发方案
 
-本文是 `trade-manager` 的实现顺序和工程拆分，产品边界以 [`product/trade-manager/01-组件设计.md`](../../product/trade-manager/01-组件设计.md) 为准。
+本文是 `trade-manager` 的实现顺序和工程拆分，产品边界以 [`docs/specs/trade-manager/01-组件设计.md`](../specs/trade-manager/01-组件设计.md) 为准。
 
 ## 1. 实施目标
 
