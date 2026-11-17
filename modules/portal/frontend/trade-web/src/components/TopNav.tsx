@@ -4,6 +4,7 @@ import { Badge, Button, Dropdown, Menu, Select, Tag } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { BIZ_TEXT, NAV_ITEMS, marketPhase } from '../shared/constants';
 import { accountBizType } from '../shared/accounts';
+import { api, apiMode } from '../api';
 import { useBoot } from '../api/hooks';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
@@ -101,8 +102,17 @@ export default function TopNav() {
               { key: 'settings', label: '设置' },
               { key: 'logout', label: '退出登录' },
             ],
-            onClick: ({ key }) => {
+            onClick: async ({ key }) => {
               if (key === 'logout') {
+                // Revoke the server session/WS token before dropping local
+                // credentials. A network failure must not trap the user here.
+                if (apiMode === 'real') {
+                  try {
+                    await api.logout();
+                  } catch {
+                    // Clear local credentials even when the server is down.
+                  }
+                }
                 logout();
                 navigate('/login', { replace: true });
                 return;

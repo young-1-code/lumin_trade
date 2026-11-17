@@ -20,7 +20,8 @@ describe('StatusBar', () => {
   test('shows today fill count and risk alert count', async () => {
     renderWithProviders(<StatusBar />);
 
-    expect(await screen.findByText(/今日成交：3/)).toBeInTheDocument();
+    // The status bar is scoped to the active account; A1001 has two fills.
+    expect(await screen.findByText(/今日成交：2/)).toBeInTheDocument();
     expect(await screen.findByText(/风控告警：4/)).toBeInTheDocument();
   });
 });

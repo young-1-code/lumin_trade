@@ -9,6 +9,8 @@ interface Subscription {
   socket: WebSocket;
   /** 该连接在这个 topic 上已确认的最大 seq。 */
   lastSeq: number;
+  /** Session remains revocable after the one-time WS token is consumed. */
+  active?: () => boolean;
 }
 
 export interface PushFrame {
@@ -26,18 +28,29 @@ export class PushGateway {
   private readonly cursors = new Map<string, number>();
   private readonly subscriptions = new Map<string, Set<Subscription>>();
 
-  /** 账户级 topic 只能订阅自己的账户，其余 topic（行情、母单、T0）不限。 */
-  authorize(session: Session, topic: string): boolean {
+  /** 账户级和实体级 topic 只能订阅会话拥有的账户；行情 topic 可公开订阅。 */
+  authorize(
+    session: Session,
+    topic: string,
+    accountForTopic?: (topic: string) => string | undefined,
+  ): boolean {
     const owned = ['orders:', 'risk:', 'account:'];
     const prefix = owned.find((item) => topic.startsWith(item));
-    if (!prefix) {
+    if (prefix) {
+      const acctId = topic.slice(prefix.length);
+      return session.accounts.some((account) => account.acctId === acctId);
+    }
+    if (topic.startsWith('parent:') || topic.startsWith('t0:')) {
+      const acctId = accountForTopic?.(topic);
+      return Boolean(acctId && session.accounts.some((account) => account.acctId === acctId));
+    }
+    if (topic.startsWith('quote:')) {
       return true;
     }
-    const acctId = topic.slice(prefix.length);
-    return session.accounts.some((account) => account.acctId === acctId);
+    return false;
   }
 
-  subscribe(socket: WebSocket, topic: string, lastSeq = 0): void {
+  subscribe(socket: WebSocket, topic: string, lastSeq = 0, active?: () => boolean): void {
     let subs = this.subscriptions.get(topic);
     if (!subs) {
       subs = new Set();
@@ -46,8 +59,9 @@ export class PushGateway {
     const existing = [...subs].find((item) => item.socket === socket);
     if (existing) {
       existing.lastSeq = lastSeq;
+      existing.active = active;
     } else {
-      subs.add({ socket, lastSeq });
+      subs.add({ socket, lastSeq, active });
     }
     this.replay(socket, topic, lastSeq);
   }
@@ -86,6 +100,11 @@ export class PushGateway {
     }
     this.buffers.set(frame.topic, buffer);
     for (const sub of this.subscriptions.get(frame.topic) ?? []) {
+      if (sub.active && !sub.active()) {
+        this.drop(sub.socket);
+        sub.socket.close();
+        continue;
+      }
       this.send(sub.socket, envelope);
       sub.lastSeq = seq;
     }

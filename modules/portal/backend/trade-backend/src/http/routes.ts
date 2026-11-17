@@ -1,7 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { bearerToken, type AuthService } from '../auth/authService.js';
 import type { Ledger } from '../domain/ledger.js';
-import { ApiError, type ParentAction, type ParentStatus, type PlaceOrderRequest, type T0Action } from '../domain/types.js';
+import {
+  ApiError,
+  type CancelBatchFilter,
+  type ParentAction,
+  type ParentStatus,
+  type PlaceOrderRequest,
+  type T0Action,
+} from '../domain/types.js';
 import type { IdempotencyStore } from './idempotency.js';
 import type { TradeGatewayClient } from '../gateway/tradeGatewayGrpc.js';
 
@@ -26,9 +33,18 @@ function ok(reply: FastifyReply, data: unknown, status = 200): void {
 }
 
 /** 变更类请求：同一个 Idempotency-Key 直接回放第一次的结果。 */
-function replay(idempotency: IdempotencyStore, request: FastifyRequest, reply: FastifyReply): boolean {
+function scopedKey(request: FastifyRequest, scope: string): string | undefined {
   const key = request.headers['idempotency-key'];
-  const cached = idempotency.get(typeof key === 'string' ? key : undefined);
+  return typeof key === 'string' && key.length > 0 ? `${scope}:${key}` : undefined;
+}
+
+function replay(
+  idempotency: IdempotencyStore,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  scope: string,
+): boolean {
+  const cached = idempotency.get(scopedKey(request, scope));
   if (cached === null) {
     return false;
   }
@@ -36,11 +52,20 @@ function replay(idempotency: IdempotencyStore, request: FastifyRequest, reply: F
   return true;
 }
 
-function remember(idempotency: IdempotencyStore, request: FastifyRequest, data: unknown): unknown {
-  const key = request.headers['idempotency-key'];
+function remember(idempotency: IdempotencyStore, request: FastifyRequest, data: unknown, scope: string): unknown {
   const body = { code: 0, message: 'ok', data };
-  idempotency.put(typeof key === 'string' ? key : undefined, body);
+  idempotency.put(scopedKey(request, scope), body);
   return body;
+}
+
+/**
+ * Keep a client key local to the authenticated operation and account.
+ * A user may own more than one account, and the same browser key must not
+ * replay a result from another route or account.
+ */
+function operationScope(request: FastifyRequest, userId: string, acctId?: string): string {
+  const path = request.url.split('?', 1)[0];
+  return `${userId}:${request.method}:${path}:${acctId ?? '*'}`;
 }
 
 export function registerRoutes(app: FastifyInstance, deps: Deps): void {
@@ -52,6 +77,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   const guard = (request: FastifyRequest) =>
     auth.require(bearerToken(request.headers.authorization));
+
+  const accountIds = (session: ReturnType<typeof guard>): string[] =>
+    session.accounts.map((account) => account.acctId);
 
   app.post('/api/v1/auth/login', (request, reply) => {
     try {
@@ -87,8 +115,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/boot', (request, reply) => {
     try {
-      guard(request);
-      ok(reply, ledger.boot());
+      const session = guard(request);
+      ok(reply, ledger.boot(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -107,10 +135,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/orders', async (request, reply) => {
     try {
       const session = guard(request);
-      if (replay(idempotency, request, reply)) {
+      const input = request.body as PlaceOrderRequest;
+      auth.requireAccount(session, input?.acctId);
+      const scope = operationScope(request, session.userId, input.acctId);
+      if (replay(idempotency, request, reply, scope)) {
         return;
       }
-      const input = request.body as PlaceOrderRequest;
       const keyHeader = request.headers['idempotency-key'];
       const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
         ? keyHeader
@@ -118,7 +148,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const order = deps.gateway
         ? ledger.ingestGatewayOrder(await deps.gateway.placeOrder(input, gatewayKey, session.name), session.name)
         : ledger.placeOrder(input, session.name);
-      void reply.status(200).send(remember(idempotency, request, order));
+      void reply.status(200).send(remember(idempotency, request, order, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -128,6 +158,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     try {
       const session = guard(request);
       const { orderId } = request.params as { orderId: string };
+      const current = ledger.getOrder(orderId);
+      auth.requireAccount(session, current.acctId);
+      const scope = operationScope(request, session.userId, current.acctId);
+      if (replay(idempotency, request, reply, scope)) {
+        return;
+      }
       if (deps.gateway) {
         const keyHeader = request.headers['idempotency-key'];
         const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
@@ -136,20 +172,44 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         await deps.gateway.cancelOrder(orderId, gatewayKey, session.name);
       }
       ledger.cancelOrder(orderId, session.name);
-      ok(reply, null);
+      void reply.status(200).send(remember(idempotency, request, null, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.post('/api/v1/orders/cancel-batch', (request, reply) => {
+  app.post('/api/v1/orders/cancel-batch', async (request, reply) => {
     try {
       const session = guard(request);
-      if (replay(idempotency, request, reply)) {
+      const filter = request.body as CancelBatchFilter;
+      const requestedAccount = filter?.acctId;
+      if (requestedAccount) auth.requireAccount(session, requestedAccount);
+      const scope = operationScope(request, session.userId, requestedAccount);
+      if (replay(idempotency, request, reply, scope)) {
         return;
       }
-      const result = ledger.cancelBatch(request.body as never, session.name);
-      void reply.status(200).send(remember(idempotency, request, result));
+      if (deps.gateway) {
+        const candidates = ledger
+          .listOrders({ acctId: requestedAccount, accountIds: accountIds(session) })
+          .filter((order) => order.status === 'submitted' || order.status === 'partial')
+          .filter((order) => !filter.ids?.length || filter.ids.includes(order.orderId))
+          .filter((order) => !filter.bizType || order.bizType === filter.bizType)
+          .filter((order) => !filter.code || order.code === filter.code)
+          .filter((order) => order.orderId.startsWith('GW-'))
+          .map((order) => order.orderId);
+        if (candidates.length > 0) {
+          const keyHeader = request.headers['idempotency-key'];
+          const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+            ? keyHeader
+            : `cancel-batch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          const gatewayResult = await deps.gateway.cancelBatch(candidates, gatewayKey, session.name);
+          if (gatewayResult.cancelled !== candidates.length) {
+            throw new ApiError(20002, '交易网关未能撤销全部委托', 502);
+          }
+        }
+      }
+      const result = ledger.cancelBatch(filter, session.name, accountIds(session));
+      void reply.status(200).send(remember(idempotency, request, result, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -157,9 +217,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/orders', (request, reply) => {
     try {
-      guard(request);
+      const session = guard(request);
       const query = request.query as { acctId?: string; status?: string };
-      ok(reply, ledger.listOrders(query));
+      if (query.acctId) auth.requireAccount(session, query.acctId);
+      ok(reply, ledger.listOrders({ ...query, accountIds: accountIds(session) }));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -169,9 +230,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     try {
       const session = guard(request);
       const query = request.query as { acctId?: string; date?: string };
-      // 前端成交页只按日期查询，账户由当前会话决定，避免串到别的账户。
+      // 成交页如果没有显式账户，默认当前会话的首选账户；永远不返回会话范围外的数据。
       const acctId = query.acctId ?? session.accounts[0]?.acctId;
-      ok(reply, ledger.listFills({ ...query, acctId }));
+      if (acctId) auth.requireAccount(session, acctId);
+      ok(reply, ledger.listFills({ ...query, acctId, accountIds: accountIds(session) }));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -179,12 +241,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/positions', (request, reply) => {
     try {
-      guard(request);
+      const session = guard(request);
       const { acct } = request.query as { acct?: string };
-      if (!acct) {
-        throw new ApiError(10001, '缺少账户参数');
-      }
-      ok(reply, ledger.positions(acct));
+      ok(reply, ledger.positions(auth.requireAccount(session, acct)));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -192,9 +251,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/parent-orders', (request, reply) => {
     try {
-      guard(request);
+      const session = guard(request);
       const { status } = request.query as { status?: ParentStatus };
-      ok(reply, ledger.listParents(status));
+      ok(reply, ledger.listParents(status, accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -202,9 +261,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/parent-orders/:parentId', (request, reply) => {
     try {
-      guard(request);
+      const session = guard(request);
       const { parentId } = request.params as { parentId: string };
-      ok(reply, ledger.getParent(parentId));
+      const detail = ledger.getParent(parentId);
+      auth.requireAccount(session, detail.parent.acctId);
+      ok(reply, detail);
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -213,11 +274,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/parent-orders', (request, reply) => {
     try {
       const session = guard(request);
-      if (replay(idempotency, request, reply)) {
+      const input = request.body as { acctId?: string };
+      auth.requireAccount(session, input?.acctId);
+      const scope = operationScope(request, session.userId, input.acctId);
+      if (replay(idempotency, request, reply, scope)) {
         return;
       }
       const parent = ledger.createParent(request.body as never, session.name);
-      void reply.status(200).send(remember(idempotency, request, parent));
+      void reply.status(200).send(remember(idempotency, request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -226,13 +290,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/parent-orders/:parentId/actions', (request, reply) => {
     try {
       const session = guard(request);
-      if (replay(idempotency, request, reply)) {
-        return;
-      }
       const { parentId } = request.params as { parentId: string };
       const body = request.body as { action: ParentAction } & Record<string, unknown>;
+      const current = ledger.getParent(parentId);
+      auth.requireAccount(session, current.parent.acctId);
+      const scope = operationScope(request, session.userId, current.parent.acctId);
+      if (replay(idempotency, request, reply, scope)) {
+        return;
+      }
       const parent = ledger.parentAction(parentId, body.action, body, session.name);
-      void reply.status(200).send(remember(idempotency, request, parent));
+      void reply.status(200).send(remember(idempotency, request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -240,8 +307,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/t0-instances', (request, reply) => {
     try {
-      guard(request);
-      ok(reply, ledger.listInstances());
+      const session = guard(request);
+      ok(reply, ledger.listInstances(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -249,9 +316,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/t0-instances/:instanceId', (request, reply) => {
     try {
-      guard(request);
+      const session = guard(request);
       const { instanceId } = request.params as { instanceId: string };
-      ok(reply, ledger.getInstance(instanceId));
+      const detail = ledger.getInstance(instanceId);
+      auth.requireAccount(session, detail.instance.acctId);
+      ok(reply, detail);
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -260,11 +329,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/t0-instances', (request, reply) => {
     try {
       const session = guard(request);
-      if (replay(idempotency, request, reply)) {
+      const input = request.body as { acctId?: string };
+      auth.requireAccount(session, input?.acctId);
+      const scope = operationScope(request, session.userId, input.acctId);
+      if (replay(idempotency, request, reply, scope)) {
         return;
       }
       const instance = ledger.createInstance(request.body as never, session.name);
-      void reply.status(200).send(remember(idempotency, request, instance));
+      void reply.status(200).send(remember(idempotency, request, instance, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -273,13 +345,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/t0-instances/:instanceId/actions', (request, reply) => {
     try {
       const session = guard(request);
-      if (replay(idempotency, request, reply)) {
-        return;
-      }
       const { instanceId } = request.params as { instanceId: string };
       const { action } = request.body as { action: T0Action };
+      const current = ledger.getInstance(instanceId);
+      auth.requireAccount(session, current.instance.acctId);
+      const scope = operationScope(request, session.userId, current.instance.acctId);
+      if (replay(idempotency, request, reply, scope)) {
+        return;
+      }
       const instance = ledger.instanceAction(instanceId, action, session.name);
-      void reply.status(200).send(remember(idempotency, request, instance));
+      void reply.status(200).send(remember(idempotency, request, instance, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -287,8 +362,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/risk-alerts', (request, reply) => {
     try {
-      guard(request);
-      ok(reply, ledger.listAlerts());
+      const session = guard(request);
+      ok(reply, ledger.listAlerts(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -296,8 +371,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   app.get('/api/v1/audit-logs', (request, reply) => {
     try {
-      guard(request);
-      ok(reply, ledger.listAudits());
+      const session = guard(request);
+      ok(reply, ledger.listAudits(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }

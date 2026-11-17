@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { WebSocket } from 'ws';
 import { buildApp } from '../src/main.js';
+import { AuthService } from '../src/auth/authService.js';
 
 const LOGIN = { username: 'trader01', password: 'lumin-trade', totp: '123456' };
 
@@ -72,6 +73,60 @@ describe('trade-backend REST', () => {
     expect(body.data.accounts.length).toBe(3);
     expect(body.data.codes.length).toBeGreaterThan(0);
     expect(body.data.orders.length).toBeGreaterThan(0);
+  });
+
+  test('filters private data and write operations by the session account scope', async () => {
+    const scopedApp = await buildApp({
+      liveQuotes: false,
+      auth: new AuthService([{
+        userId: 'U-MARGIN-ONLY',
+        username: 'margin-only',
+        password: 'secret',
+        accounts: [{ acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' }],
+      }]),
+    });
+    await scopedApp.ready();
+    const token = await (async () => {
+      const response = await scopedApp.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { username: 'margin-only', password: 'secret', totp: '123456' },
+      });
+      return (response.json() as Envelope<{ token: string }>).data.token;
+    })();
+
+    const boot = await scopedApp.inject({ method: 'GET', url: '/api/v1/boot', headers: auth(token) });
+    expect((boot.json() as Envelope<{ accounts: { acctId: string }[]; orders: { acctId: string }[] }>).data.accounts)
+      .toEqual([{ acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' }]);
+    expect((boot.json() as Envelope<{ orders: { acctId: string }[] }>).data.orders.every((item) => item.acctId === 'A1002')).toBe(true);
+
+    for (const request of [
+      { method: 'GET' as const, url: '/api/v1/orders?acctId=A1001' },
+      { method: 'GET' as const, url: '/api/v1/fills?acctId=A1001' },
+      { method: 'GET' as const, url: '/api/v1/positions?acct=A1001' },
+      { method: 'GET' as const, url: '/api/v1/parent-orders/P-2001' },
+      { method: 'GET' as const, url: '/api/v1/t0-instances/T0-3001' },
+    ]) {
+      const response = await scopedApp.inject({ ...request, headers: auth(token) });
+      expect(response.statusCode).toBe(403);
+      expect((response.json() as Envelope).code).toBe(40004);
+    }
+
+    const fills = await scopedApp.inject({ method: 'GET', url: '/api/v1/fills?date=today', headers: auth(token) });
+    expect((fills.json() as Envelope<{ acctId: string }[]>).data.every((item) => item.acctId === 'A1002')).toBe(true);
+
+    const order = await scopedApp.inject({
+      method: 'POST',
+      url: '/api/v1/orders',
+      headers: { ...auth(token), 'idempotency-key': 'private-scope-1' },
+      payload: {
+        acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy', orderType: 'limit',
+        price: '16880000', quantity: 100,
+      },
+    });
+    expect(order.statusCode).toBe(403);
+    expect((order.json() as Envelope).code).toBe(40004);
+    await scopedApp.close();
   });
 
   test('places an order once per idempotency key and rejects an unknown code', async () => {

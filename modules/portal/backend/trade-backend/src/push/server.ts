@@ -15,7 +15,7 @@ interface Deps {
   /** 行情推送间隔，回放实验可缩短到 1 秒。 */
   quoteIntervalMs?: number;
   /** 越权订阅等安全事件的审计出口，由路由层接到账本。 */
-  onAudit?: (actor: string, action: string, target: string, detail: string) => void;
+  onAudit?: (actor: string, action: string, target: string, detail: string, acctId?: string) => void;
 }
 
 interface ClientMessage {
@@ -48,6 +48,12 @@ export async function registerPush(app: FastifyInstance, deps: Deps): Promise<vo
     );
 
     socket.on('message', (raw: Buffer) => {
+      if (!auth.isActive(session)) {
+        socket.send(JSON.stringify({ op: 'error', code: 40002, message: '会话已失效' }));
+        push.drop(socket);
+        socket.close();
+        return;
+      }
       let message: ClientMessage;
       try {
         message = JSON.parse(raw.toString()) as ClientMessage;
@@ -60,12 +66,16 @@ export async function registerPush(app: FastifyInstance, deps: Deps): Promise<vo
       }
       if (message.op === 'subscribe' || message.op === 'resync') {
         const topic = message.topic ?? '';
-        if (!topic || !push.authorize(session, topic)) {
+        if (!topic || !push.authorize(session, topic, (value) => ledger.accountForTopic(value))) {
           socket.send(JSON.stringify({ op: 'error', topic, code: 40004, message: '无权订阅该主题' }));
-          onAudit?.(session.name, 'subscribe.denied', topic, '越权订阅');
+          // Unknown topic/account names are attributed to the actor's first
+          // authorized account so the security audit remains visible to the
+          // actor without becoming a global cross-account record.
+          const auditAccount = ledger.accountForTopic(topic) ?? session.accounts[0]?.acctId;
+          onAudit?.(session.name, 'subscribe.denied', topic, '越权订阅', auditAccount);
           return;
         }
-        push.subscribe(socket, topic, message.lastSeq ?? 0);
+        push.subscribe(socket, topic, message.lastSeq ?? 0, () => auth.isActive(session));
         socket.send(JSON.stringify({ op: 'subscribed', topic }));
         return;
       }

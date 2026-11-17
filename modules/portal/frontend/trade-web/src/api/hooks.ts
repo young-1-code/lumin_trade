@@ -10,7 +10,7 @@ export const queryKeys = {
   boot: ['boot'] as const,
   orders: (date: string, acctId?: string | null) =>
     ['orders', date, acctId ?? 'all'] as const,
-  fills: (date: string) => ['fills', date] as const,
+  fills: (date: string, acctId?: string | null) => ['fills', date, acctId ?? 'all'] as const,
   positions: (acctId: string | null) => ['positions', acctId ?? 'all'] as const,
   parents: (status?: string) => ['parents', status ?? 'all'] as const,
   parent: (parentId: string | null) => ['parent', parentId ?? 'none'] as const,
@@ -39,8 +39,8 @@ export function useOrders(acctId: string | null, date = 'today') {
 
 export function useFills(acctId: string | null, date = 'today') {
   return useQuery({
-    queryKey: queryKeys.fills(date),
-    queryFn: () => api.listFills(date),
+    queryKey: queryKeys.fills(date, acctId),
+    queryFn: () => api.listFills(date, acctId ?? undefined),
     enabled: Boolean(acctId),
     ...DEFAULT_OPTIONS,
   });

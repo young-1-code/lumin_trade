@@ -50,3 +50,22 @@ add_executable(test_child_order_bridge test_child_order_bridge.cc)
 target_link_libraries(test_child_order_bridge PRIVATE lumin::gw lumin::comm lumin_trade_core)
 target_compile_options(test_child_order_bridge PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_child_order_bridge COMMAND test_child_order_bridge)
+
+if(APPLE)
+    # macOS has no /dev/shm mount. byte_channel still uses regular files with
+    # MAP_SHARED, so keep CTest self-contained by assigning a writable prefix
+    # under this build tree. Launchers may override it at runtime.
+    set(LUMIN_GATEWAY_TEST_SHARED_PREFIX "${CMAKE_BINARY_DIR}/shared")
+    file(MAKE_DIRECTORY "${LUMIN_GATEWAY_TEST_SHARED_PREFIX}")
+    set_tests_properties(
+        test_gateway_skeleton
+        test_frame_publisher
+        test_frame_subscriber
+        test_trade_gw_app
+        test_query_gw_app
+        test_e2e_dual_gateway
+        test_trade_core
+        test_child_order_bridge
+        PROPERTIES ENVIRONMENT
+        "LUMIN_SHARED_MEMORY_PREFIX=${LUMIN_GATEWAY_TEST_SHARED_PREFIX}")
+endif()

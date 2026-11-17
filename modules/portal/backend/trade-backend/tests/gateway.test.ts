@@ -6,6 +6,8 @@ import { Ledger } from '../src/domain/ledger.js';
 import type { GatewayExecutionReport, Order } from '../src/domain/types.js';
 import { decodeGatewayReport } from '../src/gateway/tradeGatewayReports.js';
 import type { GatewayReportSource } from '../src/gateway/tradeGatewayReports.js';
+import { PushGateway } from '../src/push/gateway.js';
+import type { Session } from '../src/auth/authService.js';
 
 const LOGIN = { username: 'trader01', password: 'lumin-trade', totp: '123456' };
 
@@ -14,6 +16,21 @@ describe('trade_gateway gRPC write adapter', () => {
 
   afterEach(async () => {
     if (app) await app.close();
+  });
+
+  test('authorizes private websocket topics by account ownership', () => {
+    const push = new PushGateway();
+    const session: Session = {
+      userId: 'U-MARGIN-ONLY',
+      name: 'margin-only',
+      roles: ['trader'],
+      accounts: [{ acctId: 'A1002', name: '两融信用账户', type: 'margin', bizType: 'margin' }],
+    };
+    expect(push.authorize(session, 'orders:A1001')).toBe(false);
+    expect(push.authorize(session, 'account:A1002')).toBe(true);
+    expect(push.authorize(session, 'parent:P-2001', () => 'A1001')).toBe(false);
+    expect(push.authorize(session, 'parent:P-2001', () => 'A1002')).toBe(true);
+    expect(push.authorize(session, 'quote:600519')).toBe(true);
   });
 
   test('decodes signed int64 report fields using protobuf two\'s complement', () => {
@@ -96,6 +113,51 @@ describe('trade_gateway gRPC write adapter', () => {
       'place:600519:gateway-test-1:trader01',
       'cancel:GW-7:gateway-cancel-1:trader01',
     ]);
+  });
+
+  test('routes gateway-backed batch cancellation before updating the local mirror', async () => {
+    const calls: string[] = [];
+    const gateway: TradeGatewayClient = {
+      async placeOrder(input): Promise<Order> {
+        return {
+          orderId: 'GW-8', clientOrderId: 'GW-8', acctId: input.acctId, bizType: input.bizType,
+          code: input.code, codeName: '贵州茅台', side: input.side, orderType: input.orderType,
+          price: input.price, quantity: input.quantity, filledQty: 0, avgPrice: null,
+          status: 'submitted', createdAt: 1, updatedAt: 1,
+        };
+      },
+      async cancelOrder() {},
+      async cancelBatch(orderIds, idempotencyKey, actor) {
+        calls.push(`${orderIds.join(',')}:${idempotencyKey}:${actor}`);
+        return { cancelled: orderIds.length };
+      },
+    };
+    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    await app.ready();
+    const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
+    const token = (login.json() as { data: { token: string } }).data.token;
+    const placed = await app.inject({
+      method: 'POST', url: '/api/v1/orders', headers: {
+        authorization: `Bearer ${token}`, 'idempotency-key': 'batch-place-1',
+      }, payload: {
+        acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy', orderType: 'limit',
+        price: '16880000', quantity: 100,
+      },
+    });
+    expect(placed.statusCode).toBe(200);
+    const cancelled = await app.inject({
+      method: 'POST', url: '/api/v1/orders/cancel-batch', headers: {
+        authorization: `Bearer ${token}`, 'idempotency-key': 'batch-cancel-1',
+      }, payload: { ids: ['GW-8'] },
+    });
+    expect(cancelled.statusCode).toBe(200);
+    expect((cancelled.json() as { data: { cancelled: number } }).data.cancelled).toBe(1);
+    expect(calls).toEqual(['GW-8:batch-cancel-1:trader01']);
+    const orders = await app.inject({
+      method: 'GET', url: '/api/v1/orders?acctId=A1001', headers: { authorization: `Bearer ${token}` },
+    });
+    expect((orders.json() as { data: Array<{ orderId: string; status: string }> }).data
+      .find((item) => item.orderId === 'GW-8')?.status).toBe('cancelled');
   });
 
   test('applies asynchronous gateway fills once and broadcasts order/account events', () => {

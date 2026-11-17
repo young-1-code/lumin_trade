@@ -15,9 +15,8 @@
 
 namespace lumin::gw {
 
-// Unary write-side adapter used by trade-backend. The first MVP exposes
-// normal orders and cancellations; parent-order RPCs remain on the strategy
-// control path until GatewayCore gains the parent reservation model.
+// Unary write-side adapter used by trade-backend. Normal orders use the
+// GatewayCore path; parent-order RPCs forward EntityCtrl to strategy_engine.
 class TradeGatewayGrpcService final : public lumin::trading::v1::OrderService::Service,
                                       public lumin::trading::v1::ParentOrderService::Service {
  public:

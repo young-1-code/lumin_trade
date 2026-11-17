@@ -46,7 +46,7 @@ export interface RestApi {
   cancelOrder(orderId: string): Promise<void>;
   cancelBatch(filter: CancelBatchFilter): Promise<{ cancelled: number }>;
   listOrders(query: OrderQuery): Promise<Order[]>;
-  listFills(date: string): Promise<Fill[]>;
+  listFills(date: string, acctId?: string): Promise<Fill[]>;
   positions(acctId: string): Promise<PositionsData>;
   listParents(query: { status?: ParentStatus }): Promise<ParentOrder[]>;
   getParent(parentId: string): Promise<ParentDetail>;

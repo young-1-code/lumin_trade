@@ -21,6 +21,8 @@ export interface AppOptions {
   tradeGateway?: TradeGatewayClient;
   /** 查询网关的异步回报流；未注入时读取 QUERY_GATEWAY_GRPC_ADDR。 */
   gatewayReports?: GatewayReportSource;
+  /** 测试或嵌入场景注入带账户授权范围的认证服务。 */
+  auth?: AuthService;
 }
 
 function positiveInterval(value: number | undefined, fallback: number): number {
@@ -55,7 +57,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   const ledger = new Ledger((event) => {
     push.publish(event);
   }, { replay });
-  const auth = new AuthService();
+  const auth = options.auth ?? new AuthService();
   const idempotency = new IdempotencyStore();
   const tradeGateway = options.tradeGateway ?? (
     process.env.TRADE_GATEWAY_GRPC_ADDR
@@ -81,7 +83,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       options.marketReplayIntervalMs,
       positiveInterval(Number(process.env.MARKET_REPLAY_INTERVAL_MS), 3_000),
     ),
-    onAudit: (actor, action, target, detail) => ledger.audit(actor, action, target, detail),
+    onAudit: (actor, action, target, detail, acctId) => ledger.audit(actor, action, target, detail, acctId),
   });
   if (gatewayReports) {
     app.addHook('onClose', async () => {

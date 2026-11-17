@@ -11,19 +11,32 @@ export interface Session {
 
 interface Issued {
   session: Session;
+  /** 所属 HTTP 会话 token，用于注销/过期时回收 WS token。 */
+  sessionToken: string;
   /** WS token 短时效，且一个连接用完即失效。 */
   wsExpiresAt: number;
+}
+
+export interface AuthUser {
+  username: string;
+  password: string;
+  accounts: Account[];
+  userId?: string;
 }
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const WS_TTL_MS = 10 * 60 * 1000;
 
-/** 演示账号。密码与 6 位动态码都校验，生产环境换成密码哈希与 TOTP 校验。 */
-const DEMO_USER = { username: 'trader01', password: 'lumin-trade' };
+/** 演示账号。生产环境应从用户/账户授权存储加载，并使用密码哈希与 TOTP 校验。 */
+const DEMO_USERS: readonly AuthUser[] = [
+  { userId: 'U-TRADER', username: 'trader01', password: 'lumin-trade', accounts: ACCOUNTS },
+];
 
 export class AuthService {
   private readonly sessions = new Map<string, { session: Session; expiresAt: number }>();
   private readonly wsTokens = new Map<string, Issued>();
+
+  constructor(private readonly users: readonly AuthUser[] = DEMO_USERS) {}
 
   login(input: { username?: string; password?: string; totp?: string }): {
     token: string;
@@ -37,28 +50,32 @@ export class AuthService {
     if (!/^\d{6}$/.test(input.totp ?? '')) {
       throw new ApiError(10001, '动态验证码应为 6 位数字');
     }
-    if (input.username !== DEMO_USER.username || input.password !== DEMO_USER.password) {
+    const user = this.users.find((item) => item.username === input.username && item.password === input.password);
+    if (!user) {
       throw new ApiError(40001, '账号或密码错误', 401);
     }
     const session: Session = {
-      userId: 'U-TRADER',
+      userId: user.userId ?? `U-${user.username}`,
       name: input.username,
       roles: ['trader'],
-      accounts: ACCOUNTS.map((item) => ({ ...item })),
+      accounts: user.accounts.map((item) => ({ ...item })),
     };
     const token = randomBytes(24).toString('hex');
     this.sessions.set(token, { session, expiresAt: Date.now() + SESSION_TTL_MS });
-    return { token, wsToken: this.issueWsToken(session), user: session, accounts: session.accounts };
+    return { token, wsToken: this.issueWsToken(token, session), user: session, accounts: session.accounts };
   }
 
   /** 重连时换发新的 WS token，旧的立即失效。 */
   refreshWsToken(token: string): string {
-    return this.issueWsToken(this.require(token));
+    const session = this.require(token);
+    this.revokeWsTokens(token);
+    return this.issueWsToken(token, session);
   }
 
   logout(token: string | null): void {
     if (token) {
       this.sessions.delete(token);
+      this.revokeWsTokens(token);
     }
   }
 
@@ -69,9 +86,32 @@ export class AuthService {
     const found = this.sessions.get(token);
     if (!found || found.expiresAt < Date.now()) {
       this.sessions.delete(token ?? '');
+      this.revokeWsTokens(token);
       throw new ApiError(40002, '会话已失效', 401);
     }
     return found.session;
+  }
+
+  /** 校验会话是否被授权访问指定资金账户。 */
+  requireAccount(session: Session, acctId: string | undefined): string {
+    if (!acctId || !session.accounts.some((account) => account.acctId === acctId)) {
+      throw new ApiError(40004, '无权访问该账户', 403);
+    }
+    return acctId;
+  }
+
+  /** Check that a session object still belongs to a live HTTP session. */
+  isActive(session: Session): boolean {
+    for (const [token, found] of this.sessions) {
+      if (found.session === session) {
+        if (found.expiresAt >= Date.now()) {
+          return true;
+        }
+        this.sessions.delete(token);
+        break;
+      }
+    }
+    return false;
   }
 
   /**
@@ -81,16 +121,29 @@ export class AuthService {
   consumeWsToken(wsToken: string): Session {
     const found = this.wsTokens.get(wsToken);
     this.wsTokens.delete(wsToken);
-    if (!found || found.wsExpiresAt < Date.now()) {
+    const session = found && this.sessions.get(found.sessionToken);
+    if (!found || !session || session.expiresAt < Date.now() || found.wsExpiresAt < Date.now()) {
+      if (found && (!session || session.expiresAt < Date.now())) {
+        this.sessions.delete(found.sessionToken);
+        this.revokeWsTokens(found.sessionToken);
+      }
       throw new ApiError(40002, 'WS token 无效或已过期', 401);
     }
-    return found.session;
+    return session.session;
   }
 
-  private issueWsToken(session: Session): string {
+  private issueWsToken(sessionToken: string, session: Session): string {
     const wsToken = randomBytes(24).toString('hex');
-    this.wsTokens.set(wsToken, { session, wsExpiresAt: Date.now() + WS_TTL_MS });
+    this.wsTokens.set(wsToken, { session, sessionToken, wsExpiresAt: Date.now() + WS_TTL_MS });
     return wsToken;
+  }
+
+  private revokeWsTokens(sessionToken: string): void {
+    for (const [wsToken, issued] of this.wsTokens) {
+      if (issued.sessionToken === sessionToken) {
+        this.wsTokens.delete(wsToken);
+      }
+    }
   }
 }
 

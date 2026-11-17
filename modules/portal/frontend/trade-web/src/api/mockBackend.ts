@@ -768,9 +768,11 @@ export function createMockBackend(): MockBackend {
         .sort((a, b) => b.createdAt - a.createdAt);
     },
 
-    async listFills(date: string) {
+    async listFills(date: string, acctId?: string) {
       void date;
-      return fills.map((item) => ({ ...item }));
+      return fills
+        .filter((item) => !acctId || item.acctId === acctId)
+        .map((item) => ({ ...item }));
     },
 
     async positions(acctId: string) {

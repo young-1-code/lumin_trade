@@ -301,6 +301,7 @@ export function seedAlerts(base: number): RiskAlert[] {
     {
       alertId: 'ALERT-1',
       level: 'D1',
+      acctId: 'A1001',
       code: '600000',
       rule: 'G3-数量闸',
       message: '单笔委托金额超限，已拦截',
@@ -310,6 +311,7 @@ export function seedAlerts(base: number): RiskAlert[] {
     {
       alertId: 'ALERT-2',
       level: 'D0',
+      acctId: 'A1001',
       code: '600519',
       rule: 'M2-盘中监控',
       message: '价格偏离基准超过 1%',
@@ -324,6 +326,7 @@ export function seedAudits(base: number): AuditLog[] {
     {
       logId: 'LOG-1',
       actor: 'trader01',
+      acctId: 'A1001',
       action: 'placeOrder',
       target: 'ORD-1001',
       detail: '买入 600519 100 股',
@@ -332,6 +335,7 @@ export function seedAudits(base: number): AuditLog[] {
     {
       logId: 'LOG-2',
       actor: 'trader01',
+      acctId: 'A1001',
       action: 'parent.pause',
       target: 'P-2003',
       detail: '暂停母单「宁德时代增持」',

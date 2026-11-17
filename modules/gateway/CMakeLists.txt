@@ -129,4 +129,20 @@ if(LUMIN_GATEWAY_BUILD_TESTS)
     add_test(NAME trade_gateway_self_check COMMAND lumin-trade-gw --self-check)
     add_test(NAME query_gateway_self_check COMMAND lumin-query-gw --self-check)
     add_subdirectory(tests)
+
+    # Shared byte_channel uses a regular mmap-backed file. macOS has no
+    # /dev/shm mount, so make the writable build-local prefix the default for
+    # CTest. Linux keeps the deployment default (/dev/shm/btchanel), while
+    # callers can still override either platform with the environment variable.
+    if(APPLE)
+        set(LUMIN_GATEWAY_TEST_SHARED_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/shared")
+        file(MAKE_DIRECTORY "${LUMIN_GATEWAY_TEST_SHARED_PREFIX}")
+        set_tests_properties(
+            test_trade_gateway_grpc_bridge
+            test_query_gateway_grpc_service
+            trade_gateway_self_check
+            query_gateway_self_check
+            PROPERTIES ENVIRONMENT
+            "LUMIN_SHARED_MEMORY_PREFIX=${LUMIN_GATEWAY_TEST_SHARED_PREFIX}")
+    endif()
 endif()

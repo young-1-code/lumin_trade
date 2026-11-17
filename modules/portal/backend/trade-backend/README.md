@@ -6,6 +6,7 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
 
 - 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `product/portal/web交易终端设计.md`。
 - 鉴权、幂等、推送扇出与聚合在本服务完成。
+- 订单、成交、持仓、资金、风控、母单和 T0 数据按 session 的账户授权范围过滤；客户端传入的 `acctId` 只用于选择已授权账户，不能扩大权限。账户私有 WebSocket topic（`orders:`、`risk:`、`account:`、`parent:`、`t0:`）同样做对象级鉴权。
 - 下单和撤单可通过 `TRADE_GATEWAY_GRPC_ADDR=127.0.0.1:50051` 接入
   `trade_gateway` 的 gRPC 写路径；未配置时继续使用内存账本，便于前端离线开发。
   母单与 T0 实例仍由内存账本承接，后续再接对应 RPC。网关返回的订单会先写入

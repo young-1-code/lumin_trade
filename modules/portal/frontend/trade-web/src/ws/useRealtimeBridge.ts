@@ -66,7 +66,22 @@ export function useRealtimeBridge(acctId: string | null): void {
               if (!old) {
                 return [order];
               }
-              const index = old.findIndex((item) => item.orderId === order.orderId);
+              // The optimistic row uses a temporary order id while the
+              // backend assigns the final order id. Reconcile by client id
+              // whenever the transport preserves it, otherwise match the
+              // still-pending row by the immutable order fields so a report
+              // arriving before the mutation response cannot duplicate it.
+              const index = old.findIndex((item) =>
+                item.orderId === order.orderId ||
+                item.clientOrderId === order.clientOrderId ||
+                (item.status === 'pending' &&
+                  item.acctId === order.acctId &&
+                  item.code === order.code &&
+                  item.side === order.side &&
+                  item.orderType === order.orderType &&
+                  item.price === order.price &&
+                  item.quantity === order.quantity),
+              );
               if (index < 0) {
                 return [order, ...old];
               }

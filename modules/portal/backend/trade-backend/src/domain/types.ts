@@ -243,6 +243,7 @@ export interface T0Detail {
 export interface RiskAlert {
   alertId: string;
   level: AlertLevel;
+  acctId?: string;
   code?: string;
   rule: string;
   message: string;
@@ -253,6 +254,7 @@ export interface RiskAlert {
 export interface AuditLog {
   logId: string;
   actor: string;
+  acctId?: string;
   action: string;
   target: string;
   detail: string;

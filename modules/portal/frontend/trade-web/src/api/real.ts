@@ -110,8 +110,8 @@ export function createRealApi(): RestApi {
     listOrders(q: OrderQuery) {
       return request<Order[]>(`/orders${query({ ...q })}`);
     },
-    listFills(date: string) {
-      return request<Fill[]>(`/fills${query({ date })}`);
+    listFills(date: string, acctId?: string) {
+      return request<Fill[]>(`/fills${query({ date, acctId })}`);
     },
     positions(acctId: string) {
       return request<PositionsData>(`/positions${query({ acct: acctId })}`);

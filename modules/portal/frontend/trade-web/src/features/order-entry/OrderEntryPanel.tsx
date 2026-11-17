@@ -165,11 +165,28 @@ export default function OrderEntryPanel() {
       if (!context) {
         return;
       }
-      queryClient.setQueryData<Order[]>(ordersKey, (old) =>
-        (old ?? []).map((item) =>
-          item.orderId === context.tempId ? order : item,
-        ),
-      );
+      queryClient.setQueryData<Order[]>(ordersKey, (old) => {
+        const next: Order[] = [];
+        let inserted = false;
+        for (const item of old ?? []) {
+          // The mock/real push stream may deliver the final order before the
+          // mutation resolves. Replace either the optimistic row or that
+          // streamed row, and drop any duplicate copy.
+          const matchesTemp = item.orderId === context.tempId;
+          const matchesFinal = item.orderId === order.orderId ||
+            item.clientOrderId === order.clientOrderId;
+          if (matchesTemp || matchesFinal) {
+            if (!inserted) {
+              next.push(order);
+              inserted = true;
+            }
+            continue;
+          }
+          next.push(item);
+        }
+        if (!inserted) next.unshift(order);
+        return next;
+      });
     },
     onError: (error, _input, context) => {
       if (context) {

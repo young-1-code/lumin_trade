@@ -217,9 +217,9 @@ export class Ledger {
     this.sink({ topic, type, data });
   }
 
-  private record(actor: string, action: string, target: string, detail: string): void {
+  private record(actor: string, action: string, target: string, detail: string, acctId?: string): void {
     this.audits = [
-      { logId: this.nextId('LOG'), actor, action, target, detail, ts: Date.now() },
+      { logId: this.nextId('LOG'), actor, acctId, action, target, detail, ts: Date.now() },
       ...this.audits,
     ];
   }
@@ -236,14 +236,25 @@ export class Ledger {
     return [...WATCHLIST];
   }
 
-  boot() {
+  boot(accountIds?: readonly string[]) {
     return {
-      accounts: this.accounts(),
+      accounts: this.accounts().filter((account) => !accountIds || accountIds.includes(account.acctId)),
       codes: this.codes(),
       watchlist: this.watchlist(),
-      orders: this.listOrders({}),
+      orders: this.listOrders({ accountIds }),
       serverTime: Date.now(),
     };
+  }
+
+  /** Resolve the account owning a private push topic. */
+  accountForTopic(topic: string): string | undefined {
+    const direct = /^(?:orders|risk|account):([^:]+)$/.exec(topic);
+    if (direct) return direct[1];
+    const parent = /^parent:([^:]+)$/.exec(topic);
+    if (parent) return this.parents.find((item) => item.parentId === parent[1])?.acctId;
+    const instance = /^t0:([^:]+)$/.exec(topic);
+    if (instance) return this.instances.find((item) => item.instanceId === instance[1])?.acctId;
+    return undefined;
   }
 
   quote(code: string): Quote {
@@ -341,6 +352,7 @@ export class Ledger {
       const alert: RiskAlert = {
         alertId: this.nextId('ALERT'),
         level: 'D1',
+        acctId: order.acctId,
         code: input.code,
         rule: 'G1-交易状态',
         message: order.rejectReason ?? '委托被拒绝',
@@ -361,7 +373,7 @@ export class Ledger {
     this.emit(`orders:${order.acctId}`, order.status === 'rejected' ? 'order.reject' : 'order.accept', {
       ...order,
     });
-    this.record(actor, 'placeOrder', order.orderId, `${input.side} ${input.code} ${input.quantity}`);
+    this.record(actor, 'placeOrder', order.orderId, `${input.side} ${input.code} ${input.quantity}`, order.acctId);
     return { ...order };
   }
 
@@ -371,7 +383,7 @@ export class Ledger {
     if (existing) return { ...existing };
     this.orders = [order, ...this.orders];
     this.emit(`orders:${order.acctId}`, order.status === 'rejected' ? 'order.reject' : 'order.accept', { ...order });
-    this.record(actor, 'placeOrder', order.orderId, `${order.side} ${order.code} ${order.quantity}`);
+    this.record(actor, 'placeOrder', order.orderId, `${order.side} ${order.code} ${order.quantity}`, order.acctId);
     return { ...order };
   }
 
@@ -465,6 +477,10 @@ export class Ledger {
     return order;
   }
 
+  getOrder(orderId: string): Order {
+    return { ...this.findOrder(orderId) };
+  }
+
   cancelOrder(orderId: string, actor: string): void {
     const order = this.findOrder(orderId);
     if (order.status === 'filled') {
@@ -478,11 +494,14 @@ export class Ledger {
     this.emit(`orders:${order.acctId}`, 'order.cancel', { ...order });
     // 撤单释放冻结资金，持仓与资金快照需要刷新。
     this.emit(`account:${order.acctId}`, 'account.changed', { acctId: order.acctId, reason: 'cancel' });
-    this.record(actor, 'cancelOrder', orderId, `撤单 ${order.code}`);
+    this.record(actor, 'cancelOrder', orderId, `撤单 ${order.code}`, order.acctId);
   }
 
-  cancelBatch(filter: CancelBatchFilter, actor: string): { cancelled: number } {
+  cancelBatch(filter: CancelBatchFilter, actor: string, accountIds?: readonly string[]): { cancelled: number } {
     const targets = this.orders.filter((order) => {
+      if (accountIds && !accountIds.includes(order.acctId)) {
+        return false;
+      }
       if (filter.ids?.length) {
         return filter.ids.includes(order.orderId);
       }
@@ -498,6 +517,7 @@ export class Ledger {
       return true;
     });
     let cancelled = 0;
+    const cancelledAccounts = new Set<string>();
     for (const order of targets) {
       if (!isCancellable(order.status)) {
         continue;
@@ -505,6 +525,7 @@ export class Ledger {
       order.status = 'cancelled';
       order.updatedAt = Date.now();
       cancelled += 1;
+      cancelledAccounts.add(order.acctId);
       this.emit(`orders:${order.acctId}`, 'order.cancel', { ...order });
     }
     if (cancelled > 0) {
@@ -513,12 +534,14 @@ export class Ledger {
         this.emit(`account:${acctId}`, 'account.changed', { acctId, reason: 'cancel' });
       }
     }
-    this.record(actor, 'cancelBatch', filter.acctId ?? '*', `撤单 ${cancelled} 笔`);
+    const auditAccount = filter.acctId ?? (cancelledAccounts.size === 1 ? [...cancelledAccounts][0] : undefined);
+    this.record(actor, 'cancelBatch', filter.acctId ?? '*', `撤单 ${cancelled} 笔`, auditAccount);
     return { cancelled };
   }
 
-  listOrders(query: { acctId?: string; status?: string }): Order[] {
+  listOrders(query: { acctId?: string; status?: string; accountIds?: readonly string[] }): Order[] {
     return this.orders
+      .filter((order) => !query.accountIds || query.accountIds.includes(order.acctId))
       .filter((order) => !query.acctId || order.acctId === query.acctId)
       .filter((order) => !query.status || order.status === query.status)
       .map((order) => ({ ...order }))
@@ -527,11 +550,12 @@ export class Ledger {
 
   /**
    * 成交查询。`date` 为 `today` 时只返回当天，具体日期按 `YYYY-MM-DD` 过滤，
-   * 缺省或无法解析时不限日期。账户缺省返回全部，由调用方决定是否收窄。
+   * 缺省或无法解析时不限日期。调用方通过 `acctId`/`accountIds` 收窄账户范围。
    */
-  listFills(query: { acctId?: string; date?: string }): Fill[] {
+  listFills(query: { acctId?: string; date?: string; accountIds?: readonly string[] }): Fill[] {
     const range = dayRange(query.date);
     return this.fills
+      .filter((fill) => !query.accountIds || query.accountIds.includes(fill.acctId))
       .filter((fill) => !query.acctId || fill.acctId === query.acctId)
       .filter((fill) => !range || (fill.tradedAt >= range.start && fill.tradedAt < range.end))
       .map((fill) => ({ ...fill }));
@@ -580,8 +604,9 @@ export class Ledger {
     return { positions, funds, marginDebt };
   }
 
-  listParents(status?: ParentStatus): ParentOrder[] {
+  listParents(status?: ParentStatus, accountIds?: readonly string[]): ParentOrder[] {
     return this.parents
+      .filter((parent) => !accountIds || accountIds.includes(parent.acctId))
       .filter((parent) => !status || parent.status === status)
       .map((parent) => ({ ...parent, signalParams: { ...parent.signalParams } }));
   }
@@ -606,6 +631,9 @@ export class Ledger {
   createParent(input: CreateParentRequest, actor: string): ParentOrder {
     if (!input.name || !input.code) {
       throw new ApiError(10001, '名称与代码不能为空');
+    }
+    if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+      throw new ApiError(10004, '账户不存在');
     }
     if (!Number.isInteger(input.targetQty) || input.targetQty <= 0) {
       throw new ApiError(10001, '目标数量必须为正整数');
@@ -651,7 +679,7 @@ export class Ledger {
     };
     this.parents = [parent, ...this.parents];
     this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent });
-    this.record(actor, 'createParent', parent.parentId, input.name);
+    this.record(actor, 'createParent', parent.parentId, input.name, parent.acctId);
     return { ...parent, signalParams: { ...parent.signalParams } };
   }
 
@@ -689,12 +717,14 @@ export class Ledger {
       parent.progressPpm = 1_000_000;
     }
     this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent });
-    this.record(actor, `parent.${action}`, parentId, parent.name);
+    this.record(actor, `parent.${action}`, parentId, parent.name, parent.acctId);
     return { ...parent, signalParams: { ...parent.signalParams } };
   }
 
-  listInstances(): T0Instance[] {
-    return this.instances.map((item) => ({ ...item }));
+  listInstances(accountIds?: readonly string[]): T0Instance[] {
+    return this.instances
+      .filter((item) => !accountIds || accountIds.includes(item.acctId))
+      .map((item) => ({ ...item }));
   }
 
   getInstance(instanceId: string): T0Detail {
@@ -817,7 +847,7 @@ export class Ledger {
     };
     this.instances = [instance, ...this.instances];
     this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
-    this.record(actor, 'createInstance', instance.instanceId, input.code);
+    this.record(actor, 'createInstance', instance.instanceId, input.code, instance.acctId);
     return { ...instance };
   }
 
@@ -832,20 +862,24 @@ export class Ledger {
     instance.status = nextT0Status(instance.status, action);
     instance.updatedAt = Date.now();
     this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
-    this.record(actor, `t0.${action}`, instanceId, instance.code);
+    this.record(actor, `t0.${action}`, instanceId, instance.code, instance.acctId);
     return { ...instance };
   }
 
-  listAlerts(): RiskAlert[] {
-    return this.alerts.map((item) => ({ ...item }));
+  listAlerts(accountIds?: readonly string[]): RiskAlert[] {
+    return this.alerts
+      .filter((item) => !accountIds || (item.acctId !== undefined && accountIds.includes(item.acctId)))
+      .map((item) => ({ ...item }));
   }
 
   /** 记录一条审计。供推送层回写越权订阅这类不经过账本的安全事件。 */
-  audit(actor: string, action: string, target: string, detail: string): void {
-    this.record(actor, action, target, detail);
+  audit(actor: string, action: string, target: string, detail: string, acctId?: string): void {
+    this.record(actor, action, target, detail, acctId);
   }
 
-  listAudits(): AuditLog[] {
-    return this.audits.map((item) => ({ ...item }));
+  listAudits(accountIds?: readonly string[]): AuditLog[] {
+    return this.audits
+      .filter((item) => !accountIds || (item.acctId !== undefined && accountIds.includes(item.acctId)))
+      .map((item) => ({ ...item }));
   }
 }
