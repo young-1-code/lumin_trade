@@ -30,6 +30,17 @@ void test_place_and_duplicate()
     assert(service.PlaceOrder(nullptr, &request, &duplicate).ok());
     assert(duplicate.duplicate());
     assert(duplicate.command_id() == response.command_id());
+
+    // A manager restart must not reset command/order allocators into an
+    // existing repository row.  The gRPC adapter derives stable IDs from the
+    // scoped idempotency key, so a fresh core can accept a new request.
+    auto restarted_core = lumin::trade_manager::TradeManagerCore(repository);
+    lumin::trade_manager::TradeManagerGrpcService restarted_service(restarted_core);
+    request.set_request_id("req-2");
+    request.set_idempotency_key("idem-2");
+    lumin::trading::v1::TradeCommandAck restarted_response;
+    assert(restarted_service.PlaceOrder(nullptr, &request, &restarted_response).ok());
+    assert(restarted_response.command_id() != response.command_id());
 }
 
 void test_parent_and_action()

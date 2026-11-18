@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 
+#include "comm/codec/time.h"
 #include "comm/id_registry.h"
 
 namespace lumin::trade_manager {
@@ -129,7 +130,7 @@ int TradeManagerCore::submit_cancel(wire::TradeCancelCommand command, CommandAck
                       0,
                       TradeCommandKind::kCancel,
                       TradeRoute::kGateway,
-                      static_cast<int64_t>(command.command_id));
+                      lumin::codec::epoch_ns_now());
     TradeOrder order{};
     order.order_id = command.order_id;
     order.client_order_id = command.client_order_id;
@@ -175,7 +176,7 @@ int TradeManagerCore::submit_entity(wire::TradeEntityCommand command, CommandAck
                       command.control.entity_id,
                       TradeCommandKind::kEntity,
                       TradeRoute::kStrategy,
-                      static_cast<int64_t>(command.command_id));
+                      lumin::codec::epoch_ns_now());
     TradeOrder order{};
     order.order_id = command.control.entity_id;
     order.parent_id = command.control.entity_id;

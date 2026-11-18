@@ -147,7 +147,12 @@ OrderState order_state_from_report(uint8_t report_type, int64_t order_qty, int64
     switch (static_cast<wire::RptType>(report_type)) {
         case wire::RptType::kAck: return OrderState::kAcked;
         case wire::RptType::kFill:
-            return order_qty > 0 && filled_qty >= order_qty ? OrderState::kFilled : OrderState::kPartFilled;
+            // A fill report carries the incremental quantity.  The existing
+            // row's qty is the only reliable total; the UPSERT below upgrades
+            // to Filled when cumulative filled_qty reaches that total.
+            (void)order_qty;
+            (void)filled_qty;
+            return OrderState::kPartFilled;
         case wire::RptType::kCancelled:
         case wire::RptType::kCancelRejected: return OrderState::kCancelled;
         case wire::RptType::kRejected:
@@ -566,12 +571,16 @@ int MysqlTradeRepository::record_execution_report(const wire::ExecutionReport& r
     const uint64_t current_version = version_row == nullptr ? 0 : parse_u64(version_row[0]);
     if (version_result != nullptr) mysql_free_result(version_result);
     applied = version > current_version;
+    const bool cancel_rejected = report.rpt_type == static_cast<uint8_t>(wire::RptType::kCancelRejected);
+    const std::string state_projection = cancel_rejected
+                                             ? "state=state"
+                                             : "state=IF(version<VALUES(version),IF(VALUES(state)=3 AND qty>0 AND VALUES(filled_qty)>=qty,4,VALUES(state)),state)";
     const std::string order_sql = "INSERT INTO trade_order(order_id,parent_id,client_order_id,cl_ord_id,acct_id,prod_id,symbol,order_kind,state,biz,side,price_e4,qty,filled_qty,avg_fill_price_e4,version,created_ts_ns,updated_ts_ns) VALUES(" +
                                   sql_u64(order_id) + "," + sql_u64(report.parent_id) + "," + sql_nullable_u64(report.client_order_id) + "," + sql_u64(report.cl_ord_id) + "," +
                                   sql_u64(report.acct_id) + "," + sql_u64(report.prod_id) + "," + sql_quote(db, read_symbol(report.symbol, sizeof(report.symbol))) + "," +
                                   sql_u64(static_cast<uint8_t>(report.parent_id == 0 ? OrderKind::kOrdinary : OrderKind::kChild)) + "," + sql_u64(static_cast<uint8_t>(order_state_from_report(report.rpt_type, report.qty, report.filled_qty))) + "," +
                                   sql_u64(report.biz) + "," + sql_u64(report.side) + "," + sql_i64(report.price) + "," + sql_i64(report.qty) + "," + sql_i64(report.filled_qty) + "," +
-                                  sql_i64(report.avg_fill_price) + "," + sql_u64(version) + "," + sql_i64(report.ts_ns) + "," + sql_i64(report.ts_ns) + ") ON DUPLICATE KEY UPDATE state=IF(version<VALUES(version),IF(VALUES(state)=3 AND VALUES(filled_qty)>=qty,4,VALUES(state)),state),price_e4=IF(version<VALUES(version),VALUES(price_e4),price_e4),qty=IF(version<VALUES(version) AND (qty=0 OR VALUES(state)=2),VALUES(qty),qty),filled_qty=IF(version<VALUES(version),VALUES(filled_qty),filled_qty),avg_fill_price_e4=IF(version<VALUES(version),VALUES(avg_fill_price_e4),avg_fill_price_e4),version=GREATEST(version,VALUES(version)),updated_ts_ns=IF(version<VALUES(version),VALUES(updated_ts_ns),updated_ts_ns)";
+                                  sql_i64(report.avg_fill_price) + "," + sql_u64(version) + "," + sql_i64(report.ts_ns) + "," + sql_i64(report.ts_ns) + ") ON DUPLICATE KEY UPDATE " + state_projection + ",cl_ord_id=IF(version<VALUES(version) AND VALUES(cl_ord_id)<>0,VALUES(cl_ord_id),cl_ord_id),price_e4=IF(version<VALUES(version),VALUES(price_e4),price_e4),qty=IF(version<VALUES(version) AND (qty=0 OR VALUES(state)=2),VALUES(qty),qty),filled_qty=IF(version<VALUES(version),VALUES(filled_qty),filled_qty),avg_fill_price_e4=IF(version<VALUES(version),VALUES(avg_fill_price_e4),avg_fill_price_e4),version=GREATEST(version,VALUES(version)),updated_ts_ns=IF(version<VALUES(version),VALUES(updated_ts_ns),updated_ts_ns)";
     if (!exec_sql(db, order_sql)) {
         exec_sql(db, "ROLLBACK");
         return kTmErrRepository;

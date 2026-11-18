@@ -59,6 +59,12 @@ grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
     wire::TradeOrderCommand command{};
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    // Allocators are process-local, while the repository survives a restart.
+    // Derive externally visible IDs from the scoped idempotency key so a new
+    // manager instance cannot reuse command/order 1 and collide with MySQL.
+    command.command_id = hash_key("order-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.order_id = hash_key("order:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.client_order_id = command.order_id;
     command.acct_id = static_cast<uint32_t>(request->account_id());
     command.prod_id = request->product_id();
     std::strncpy(command.symbol, request->symbol().c_str(), sizeof(command.symbol) - 1);
@@ -88,6 +94,7 @@ grpc::Status TradeManagerGrpcService::CancelOrder(grpc::ServerContext* context,
     }
     std::lock_guard<std::mutex> lock(mutex_);
     wire::TradeCancelCommand command{};
+    command.command_id = hash_key("cancel-command:" + request->idempotency_key());
     command.order_id = request->order_id();
     command.client_order_id = request->client_order_id();
     command.cl_ord_id = request->cl_ord_id();
@@ -115,6 +122,9 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
     wire::TradeEntityCommand command{};
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.command_id = hash_key("parent-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.control.entity_id = hash_key("parent:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.control.ctrl_id = command.command_id;
     command.control.acct_id = static_cast<uint32_t>(request->account_id());
     command.control.prod_id = request->product_id();
     command.control.entity = 1;
@@ -148,6 +158,8 @@ grpc::Status TradeManagerGrpcService::ParentAction(grpc::ServerContext* context,
     wire::TradeEntityCommand command{};
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->parent_id()) + ":" + request->idempotency_key());
+    command.command_id = hash_key("parent-action:" + std::to_string(request->parent_id()) + ":" + request->idempotency_key());
+    command.control.ctrl_id = command.command_id;
     command.control.entity_id = request->parent_id();
     command.control.entity = 1;
     command.control.action = action_type(request->action());
