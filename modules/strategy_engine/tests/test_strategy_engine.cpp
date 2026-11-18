@@ -325,6 +325,19 @@ void test_strategy_snapshot_round_trip()
     assert(decoded.outbox.size() == 1 && decoded.outbox[0].kind == static_cast<uint8_t>(OutputKind::ChildOrder));
     assert(decoded.outbox[0].payload.size() == sizeof(lumin::wire::ChildOrderMsg));
 
+    // A v1 snapshot predates the outbox field. It must remain readable during
+    // a rolling upgrade and will be rewritten as v2 on the next commit.
+    auto legacy_source = snapshot;
+    legacy_source.outbox.clear();
+    std::string legacy = encode_strategy_snapshot(legacy_source);
+    legacy[4] = 1;
+    legacy[5] = legacy[6] = legacy[7] = 0;
+    legacy.resize(legacy.size() - sizeof(uint32_t));
+    StrategySnapshot legacy_decoded;
+    assert(decode_strategy_snapshot(legacy, legacy_decoded));
+    assert(legacy_decoded.version == StrategySnapshot::kLegacyVersion);
+    assert(legacy_decoded.outbox.empty());
+
     MemoryStrategyStateStore store;
     assert(store.commit(snapshot));
     StrategySnapshot restored;

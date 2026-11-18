@@ -16,6 +16,7 @@ namespace lumin::strategy {
 // projections only; recovery needs the configuration, pending child orders
 // and report de-duplication set as well.
 struct StrategySnapshot {
+    static constexpr uint32_t kLegacyVersion = 1;
     static constexpr uint32_t kVersion = 2;
 
     uint32_t version{kVersion};

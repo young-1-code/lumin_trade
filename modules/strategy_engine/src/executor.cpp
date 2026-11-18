@@ -351,7 +351,8 @@ public:
 
     bool restore(const StrategySnapshot& snapshot) override
     {
-        if (snapshot.version != StrategySnapshot::kVersion || snapshot.config.parent_id != config_.parent_id ||
+        if ((snapshot.version != StrategySnapshot::kLegacyVersion && snapshot.version != StrategySnapshot::kVersion) ||
+            snapshot.config.parent_id != config_.parent_id ||
             snapshot.config.algo != config_.algo || snapshot.next_client_order_seq == 0 ||
             snapshot.next_client_order_id == 0 || snapshot.filled_qty < 0 ||
             snapshot.filled_qty > snapshot.config.total_qty ||

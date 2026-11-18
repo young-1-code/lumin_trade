@@ -173,7 +173,8 @@ bool valid_output(const StrategySnapshot::PendingOutput& output)
 
 bool valid_snapshot_header(const StrategySnapshot& snapshot)
 {
-    return snapshot.version == StrategySnapshot::kVersion && snapshot.config.parent_id != 0 &&
+    return (snapshot.version == StrategySnapshot::kLegacyVersion || snapshot.version == StrategySnapshot::kVersion) &&
+           snapshot.config.parent_id != 0 &&
            (snapshot.config.algo == AlgoKind::Twap || snapshot.config.algo == AlgoKind::Pov) &&
            snapshot.next_client_order_seq != 0 && snapshot.next_client_order_id != 0 &&
            snapshot.filled_qty >= 0 &&
@@ -250,7 +251,8 @@ bool decode_strategy_snapshot(std::string_view encoded, StrategySnapshot& snapsh
     uint8_t flags[4]{};
     uint32_t count = 0;
     uint8_t pov_has_volume = 0;
-    if (!reader.u32(magic) || magic != kMagic || !reader.u32(version) || version != StrategySnapshot::kVersion ||
+    if (!reader.u32(magic) || magic != kMagic || !reader.u32(version) ||
+        (version != StrategySnapshot::kLegacyVersion && version != StrategySnapshot::kVersion) ||
         !decode_config(reader, decoded.config) || !reader.u8(status) || !valid_status(status) ||
         !decode_market(reader, decoded.market) ||
         !reader.u8(flags[0]) || !reader.u8(flags[1]) || !reader.u8(flags[2]) || !reader.u8(flags[3]) ||
