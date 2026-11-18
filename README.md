@@ -116,7 +116,7 @@ lumin_trade/
 | 管理后台服务 | `modules/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
 | 自动化运维监控 Agent | `modules/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
-尚未在本仓库实现：完整对账/结算/绩效任务、RESYNC 实体重放和真实 LDP/CTP 适配器、Redis 主从状态镜像。trade-manager 已提供可选 MySQL repository 和订单/成交历史查询；没有 mysqlclient 的开发机构建仍可使用 memory 模式，但生产配置必须使用 `storage_mode=mysql`。`admin-backend` 管理域已经支持从 `config/env.toml` 读取 MySQL 并持久化管理数据；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel；交易 BFF 的普通单和母单写路径已迁移到 trade-manager gRPC。真实柜台桥接仍待接入。
+尚未在本仓库实现：完整柜台导入 worker、RESYNC 实体重放和真实 LDP/CTP 适配器、Redis 主从状态镜像。trade-manager 已提供可选 MySQL repository、订单/成交历史查询，以及可在 worker 中调用的对账/日终结算/基础绩效 MVP；没有 mysqlclient 的开发机构建仍可使用 memory 模式，但生产配置必须使用 `storage_mode=mysql`。`admin-backend` 管理域已经支持从 `config/env.toml` 读取 MySQL 并持久化管理数据；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel；交易 BFF 的普通单和母单写路径已迁移到 trade-manager gRPC。真实柜台桥接仍待接入。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `docs/specs/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 

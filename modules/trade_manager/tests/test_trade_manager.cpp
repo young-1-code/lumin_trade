@@ -1,4 +1,5 @@
 #include "lumin/trade_manager/ipc.h"
+#include "lumin/trade_manager/jobs.h"
 
 #include <cassert>
 #include <cstring>
@@ -296,6 +297,84 @@ void test_history_queries()
     assert(restored.boot_id == 11 && restored.last_seq == 99 && restored.holes == 3);
 }
 
+void test_lifecycle_jobs()
+{
+    auto repository = std::make_shared<MemoryTradeRepository>();
+    TradeProjector projector(repository);
+    lumin::wire::ChildOrderMsg child{};
+    child.parent_id = 0;
+    child.client_order_id = 901;
+    child.acct_id = 7;
+    child.prod_id = 1;
+    child.side = static_cast<uint8_t>(lumin::wire::Side::kBuy);
+    std::strncpy(child.symbol, "600519", sizeof(child.symbol) - 1);
+    child.qty = 100;
+    child.price = 1'000'000;
+    child.signal_ts_ns = 100;
+    bool applied = false;
+    assert(projector.apply_child_order(child, 8001, applied) == 0 && applied);
+
+    lumin::wire::ExecutionReport first{};
+    first.client_order_id = child.client_order_id;
+    first.cl_ord_id = child.client_order_id;
+    first.acct_id = child.acct_id;
+    first.prod_id = child.prod_id;
+    first.side = child.side;
+    std::strncpy(first.symbol, child.symbol, sizeof(first.symbol) - 1);
+    first.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    first.report_seq = 1;
+    first.fill_no = 9101;
+    first.price = 1'000'000;
+    first.qty = 40;
+    first.filled_qty = 40;
+    first.avg_fill_price = first.price;
+    first.ts_ns = 101;
+    assert(projector.apply_execution_report(first, 8002, applied) == 0 && applied);
+    auto second = first;
+    second.report_seq = 2;
+    second.fill_no = 9102;
+    second.price = 1'100'000;
+    second.qty = 60;
+    second.filled_qty = 100;
+    second.avg_fill_price = 1'060'000;
+    second.ts_ns = 102;
+    assert(projector.apply_execution_report(second, 8003, applied) == 0 && applied);
+
+    lumin::trade_manager::TradeLifecycleJobs jobs(repository);
+    lumin::trade_manager::SettlementInput input;
+    input.account_id = 7;
+    input.trading_day = "2026-11-18";
+    input.opening_cash_e4 = 100'000'000;
+    input.mark_price_e4["600519"] = 1'100'000;
+    lumin::trade_manager::AccountSnapshot settled;
+    assert(jobs.settle(input, settled) == 0);
+    assert(settled.cash_e4 == -6'000'000);
+    assert(settled.positions.at("600519") == 100);
+    assert(settled.position_value_e4 == 110'000'000);
+    assert(settled.total_asset_e4 == 104'000'000);
+
+    lumin::trade_manager::PerformanceInput performance_input;
+    performance_input.settlement = input;
+    performance_input.opening_asset_e4 = 100'000'000;
+    lumin::trade_manager::PerformanceSnapshot performance;
+    assert(jobs.performance(performance_input, performance) == 0);
+    assert(performance.realized_pnl_e4 == 0);
+    assert(performance.unrealized_pnl_e4 == 4'000'000);
+    assert(performance.net_pnl_e4 == 4'000'000);
+    assert(performance.return_ppm == 40'000);
+
+    std::vector<lumin::trade_manager::BrokerOrderFact> broker_orders{{901, lumin::trade_manager::OrderState::kFilled, 100, 100, 1'060'000}};
+    std::vector<lumin::trade_manager::BrokerFillFact> broker_fills{{9101, 901, 7, "600519", child.side, 1'000'000, 40, 0},
+                                                                    {9102, 901, 7, "600519", child.side, 1'100'000, 60, 0}};
+    lumin::trade_manager::ReconciliationBatch batch;
+    assert(jobs.reconcile(input, broker_orders, broker_fills, 70001, batch) == 0);
+    assert(batch.matched && batch.items.empty());
+    broker_orders.front().filled_qty = 90;
+    assert(jobs.reconcile(input, broker_orders, broker_fills, 70002, batch) == 0);
+    assert(!batch.matched && batch.items.size() == 1);
+    assert(batch.items.front().kind == lumin::trade_manager::ReconciliationItemKind::kOrderMismatch);
+}
+
 }  // namespace
 
 int main()
@@ -306,5 +385,6 @@ int main()
     test_entity_action_reuses_parent();
     test_parent_id_does_not_desynchronize_order_ids();
     test_history_queries();
+    test_lifecycle_jobs();
     return 0;
 }

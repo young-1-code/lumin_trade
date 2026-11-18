@@ -23,6 +23,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log
 
 add_library(lumin_trade_manager_core STATIC
     src/manager.cpp
+    src/jobs.cpp
     src/memory_repository.cpp
     src/mysql_repository.cpp
     src/projector.cpp
@@ -58,6 +59,7 @@ target_compile_options(lumin-trade-manager PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(lumin-trade-manager PRIVATE lumin::tomlplusplus flux)
 
 option(LUMIN_TRADE_MANAGER_BUILD_TESTS "Build trade-manager tests" ON)
+option(LUMIN_TRADE_MANAGER_BUILD_MYSQL_TESTS "Build the opt-in real MySQL integration test" OFF)
 if(LUMIN_TRADE_MANAGER_BUILD_TESTS)
     enable_testing()
 endif()
@@ -118,5 +120,21 @@ if(LUMIN_TRADE_MANAGER_BUILD_TESTS)
     target_compile_options(test_trade_manager PRIVATE -Wall -Wextra -Wpedantic)
     add_test(NAME test_trade_manager COMMAND test_trade_manager)
 
+    add_executable(test_trade_manager_jobs tests/test_trade_manager_jobs.cpp)
+    target_link_libraries(test_trade_manager_jobs PRIVATE lumin::trade_manager)
+    target_compile_options(test_trade_manager_jobs PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME test_trade_manager_jobs COMMAND test_trade_manager_jobs)
+
     add_test(NAME trade_manager_self_check COMMAND lumin-trade-manager --self-check)
+endif()
+
+if(LUMIN_TRADE_MANAGER_BUILD_MYSQL_TESTS AND LUMIN_TRADE_MANAGER_MYSQL_INCLUDE_DIR AND
+   LUMIN_TRADE_MANAGER_MYSQL_LIBRARY)
+    add_executable(test_trade_manager_mysql tests/test_trade_manager_mysql.cpp)
+    target_link_libraries(test_trade_manager_mysql PRIVATE lumin::trade_manager)
+    target_compile_options(test_trade_manager_mysql PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME test_trade_manager_mysql COMMAND test_trade_manager_mysql)
+    set_tests_properties(test_trade_manager_mysql PROPERTIES SKIP_RETURN_CODE 77)
+elseif(LUMIN_TRADE_MANAGER_BUILD_MYSQL_TESTS)
+    message(WARNING "LUMIN_TRADE_MANAGER_BUILD_MYSQL_TESTS requested but mysqlclient was not found")
 endif()

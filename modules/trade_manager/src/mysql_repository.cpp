@@ -62,6 +62,15 @@ int MysqlTradeRepository::list_fills(uint64_t, uint64_t, uint32_t, std::vector<T
 {
     return kTmErrUnsupported;
 }
+int MysqlTradeRepository::list_fills_range(uint64_t,
+                                           uint64_t,
+                                           int64_t,
+                                           int64_t,
+                                           uint32_t,
+                                           std::vector<TradeFill>&) const
+{
+    return kTmErrUnsupported;
+}
 int MysqlTradeRepository::load_checkpoint(const std::string&, uint32_t, StreamCheckpoint&) const
 {
     return kTmErrUnsupported;
@@ -338,8 +347,8 @@ int MysqlTradeRepository::persist_command(const TradeCommand& command,
         sql_i64(order.avg_fill_price) + "," + sql_u64(order.version) + "," + sql_i64(order.created_ts_ns) + "," +
         sql_i64(order.updated_ts_ns) + ") ON DUPLICATE KEY UPDATE order_id=order_id";
     const std::string outbox_sql =
-        "INSERT INTO trade_command_outbox(outbox_id,command_id,order_id,route,msg_type,payload,state,attempts,last_error,next_attempt_ts_ns) VALUES(NULL," +
-        sql_u64(command.command_id) + "," + sql_u64(order.order_id) + "," +
+        "INSERT INTO trade_command_outbox(outbox_id,command_id,order_id,request_id,route,msg_type,payload,state,attempts,last_error,next_attempt_ts_ns) VALUES(NULL," +
+        sql_u64(command.command_id) + "," + sql_u64(order.order_id) + "," + sql_u64(command.request_id) + "," +
         sql_u64(static_cast<uint8_t>(outbox.route)) + "," + sql_u64(outbox.msg_type) + "," +
         sql_hex(outbox.payload.data(), outbox.payload_size) + "," + sql_u64(static_cast<uint8_t>(OutboxState::kPending)) + ",0,0," +
         sql_i64(outbox.next_attempt_ts_ns) + ")";
@@ -754,10 +763,25 @@ int MysqlTradeRepository::list_fills(uint64_t account_id,
                                       uint32_t limit,
                                       std::vector<TradeFill>& fills) const
 {
+    return list_fills_range(account_id, order_id, 0, 0, limit, fills);
+}
+
+int MysqlTradeRepository::list_fills_range(uint64_t account_id,
+                                           uint64_t order_id,
+                                           int64_t from_ts_ns,
+                                           int64_t to_ts_ns,
+                                           uint32_t limit,
+                                           std::vector<TradeFill>& fills) const
+{
+    if ((from_ts_ns != 0 && to_ts_ns != 0 && from_ts_ns >= to_ts_ns) || from_ts_ns < 0 || to_ts_ns < 0) {
+        return kTmErrInvalidArgument;
+    }
     std::lock_guard<std::mutex> lock(impl_->mutex);
     std::string sql = "SELECT fill_id,event_id,order_id,cl_ord_id,fill_no,acct_id,prod_id,symbol,side,price_e4,qty,fee_e4,ts_ns FROM trade_fill WHERE 1=1";
     if (account_id != 0) sql += " AND acct_id=" + sql_u64(account_id);
     if (order_id != 0) sql += " AND order_id=" + sql_u64(order_id);
+    if (from_ts_ns != 0) sql += " AND ts_ns>=" + sql_i64(from_ts_ns);
+    if (to_ts_ns != 0) sql += " AND ts_ns<" + sql_i64(to_ts_ns);
     sql += " ORDER BY ts_ns,fill_id LIMIT " + sql_u64(bounded_limit(limit));
     if (mysql_query(impl_->db, sql.c_str()) != 0) return kTmErrRepository;
     MYSQL_RES* result = mysql_store_result(impl_->db);

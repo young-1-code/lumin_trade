@@ -61,6 +61,12 @@ public:
                    uint64_t order_id,
                    uint32_t limit,
                    std::vector<TradeFill>& fills) const override;
+    int list_fills_range(uint64_t account_id,
+                         uint64_t order_id,
+                         int64_t from_ts_ns,
+                         int64_t to_ts_ns,
+                         uint32_t limit,
+                         std::vector<TradeFill>& fills) const override;
     int load_checkpoint(const std::string& stream_name,
                         uint32_t source_id,
                         StreamCheckpoint& checkpoint) const override;

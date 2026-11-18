@@ -13,6 +13,8 @@
 
 当前第一阶段已提供可独立构建的核心实现：内存 repository、可选 MySQL repository、command/outbox 幂等、订单/成交/预占投影、历史订单/成交查询、Shared byte_channel/SPSC 接线、gRPC 服务适配器和 MySQL migration。没有 mysqlclient 的开发机仍可使用 memory 模式；生产配置使用 `storage_mode=mysql` 时不会静默回退。
 
+阶段四的盘后任务 MVP 位于 `include/lumin/trade_manager/jobs.h`：`TradeLifecycleJobs` 提供系统与柜台订单/成交对账、日终资金/持仓快照和平均成本口径绩效计算。任务只读历史事实，不进入下单热路径；对应的 `reconciliation_*`、`*_snapshot_eod` 和 `performance_daily` 表已加入 migration，后续 worker 可将返回结果幂等写入这些事实表。
+
 构建和测试：
 
 ~~~bash

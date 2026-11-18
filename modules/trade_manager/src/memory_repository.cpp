@@ -403,6 +403,19 @@ int MemoryTradeRepository::list_fills(uint64_t account_id,
                                        uint32_t limit,
                                        std::vector<TradeFill>& fills) const
 {
+    return list_fills_range(account_id, order_id, 0, 0, limit, fills);
+}
+
+int MemoryTradeRepository::list_fills_range(uint64_t account_id,
+                                            uint64_t order_id,
+                                            int64_t from_ts_ns,
+                                            int64_t to_ts_ns,
+                                            uint32_t limit,
+                                            std::vector<TradeFill>& fills) const
+{
+    if ((from_ts_ns != 0 && to_ts_ns != 0 && from_ts_ns >= to_ts_ns) || from_ts_ns < 0 || to_ts_ns < 0) {
+        return kTmErrInvalidArgument;
+    }
     std::lock_guard<std::mutex> lock(impl_->mutex);
     fills.clear();
     const size_t max_rows = limit == 0 ? 100 : std::min<size_t>(limit, 1000);
@@ -410,6 +423,8 @@ int MemoryTradeRepository::list_fills(uint64_t account_id,
         const TradeFill& fill = item.second;
         if (account_id != 0 && fill.acct_id != account_id) continue;
         if (order_id != 0 && fill.order_id != order_id) continue;
+        if (from_ts_ns != 0 && fill.ts_ns < from_ts_ns) continue;
+        if (to_ts_ns != 0 && fill.ts_ns >= to_ts_ns) continue;
         fills.push_back(fill);
         if (fills.size() >= max_rows) break;
     }

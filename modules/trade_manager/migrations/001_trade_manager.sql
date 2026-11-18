@@ -129,3 +129,75 @@ CREATE TABLE IF NOT EXISTS trade_manager_checkpoint (
     updated_ts_ns BIGINT NOT NULL,
     PRIMARY KEY (stream_name, source_id)
 ) ENGINE=InnoDB;
+
+-- 盘后任务事实。任务按 batch/version 幂等写入，修正通过新版本追加，不能覆盖历史。
+CREATE TABLE IF NOT EXISTS reconciliation_batch (
+    batch_id BIGINT UNSIGNED NOT NULL,
+    acct_id INT UNSIGNED NOT NULL,
+    trading_day DATE NOT NULL,
+    status TINYINT UNSIGNED NOT NULL,
+    item_count INT UNSIGNED NOT NULL DEFAULT 0,
+    created_ts_ns BIGINT NOT NULL,
+    completed_ts_ns BIGINT NULL,
+    PRIMARY KEY (batch_id),
+    UNIQUE KEY uk_reconciliation_account_day (acct_id, trading_day, batch_id),
+    KEY ix_reconciliation_day (trading_day, status)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS reconciliation_item (
+    item_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    batch_id BIGINT UNSIGNED NOT NULL,
+    item_kind TINYINT UNSIGNED NOT NULL,
+    object_key BIGINT UNSIGNED NOT NULL,
+    expected_value BIGINT NOT NULL DEFAULT 0,
+    actual_value BIGINT NOT NULL DEFAULT 0,
+    detail VARCHAR(255) NOT NULL,
+    resolution TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    resolved_by VARCHAR(64) NULL,
+    resolved_ts_ns BIGINT NULL,
+    PRIMARY KEY (item_id),
+    UNIQUE KEY uk_reconciliation_item (batch_id, item_kind, object_key),
+    KEY ix_reconciliation_item_status (batch_id, resolution),
+    CONSTRAINT fk_reconciliation_item_batch FOREIGN KEY (batch_id) REFERENCES reconciliation_batch (batch_id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS account_snapshot_eod (
+    acct_id INT UNSIGNED NOT NULL,
+    trading_day DATE NOT NULL,
+    version BIGINT UNSIGNED NOT NULL,
+    cash_e4 BIGINT NOT NULL,
+    position_value_e4 BIGINT NOT NULL,
+    total_asset_e4 BIGINT NOT NULL,
+    turnover_e4 BIGINT NOT NULL DEFAULT 0,
+    fee_e4 BIGINT NOT NULL DEFAULT 0,
+    created_ts_ns BIGINT NOT NULL,
+    PRIMARY KEY (acct_id, trading_day, version),
+    KEY ix_account_snapshot_latest (acct_id, trading_day, version)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS position_snapshot_eod (
+    acct_id INT UNSIGNED NOT NULL,
+    trading_day DATE NOT NULL,
+    version BIGINT UNSIGNED NOT NULL,
+    symbol VARCHAR(32) NOT NULL,
+    quantity BIGINT NOT NULL,
+    mark_price_e4 BIGINT NOT NULL DEFAULT 0,
+    market_value_e4 BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (acct_id, trading_day, version, symbol),
+    CONSTRAINT fk_position_snapshot_account FOREIGN KEY (acct_id, trading_day, version)
+        REFERENCES account_snapshot_eod (acct_id, trading_day, version)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS performance_daily (
+    acct_id INT UNSIGNED NOT NULL,
+    trading_day DATE NOT NULL,
+    version BIGINT UNSIGNED NOT NULL,
+    realized_pnl_e4 BIGINT NOT NULL DEFAULT 0,
+    unrealized_pnl_e4 BIGINT NOT NULL DEFAULT 0,
+    net_pnl_e4 BIGINT NOT NULL DEFAULT 0,
+    return_ppm BIGINT NOT NULL DEFAULT 0,
+    fee_e4 BIGINT NOT NULL DEFAULT 0,
+    created_ts_ns BIGINT NOT NULL,
+    PRIMARY KEY (acct_id, trading_day, version),
+    KEY ix_performance_daily_day (trading_day, acct_id, version)
+) ENGINE=InnoDB;

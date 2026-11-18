@@ -77,6 +77,14 @@ public:
                            uint64_t order_id,
                            uint32_t limit,
                            std::vector<TradeFill>& fills) const = 0;
+    // 按成交时间窗口读取事实。from/to 都为 0 时等价于不限制时间；只有一端为 0
+    // 时表示单边开区间。盘后任务应优先使用该接口，避免把多个交易日混入结果。
+    virtual int list_fills_range(uint64_t account_id,
+                                 uint64_t order_id,
+                                 int64_t from_ts_ns,
+                                 int64_t to_ts_ns,
+                                 uint32_t limit,
+                                 std::vector<TradeFill>& fills) const = 0;
     virtual int load_checkpoint(const std::string& stream_name,
                                 uint32_t source_id,
                                 StreamCheckpoint& checkpoint) const = 0;
@@ -128,6 +136,12 @@ public:
                    uint64_t order_id,
                    uint32_t limit,
                    std::vector<TradeFill>& fills) const override;
+    int list_fills_range(uint64_t account_id,
+                         uint64_t order_id,
+                         int64_t from_ts_ns,
+                         int64_t to_ts_ns,
+                         uint32_t limit,
+                         std::vector<TradeFill>& fills) const override;
     int load_checkpoint(const std::string& stream_name,
                         uint32_t source_id,
                         StreamCheckpoint& checkpoint) const override;
