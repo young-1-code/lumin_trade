@@ -82,8 +82,9 @@ await new Promise((resolvePromise, reject) => {
   socket.once('open', resolvePromise);
   socket.once('error', reject);
 });
+const subscribed = waitForSocket(socket, (message) => message.op === 'subscribed' && message.topic === `parent:${parent.parentId}`);
 socket.send(JSON.stringify({ op: 'subscribe', topic: `parent:${parent.parentId}` }));
-await waitForSocket(socket, (message) => message.op === 'subscribed' && message.topic === `parent:${parent.parentId}`);
+await subscribed;
 
 await request(`/api/v1/parent-orders/${parent.parentId}/actions`, {
   method: 'POST',
