@@ -36,6 +36,7 @@ void handle_signal(int) {
 }
 
 bool load_runtime_config(const std::string& path, bool& shared, std::string& topic_suffix,
+                         bool& memory_state, std::string& env_file,
                          lumin::gw::Timing& timing, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
@@ -47,6 +48,8 @@ bool load_runtime_config(const std::string& path, bool& shared, std::string& top
     }
     shared = mode == "shared";
     topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    memory_state = lumin::config::boolean_value(*document, "memory_state", true);
+    env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
     if (const auto* table = lumin::config::table_value(*document, "timing")) {
         timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
         timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", timing.silence_ms);
@@ -303,9 +306,11 @@ int main(int argc, char** argv) {
     }
     bool shared = false;
     std::string topic_suffix;
+    bool memory_state = true;
+    std::string env_file;
     lumin::gw::Timing timing;
     std::string config_error;
-    if (!load_runtime_config(config_file, shared, topic_suffix, timing, config_error)) {
+    if (!load_runtime_config(config_file, shared, topic_suffix, memory_state, env_file, timing, config_error)) {
         FLUX_ERROR(flux::get("strategy-engine"), "invalid config {}: {}", config_file, config_error);
         flux::shutdown();
         return 2;
@@ -340,13 +345,20 @@ int main(int argc, char** argv) {
     std::unique_ptr<lumin::redis::HiredisClient> redis_client;
     std::unique_ptr<lumin::redis::RedisCache> redis_cache;
     const char* env_override = std::getenv("LUMIN_ENV_FILE");
-    const std::string env_file = env_override != nullptr && *env_override != '\0'
-                                     ? std::string(env_override)
-                                     : "config/env.toml";
-    if (std::ifstream env_probe(env_file); env_probe.good()) {
-        const auto env = lumin::config::load_env(env_file);
+    const std::string redis_env_file = env_override != nullptr && *env_override != '\0'
+                                           ? std::string(env_override)
+                                           : env_file;
+    if (!memory_state) {
+        std::ifstream env_probe(redis_env_file);
+        if (!env_probe.good()) {
+            FLUX_ERROR(flux::get("strategy-engine"), "Redis state requested but env file is unavailable: {}",
+                       redis_env_file);
+            flux::shutdown();
+            return 2;
+        }
+        const auto env = lumin::config::load_env(redis_env_file);
         if (!env) {
-            FLUX_ERROR(flux::get("strategy-engine"), "invalid Redis env config: {}", env_file);
+            FLUX_ERROR(flux::get("strategy-engine"), "invalid Redis env config: {}", redis_env_file);
             flux::shutdown();
             return 2;
         }
@@ -367,9 +379,12 @@ int main(int argc, char** argv) {
                   env->redis.host, env->redis.port);
     }
 #else
-    if (std::getenv("LUMIN_ENV_FILE") != nullptr || std::ifstream("config/env.toml").good()) {
-        FLUX_INFO(flux::get("strategy-engine"), "hiredis unavailable; using memory strategy snapshots");
+    if (!memory_state) {
+        FLUX_ERROR(flux::get("strategy-engine"), "strategy Redis state requested but hiredis is unavailable");
+        flux::shutdown();
+        return 2;
     }
+    FLUX_INFO(flux::get("strategy-engine"), "using memory strategy snapshots");
 #endif
 
     lumin::strategy::StrategyProcess process(std::move(transport), std::move(state_store));
