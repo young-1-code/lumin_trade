@@ -83,6 +83,11 @@ int main()
     if (repository->mark_outbox_dispatched(outbox.outbox_id, command.ts_ns + 3) != 0) {
         return fail("mark outbox dispatched");
     }
+    CommandAck dispatched_ack{};
+    if (!repository->get_command_ack(command.command_id, dispatched_ack) ||
+        dispatched_ack.state != CommandState::kDispatched) {
+        return fail("command state after outbox dispatch");
+    }
 
     TradeProjector projector(repository);
     wire::ExecutionReport report{};

@@ -302,6 +302,27 @@ int MysqlTradeRepository::persist_command(const TradeCommand& command,
         return kTmErrInvalidArgument;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     MYSQL* db = impl_->db;
+    const auto load_ack = [&](uint64_t command_id, CommandAck& target) {
+        const std::string sql = "SELECT command_id,order_id,parent_id,request_id,idempotency_hash,state,created_ts_ns FROM trade_command WHERE command_id=" +
+                                sql_u64(command_id);
+        if (mysql_query(db, sql.c_str()) != 0) return false;
+        MYSQL_RES* result = mysql_store_result(db);
+        MYSQL_ROW row = result == nullptr ? nullptr : mysql_fetch_row(result);
+        if (row == nullptr) {
+            if (result != nullptr) mysql_free_result(result);
+            return false;
+        }
+        target = {};
+        target.command_id = parse_u64(row[0]);
+        target.order_id = parse_u64(row[1]);
+        target.parent_id = parse_u64(row[2]);
+        target.request_id = parse_u64(row[3]);
+        target.idempotency_hash = parse_u64(row[4]);
+        target.state = static_cast<CommandState>(parse_u32(row[5]));
+        target.accepted_ts_ns = parse_i64(row[6]);
+        mysql_free_result(result);
+        return true;
+    };
     const std::string duplicate_sql =
         "SELECT command_id,order_id,parent_id,request_id,idempotency_hash,state,created_ts_ns "
         "FROM trade_command WHERE command_id=" + sql_u64(command.command_id) +
@@ -352,10 +373,45 @@ int MysqlTradeRepository::persist_command(const TradeCommand& command,
         sql_u64(static_cast<uint8_t>(outbox.route)) + "," + sql_u64(outbox.msg_type) + "," +
         sql_hex(outbox.payload.data(), outbox.payload_size) + "," + sql_u64(static_cast<uint8_t>(OutboxState::kPending)) + ",0,0," +
         sql_i64(outbox.next_attempt_ts_ns) + ")";
-    if (!exec_sql(db, command_sql) || !exec_sql(db, order_sql) || !exec_sql(db, outbox_sql)) {
+    if (!exec_sql(db, command_sql)) {
         const unsigned int code = mysql_errno(db);
         exec_sql(db, "ROLLBACK");
-        return code == 1062 ? kTmErrDuplicate : kTmErrRepository;
+        if (code == 1062) {
+            // Another API thread may have won the idempotency race after the
+            // preflight SELECT. Re-read its committed ACK so callers never
+            // receive a duplicate response with zero IDs.
+            if (load_ack(command.command_id, ack) ||
+                (command.idempotency_hash != 0 &&
+                 mysql_query(db, ("SELECT command_id FROM trade_command WHERE idempotency_hash=" +
+                                 sql_u64(command.idempotency_hash) + " LIMIT 1")
+                                    .c_str()) == 0)) {
+                if (ack.command_id != 0) {
+                    ack.duplicate = 1;
+                    if (existing_ack != nullptr) *existing_ack = ack;
+                    return kTmErrDuplicate;
+                }
+                MYSQL_RES* result = mysql_store_result(db);
+                MYSQL_ROW row = result == nullptr ? nullptr : mysql_fetch_row(result);
+                const uint64_t existing_command_id = row == nullptr ? 0 : parse_u64(row[0]);
+                if (result != nullptr) mysql_free_result(result);
+                if (existing_command_id != 0 && load_ack(existing_command_id, ack)) {
+                    ack.duplicate = 1;
+                    if (existing_ack != nullptr) *existing_ack = ack;
+                    return kTmErrDuplicate;
+                }
+            }
+            return kTmErrConflict;
+        }
+        return kTmErrRepository;
+    }
+    if (!exec_sql(db, order_sql)) {
+        const unsigned int code = mysql_errno(db);
+        exec_sql(db, "ROLLBACK");
+        return code == 1062 ? kTmErrConflict : kTmErrRepository;
+    }
+    if (!exec_sql(db, outbox_sql)) {
+        exec_sql(db, "ROLLBACK");
+        return kTmErrRepository;
     }
     if (!exec_sql(db, "COMMIT")) {
         exec_sql(db, "ROLLBACK");
@@ -421,28 +477,48 @@ int MysqlTradeRepository::claim_outbox(int64_t now_ns, OutboxRecord& outbox)
 int MysqlTradeRepository::mark_outbox_dispatched(uint64_t outbox_id, int64_t now_ns)
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (!exec_sql(impl_->db, "START TRANSACTION")) return kTmErrRepository;
     const std::string sql = "UPDATE trade_command_outbox SET state=3,dispatched_ts_ns=" + sql_i64(now_ns) +
                             " WHERE outbox_id=" + sql_u64(outbox_id) + " AND state=2";
-    if (!exec_sql(impl_->db, sql)) return kTmErrRepository;
-    if (mysql_affected_rows(impl_->db) == 0) return kTmErrConflict;
-    return exec_sql(impl_->db, "UPDATE trade_command SET state=3 WHERE command_id=(SELECT command_id FROM trade_command_outbox WHERE outbox_id=" +
-                                 sql_u64(outbox_id) + ")")
-               ? 0
-               : kTmErrRepository;
+    if (!exec_sql(impl_->db, sql)) {
+        exec_sql(impl_->db, "ROLLBACK");
+        return kTmErrRepository;
+    }
+    if (mysql_affected_rows(impl_->db) == 0) {
+        exec_sql(impl_->db, "ROLLBACK");
+        return kTmErrConflict;
+    }
+    const std::string command_sql = "UPDATE trade_command SET state=3 WHERE command_id=(SELECT command_id FROM trade_command_outbox WHERE outbox_id=" +
+                                    sql_u64(outbox_id) + ")";
+    if (!exec_sql(impl_->db, command_sql) || !exec_sql(impl_->db, "COMMIT")) {
+        exec_sql(impl_->db, "ROLLBACK");
+        return kTmErrRepository;
+    }
+    return 0;
 }
 
 int MysqlTradeRepository::mark_outbox_retry(uint64_t outbox_id, int error_code, int64_t next_attempt_ns)
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (!exec_sql(impl_->db, "START TRANSACTION")) return kTmErrRepository;
     const std::string sql = "UPDATE trade_command_outbox SET state=4,last_error=" + sql_i64(error_code) +
                             ",next_attempt_ts_ns=" + sql_i64(next_attempt_ns) + " WHERE outbox_id=" + sql_u64(outbox_id) +
                             " AND state=2";
-    if (!exec_sql(impl_->db, sql)) return kTmErrRepository;
-    if (mysql_affected_rows(impl_->db) == 0) return kTmErrConflict;
-    return exec_sql(impl_->db, "UPDATE trade_command SET state=2 WHERE command_id=(SELECT command_id FROM trade_command_outbox WHERE outbox_id=" +
-                                 sql_u64(outbox_id) + ")")
-               ? 0
-               : kTmErrRepository;
+    if (!exec_sql(impl_->db, sql)) {
+        exec_sql(impl_->db, "ROLLBACK");
+        return kTmErrRepository;
+    }
+    if (mysql_affected_rows(impl_->db) == 0) {
+        exec_sql(impl_->db, "ROLLBACK");
+        return kTmErrConflict;
+    }
+    const std::string command_sql = "UPDATE trade_command SET state=2 WHERE command_id=(SELECT command_id FROM trade_command_outbox WHERE outbox_id=" +
+                                    sql_u64(outbox_id) + ")";
+    if (!exec_sql(impl_->db, command_sql) || !exec_sql(impl_->db, "COMMIT")) {
+        exec_sql(impl_->db, "ROLLBACK");
+        return kTmErrRepository;
+    }
+    return 0;
 }
 
 int MysqlTradeRepository::append_order_event(const TradeOrderEvent& event, bool& applied_to_current)

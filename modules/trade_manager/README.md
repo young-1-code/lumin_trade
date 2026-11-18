@@ -24,6 +24,23 @@ ctest --test-dir /tmp/lumin_trade_manager_build --output-on-failure
 /tmp/lumin_trade_manager_build/lumin-trade-manager --self-check
 ~~~
 
+真实 MySQL 集成测试是显式 opt-in 的，不会自动创建数据库或表。先在隔离库执行
+`migrations/001_trade_manager.sql`，再使用标准 URL 运行：
+
+~~~bash
+cmake -S modules/trade_manager -B /tmp/lumin_trade_manager_mysql_build \
+  -DLUMIN_TRADE_MANAGER_BUILD_TESTS=ON \
+  -DLUMIN_TRADE_MANAGER_BUILD_MYSQL_TESTS=ON \
+  -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/mysql-client
+cmake --build /tmp/lumin_trade_manager_mysql_build -j2
+LUMIN_TRADE_MANAGER_MYSQL_URL='mysql://user:password@host:3306/lumin_trade_test' \
+  DYLD_LIBRARY_PATH=/opt/homebrew/opt/mysql-client/lib \
+  ctest --test-dir /tmp/lumin_trade_manager_mysql_build \
+    -R test_trade_manager_mysql --output-on-failure
+~~~
+
+未设置 `LUMIN_TRADE_MANAGER_MYSQL_URL` 时该测试返回 skipped；普通 CTest 不依赖 MySQL。
+
 有 gRPC C++ 依赖时会生成 trading.proto 绑定，并额外提供
 `lumin::trade_manager::TradeManagerGrpcService` 与
 `lumin::trade_manager::TradeHistoryGrpcService`；监听地址和存储模式配置在
