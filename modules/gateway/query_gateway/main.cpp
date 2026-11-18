@@ -37,6 +37,7 @@
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/topics.h"
 #include "gateway/query_gateway/query_gw_app.h"
+#include "lumin/config/env.hpp"
 
 namespace {
 
@@ -58,9 +59,30 @@ void print_help()
     std::printf(
         "lumin-query-gw: query_gateway 骨架(只读副本)\n"
         "  subscribe: %s\n"
-        "  usage:     lumin-query-gw [--help|--self-check] [--topic-suffix SUFFIX] [--grpc-addr HOST:PORT]\n"
+        "  usage:     lumin-query-gw --config FILE\n"
         "  defaults:  silence=3000ms retry=100ms\n",
         lumin::gw::kTopicGwFanout);
+}
+
+bool load_runtime_config(const std::string& path, std::string& topic_suffix, std::string& grpc_addr,
+                         lumin::gw::Timing& timing, std::string& error)
+{
+    auto document = lumin::config::load_document(path, &error);
+    if (!document) return false;
+    if (lumin::config::string_value(*document, "mode", "shared") != "shared") {
+        error = "query_gateway mode must be shared";
+        return false;
+    }
+    topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    grpc_addr = lumin::config::string_value(*document, "grpc_addr");
+    if (const auto* table = lumin::config::table_value(*document, "timing")) {
+        timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
+        timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", timing.silence_ms);
+        timing.push_timeout_ms = lumin::config::integer_value(*table, "push_timeout_ms", timing.push_timeout_ms);
+        timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", timing.retry_ms);
+        timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", timing.probe_silence_ms);
+    }
+    return true;
 }
 
 void init_logging()
@@ -70,11 +92,12 @@ void init_logging()
     flux::init(std::move(config));
 }
 
-int run_default(const std::string& topic_suffix = {}, const std::string& grpc_addr = {})
+int run_default(const std::string& topic_suffix, const std::string& grpc_addr, const lumin::gw::Timing& timing)
 {
     lumin::gw::QueryGwConfig cfg;
     cfg.type = MemoryType::Shared;
     cfg.topic_suffix = topic_suffix;
+    cfg.timing = timing;
 
     log_line("query-gateway", "starting (Shared; waiting for fanout via subscribe retry)" +
                                   (topic_suffix.empty() ? std::string{} : " suffix=" + topic_suffix));
@@ -177,24 +200,26 @@ int main(int argc, char** argv)
         return result;
     }
     init_logging();
+    std::string config_file = "config/query_gateway.toml";
+    if (argc == 3 && std::strcmp(argv[1], "--config") == 0) config_file = argv[2];
+    else if (argc != 1) {
+        print_help();
+        flux::shutdown();
+        return 2;
+    }
     std::string topic_suffix;
     std::string grpc_addr;
-    for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--topic-suffix") == 0 && i + 1 < argc) {
-            topic_suffix = argv[++i];
-        } else if (std::strcmp(argv[i], "--grpc-addr") == 0 && i + 1 < argc) {
-            grpc_addr = argv[++i];
-        } else {
-            FLUX_ERROR(flux::get("query-gateway"), "unknown argument: {}", argv[i]);
-            print_help();
-            flux::shutdown();
-            return 2;
-        }
+    lumin::gw::Timing timing;
+    std::string config_error;
+    if (!load_runtime_config(config_file, topic_suffix, grpc_addr, timing, config_error)) {
+        FLUX_ERROR(flux::get("query-gateway"), "invalid config {}: {}", config_file, config_error);
+        flux::shutdown();
+        return 2;
     }
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, grpc_addr);
+    const int result = run_default(topic_suffix, grpc_addr, timing);
     flux::shutdown();
     return result;
 }

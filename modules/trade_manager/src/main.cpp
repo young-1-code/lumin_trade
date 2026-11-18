@@ -1,4 +1,5 @@
 #include "lumin/trade_manager/ipc.h"
+#include "lumin/config/env.hpp"
 
 #include <cstring>
 #include <atomic>
@@ -87,12 +88,11 @@ int self_check()
 }
 
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
-int serve_grpc(const std::string& address)
+int serve_grpc(const std::string& address, const lumin::trade_manager::IpcConfig& config)
 {
     auto repository = std::make_shared<MemoryTradeRepository>();
     TradeManagerCore manager(repository);
     lumin::trade_manager::IpcTransport transport;
-    lumin::trade_manager::IpcConfig config;
     if (transport.init(config) != 0) return 1;
     lumin::trade_manager::IpcEventConsumer event_consumer;
     if (event_consumer.init(config) != 0) return 1;
@@ -122,33 +122,57 @@ int serve_grpc(const std::string& address)
 }
 #endif
 
+bool load_config(const std::string& path, lumin::trade_manager::IpcConfig& config,
+                std::string& grpc_addr, std::string& error)
+{
+    auto document = lumin::config::load_document(path, &error);
+    if (!document) return false;
+    if (lumin::config::string_value(*document, "mode", "shared") != "shared") {
+        error = "trade_manager mode must be shared";
+        return false;
+    }
+    config.topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    grpc_addr = lumin::config::string_value(*document, "grpc_addr");
+    if (const auto* table = lumin::config::table_value(*document, "timing")) {
+        config.timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", config.timing.heartbeat_ms);
+        config.timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", config.timing.silence_ms);
+        config.timing.push_timeout_ms = lumin::config::integer_value(*table, "push_timeout_ms", config.timing.push_timeout_ms);
+        config.timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", config.timing.retry_ms);
+        config.timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", config.timing.probe_silence_ms);
+    }
+    return true;
+}
+
 }  // namespace
 
 int main(int argc, char** argv)
 {
     if (argc > 1 && std::string(argv[1]) == "--self-check") return self_check();
-    if (argc > 1 && std::string(argv[1]) == "--shared") {
-        lumin::trade_manager::IpcTransport transport;
-        lumin::trade_manager::IpcConfig config;
-        if (argc > 2) config.topic_suffix = argv[2];
-        const int result = transport.init(config);
-        if (result != 0) {
-            std::cerr << "trade-manager IPC init failed: " << result << '\n';
-            return 1;
-        }
-        std::cout << "lumin-trade-manager IPC command publishers ready\n";
+    if (argc == 2 && std::string(argv[1]) == "--help") {
+        std::cout << "lumin-trade-manager --config FILE\n";
         return 0;
     }
-#ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
-    if (argc > 1 && std::string(argv[1]) == "--grpc-addr") {
-        const std::string address = argc > 2 ? argv[2] : "127.0.0.1:19992";
-        return serve_grpc(address);
+    std::string config_file = "config/trade_manager.toml";
+    if (argc == 3 && std::string(argv[1]) == "--config") config_file = argv[2];
+    else if (argc != 1) {
+        std::cerr << "usage: lumin-trade-manager --config FILE\n";
+        return 2;
     }
-#endif
-    std::cout << "usage: lumin-trade-manager --self-check | --shared [topic_suffix]"
+    lumin::trade_manager::IpcConfig config;
+    std::string grpc_addr;
+    std::string error;
+    if (!load_config(config_file, config, grpc_addr, error)) {
+        std::cerr << "invalid trade-manager config " << config_file << ": " << error << '\n';
+        return 2;
+    }
+    lumin::trade_manager::IpcTransport transport;
+    if (transport.init(config) != 0) {
+        std::cerr << "trade-manager IPC init failed\n";
+        return 1;
+    }
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
-              << " | --grpc-addr [host:port]"
+    if (!grpc_addr.empty()) return serve_grpc(grpc_addr, config);
 #endif
-              << '\n';
+    std::cout << "lumin-trade-manager IPC command publishers ready\n";
     return 0;
 }

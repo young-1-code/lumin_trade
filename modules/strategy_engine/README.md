@@ -10,7 +10,7 @@
 - 子单生成、成交累计、部分成交、完成/到期、暂停和终止撤单；
 - 启动前资金/券源预占，子单消耗、拒绝回滚和终止/到期释放；
 - `ParentStateMsg`、`ProgressSnapshotMsg`、`ChildOrderMsg`、`ChildCancelMsg` 和 `CtrlAck` 输出；
-- `StrategyProcess` 输入/输出传输抽象，以及可用于本地联调的 stdin 文本协议；`--shared` 接入真实 byte_channel Shared 通道。
+- `StrategyProcess` 输入/输出传输抽象，以及可用于本地联调的 stdin 文本协议；配置文件的 `mode = "shared"` 接入真实 byte_channel Shared 通道。
 
 进程构建和测试：
 
@@ -21,15 +21,15 @@ ctest --test-dir /tmp/lumin_strategy_engine_build --output-on-failure
 /tmp/lumin_strategy_engine_build/lumin-strategy-engine --self-check
 ```
 
-进程级联调使用 `--shared`：策略引擎订阅 `lumin.gw.reports` 与
+进程级联调使用 `config/strategy_engine.toml` 中的 `mode = "shared"`：策略引擎订阅 `lumin.gw.reports` 与
 `lumin.md.snapshot`，并发布 `lumin.eng.evt`。生产架构中 `lumin.gw.reports`
 由策略引擎和 trade-manager 共同订阅，`lumin.eng.evt` 由 trade_gateway 和
-trade-manager 共同订阅；trade-manager 只记录和投影，不再次转发策略子单。可用 `--topic-suffix` 隔离
+trade-manager 共同订阅；trade-manager 只记录和投影，不再次转发策略子单。可用配置中的 `topic_suffix` 隔离
 并行回放；Shared 模式默认使用 `/dev/shm/btchanel`，也可以通过
 `LUMIN_SHARED_MEMORY_PREFIX=/tmp/lumin_trade_shared` 指定其他可写的绝对路径。
 
 ```bash
-/tmp/lumin_strategy_engine_build/lumin-strategy-engine --shared --topic-suffix --mvp-001
+bash scripts/start_strategy_engine.sh
 ```
 
 默认进程从 stdin 读取命令并向 stdout 输出事件。示例：

@@ -22,6 +22,6 @@ ctest --test-dir /tmp/lumin_trade_manager_build --output-on-failure
 ~~~
 
 有 gRPC C++ 依赖时会生成 trading.proto 绑定，并额外提供
-`lumin::trade_manager::TradeManagerGrpcService`；启动参数为
-`lumin-trade-manager --grpc-addr 127.0.0.1:19992`。未安装 gRPC 时核心、IPC 和
-self-check 仍可构建。
+`lumin::trade_manager::TradeManagerGrpcService`；监听地址配置在
+`config/trade_manager.toml`，使用 `bash scripts/start_trade_manager.sh` 启动。
+未安装 gRPC 时核心、IPC 和 self-check 仍可构建。

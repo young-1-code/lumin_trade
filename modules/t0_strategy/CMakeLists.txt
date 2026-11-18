@@ -6,6 +6,10 @@ if(NOT TARGET lumin::comm)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm
                      ${CMAKE_CURRENT_BINARY_DIR}/lumin_comm)
 endif()
+if(NOT TARGET lumin::tomlplusplus)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus
+                     ${CMAKE_CURRENT_BINARY_DIR}/lumin_tomlplusplus)
+endif()
 
 add_library(lumin_t0_strategy STATIC
     src/grid.cpp
@@ -28,7 +32,7 @@ add_executable(lumin_t0_strategy_process
     src/main.cpp
 )
 target_compile_features(lumin_t0_strategy_process PRIVATE cxx_std_17)
-target_link_libraries(lumin_t0_strategy_process PRIVATE lumin::t0_strategy)
+target_link_libraries(lumin_t0_strategy_process PRIVATE lumin::t0_strategy lumin::tomlplusplus)
 target_compile_options(lumin_t0_strategy_process PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 option(LUMIN_T0_BUILD_TESTS "Build T0 strategy tests" ON)

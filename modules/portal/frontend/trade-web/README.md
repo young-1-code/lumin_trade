@@ -9,11 +9,12 @@ lumin 交易终端前端（React 18 + TypeScript + Vite）。设计依据：`doc
 ```bash
 cd modules/portal/frontend/trade-web
 npm install
-npm run dev        # http://localhost:9990
 npm test           # Vitest 全量
 npm run build      # 类型检查 + 生产构建
+bash scripts/start_trade_web.sh
 ```
 
 ## 后端模式
 
-默认 `VITE_API_MODE=mock`，使用内存 Mock（REST + WS）演示全部页面；交易 BFF（`modules/portal/backend/trade-backend`）就绪后设为 `real` 并配置 `VITE_API_BASE` / `VITE_WS_URL`。生产目标是由 BFF 将命令转发到 `trade-manager`、将实时状态转发到 `query_gateway`；迁移期间设置 `TRADE_GATEWAY_GRPC_ADDR` 时，普通限价单和撤单仍可直连 `trade_gateway` 做兼容回归。
+API 模式、BFF 地址和 WebSocket 地址统一配置在根目录 `config/trade_web.toml`；交易 BFF
+配置在 `config/trade_backend.toml`。生产目标是由 BFF 将命令转发到 `trade-manager`、将实时状态转发到 `query_gateway`。

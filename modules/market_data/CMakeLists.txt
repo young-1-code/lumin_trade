@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(LUMIN_COMM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm ${CMAKE_CURRENT_BINARY_DIR}/lumin_comm)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus ${CMAKE_CURRENT_BINARY_DIR}/lumin_tomlplusplus)
 
 set(FLUX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FLUX_BUILD_BENCH OFF CACHE BOOL "" FORCE)
@@ -30,7 +31,7 @@ target_compile_features(lumin_market_data_lib PUBLIC cxx_std_17)
 target_compile_options(lumin_market_data_lib PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(lumin-market-data main.cpp)
-target_link_libraries(lumin-market-data PRIVATE lumin::market_data flux)
+target_link_libraries(lumin-market-data PRIVATE lumin::market_data flux lumin::tomlplusplus)
 target_compile_options(lumin-market-data PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 option(LUMIN_MARKET_DATA_BUILD_TESTS "Build market data gateway replay tests" ON)

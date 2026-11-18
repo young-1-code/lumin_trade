@@ -6,13 +6,13 @@ source "$SCRIPT_DIR/lib/common.sh"
 
 APP_DIR="$LUMIN_ROOT_DIR/modules/portal/backend/trade-backend"
 BIN="$APP_DIR/node_modules/.bin/tsx"
+CONFIG_FILE="${LUMIN_CONFIG_FILE:-$LUMIN_ROOT_DIR/config/trade_backend.toml}"
 lumin_require_command node
 lumin_require_executable "$BIN"
+lumin_require_file "$CONFIG_FILE"
 
-export HOST="${HOST:-0.0.0.0}"
-export PORT="${TRADE_BACKEND_PORT:-${PORT:-19990}}"
-export MARKET_REPLAY="${MARKET_REPLAY:-0}"
+export LUMIN_CONFIG_FILE="$CONFIG_FILE"
 
 cd "$APP_DIR"
-echo "trade-backend listening on http://${HOST}:${PORT}"
-exec "$BIN" watch src/main.ts "$@"
+echo "trade-backend using $CONFIG_FILE"
+exec node --import tsx/esm src/main.ts

@@ -57,15 +57,14 @@ cmake -S modules/market_data -B /tmp/lumin_market_data_build
 cmake --build /tmp/lumin_market_data_build
 ctest --test-dir /tmp/lumin_market_data_build --output-on-failure
 
-# 发布完所有回放行后退出，适合 CI 或一次性回测
-/tmp/lumin_market_data_build/lumin-market-data \
-  --replay modules/market_data/tests/fixtures/snapshots.csv \
-  --signals modules/market_data/tests/fixtures/signals.jsonl --once
+# 发布完所有回放行后退出，适合 CI 或一次性回测；先按需编辑
+# config/market_data.toml 中的 snapshot_file、signal_file 和 once。
+bash scripts/start_market_data.sh
 ```
 
 共享内存通道默认使用 `lumin.md.snapshot` / `lumin.md.signal`。联调或并行
-回放时可用 `--topic-suffix --run-001` 隔离一组通道；应先启动行情网关，再
-启动订阅方。Shared 模式默认使用 `/dev/shm/btchanel`，macOS 等系统可以
+回放时在 `config/market_data.toml` 设置 `topic_suffix` 隔离一组通道；应先
+启动行情网关，再启动订阅方。Shared 模式默认使用 `/dev/shm/btchanel`，macOS 等系统可以
 通过 `LUMIN_SHARED_MEMORY_PREFIX=/tmp/lumin_trade_shared` 切换到可写目录；
 所有进程必须使用同一个前缀。`--self-check`（Thread 模式）仍可在不配置
 共享目录时运行离线测试。

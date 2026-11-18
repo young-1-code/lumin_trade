@@ -3,6 +3,7 @@
 #include <charconv>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -10,6 +11,39 @@
 #include <toml++/toml.hpp>
 
 namespace lumin::config {
+
+inline std::optional<toml::table> load_document(const std::string& path, std::string* error = nullptr)
+{
+    try {
+        return toml::parse_file(path);
+    } catch (const toml::parse_error& exception) {
+        if (error != nullptr) *error = exception.description();
+        return std::nullopt;
+    }
+}
+
+inline std::string string_value(const toml::table& document, std::string_view key, std::string fallback = {})
+{
+    if (auto value = document[key].value<std::string>()) return *value;
+    return fallback;
+}
+
+inline int64_t integer_value(const toml::table& document, std::string_view key, int64_t fallback)
+{
+    if (auto value = document[key].value<int64_t>()) return *value;
+    return fallback;
+}
+
+inline bool boolean_value(const toml::table& document, std::string_view key, bool fallback)
+{
+    if (auto value = document[key].value<bool>()) return *value;
+    return fallback;
+}
+
+inline const toml::table* table_value(const toml::table& document, std::string_view key)
+{
+    return document[key].as_table();
+}
 
 struct RedisSettings {
     std::string host = "127.0.0.1";
@@ -99,12 +133,9 @@ inline bool parse_redis_url(std::string_view url, RedisSettings& result)
 // redis_url is also a failure; an absent redis_url leaves RedisSettings at its defaults.
 inline std::optional<EnvConfig> load_env(const std::string& path)
 {
-    toml::table document;
-    try {
-        document = toml::parse_file(path);
-    } catch (const toml::parse_error&) {
-        return std::nullopt;
-    }
+    auto parsed = load_document(path);
+    if (!parsed) return std::nullopt;
+    toml::table document = std::move(*parsed);
 
     EnvConfig config;
     if (auto value = document["data_base"].value<std::string>()) config.data_base = std::move(*value);

@@ -7,15 +7,11 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   cat <<'MSG'
 usage: scripts/start_portal.sh
 Starts trade-backend, admin-backend, ops-monitor-agent, trade-web and admin-web.
-Use TRADE_BACKEND_PORT, ADMIN_BACKEND_PORT, OPS_AGENT_PORT, TRADE_WEB_PORT and
-ADMIN_WEB_PORT to override individual ports.
+Edit config/trade_backend.toml, config/admin_backend.toml, config/ops_monitor_agent.toml,
+config/trade_web.toml and config/admin_web.toml to change ports.
 MSG
   exit 0
 fi
-
-# PORT is a useful override for an individual launcher, but would make all
-# five children collide when the aggregate launcher inherits it.
-unset PORT
 
 pids=()
 names=()
@@ -43,11 +39,11 @@ start_component admin-web start_admin_web.sh
 
 cat <<MSG
 portal stack started. Endpoints:
-  trade-web:       http://localhost:${TRADE_WEB_PORT:-${PORT:-9990}}
-  admin-web:       http://localhost:${ADMIN_WEB_PORT:-${PORT:-9991}}
-  trade-backend:   http://127.0.0.1:${TRADE_BACKEND_PORT:-${PORT:-19990}}
-  admin-backend:   http://127.0.0.1:${ADMIN_BACKEND_PORT:-${PORT:-19991}}
-  ops-monitor:     http://127.0.0.1:${OPS_AGENT_PORT:-${PORT:-19992}}
+  trade-web:       configured by config/trade_web.toml
+  admin-web:       configured by config/admin_web.toml
+  trade-backend:   configured by config/trade_backend.toml
+  admin-backend:   configured by config/admin_backend.toml
+  ops-monitor:     configured by config/ops_monitor_agent.toml
 Press Ctrl-C to stop all portal processes.
 MSG
 

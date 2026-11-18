@@ -34,9 +34,8 @@ modules/gateway/
 
 当 CMake 找到 gRPC C++ 运行时和 `grpc_cpp_plugin` 时，`lumin-trade-gw`
 会编译网关侧 gRPC 兼容服务。生产架构中 Web → BFF → trade-manager，
-trade-manager 再通过 `lumin.tm.*` byte_channel 投递到网关；当前 MVP 的
-`--grpc-addr HOST:PORT` 仍保留，用于网关内核和 MockAdapter 的独立测试，
-不代表生产写路径绕过 trade-manager。
+trade-manager 再通过 `lumin.tm.*` byte_channel 投递到网关。gRPC 监听地址统一
+配置在 `config/trade_gateway.toml` 或 `config/query_gateway.toml`，不通过启动参数传入。
 
 同一地址上的 `lumin-query-gw` 同时提供查询侧的
 `ReportStream.Subscribe` 和 `QueryService.GetFills`。`GetFills` 从最近 1024

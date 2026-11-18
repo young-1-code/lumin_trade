@@ -1,12 +1,12 @@
 export type AdminRole = 'admin' | 'risk';
-export type AdminUser = { id: string; role: AdminRole };
+export type AdminUser = { id: string; role: AdminRole; mustChangePassword?: boolean };
 export type AdminApiError = Error & { code?: number; status?: number };
 export type ApiEnvelope<T> = { code: number; message: string; data: T; requestId: string };
 export type AdminAccount = { id: string; productId: string; broker: string; status: string; permissions: string[]; heartbeatMs: number | null; reconnects: number };
 export type AdminProduct = { id: string; name: string; type: string; nav: string };
 export type BrokerTemplate = { id: string; name: string; brokerType: string; protocolVersion: string };
 export type AdminSettings = { marketSource: string; pushLagLineMs: number; tradeDay: string; calendar: Array<{ date: string; kind: string }> };
-export type ManagedUser = { id: string; role: 'admin' | 'risk'; status: string };
+export type ManagedUser = { id: string; role: 'admin' | 'risk'; status: string; passwordChangeRequired?: boolean };
 export type RiskVersion = { id: string; scope: string; state: string; payload: Record<string, unknown>; proposerId?: string; reviewerId?: string; publishedAt?: string };
 export type BlacklistItem = { symbol: string; reason: string; createdAt?: string };
 export type ApprovalConfig = { parentOrder: boolean; approverId: string };
@@ -20,9 +20,15 @@ export type OpsIncidentList = { items: OpsIncident[]; total?: number; nextCursor
 export type OpsTimelineItem = { id?: string; time?: string; type?: string; title?: string; detail?: string; severity?: string; evidenceRefs?: OpsEvidence[] };
 export type OpsCheckRun = { id?: string; checkId?: string; target?: string; state?: string; result?: string; startedAt?: string; completedAt?: string; durationMs?: number; stale?: boolean; error?: string; dataSources?: Record<string, string> };
 export type OpsAgentSnapshot = { state?: string; lastSeenAt?: string | null; cursor?: string | null; checks?: number | null; stale: boolean };
-export type ManagementAccount = { id: string; status: 'active' | 'locked' | string; createdAt?: string | null; lastLoginAt?: string | null };
+export type ManagementAccount = { id: string; role?: AdminRole; status: 'active' | 'locked' | string; passwordChangeRequired?: boolean; createdAt?: string | null; lastLoginAt?: string | null };
 export type FundAccount = { id: string; productId: string; broker: string; status: string; permissions: string[]; heartbeatMs: number | null; reconnects: number };
 export type TradingAccount = { id: string; name: string; status: string; fundAccountIds: string[]; fundAccounts: FundAccount[]; createdAt?: string };
+export type AccountOpeningRequest = { id: string; accountType: 'fund' | 'trading' | string; name?: string; applicantName?: string; productId?: string | null; brokerType?: string; templateId?: string | null; connectionConfigId?: string | null; accountNoMasked?: string | null; permissions?: string[]; state: string; requestedBy?: string; reviewerId?: string | null; requestedAt?: string; reviewedAt?: string; updatedAt?: string; hasCredentials?: boolean };
+export type Strategy = { id: string; name: string; productIds: string[]; accountIds?: string[]; status: string; createdAt?: string; updatedAt?: string };
+export type AccountBinding = { id: string; accountType: 'fund' | 'trading' | string; accountId: string; productId?: string | null; strategyId?: string | null; status: string; createdAt?: string; updatedAt?: string };
+export type ApprovalRecord = { id: string; targetType: string; targetId: string; action: string; state: string; actorId?: string | null; reviewerId?: string | null; reason?: string | null; createdAt: string };
+export type ConnectionConfig = { id: string; name: string; templateId: string; brokerType: string; secretRef?: string; publicConfig?: Record<string, unknown>; state: string; version: number; createdAt?: string; updatedAt?: string };
+export type ConfigVersion = { id: string; configType: string; version: number; state: string; payload: Record<string, unknown>; proposerId?: string | null; reviewerId?: string | null; publishedAt?: string | null; createdAt?: string; updatedAt?: string };
 export type TradePerformance = { targetQty: number; filledQty: number; completionRate: number; childOrderCount: number; fillCount: number; filledNotional: number; avgPrice: number; benchmarkPrice: number; slippageBps: number; durationMs?: number; pnl?: number | null };
 export type TradeParent = { id: string; name: string; type: 'split' | 't0' | string; accountId: string; fundAccountId: string; code: string; codeName: string; side: 'buy' | 'sell' | string; targetQty: number; filledQty: number; status: string; benchmarkPrice: number; avgPrice: number; slippageBps: number; createdAt: string; updatedAt: string; durationMs?: number; performance: TradePerformance };
 export type TradeOrder = { id: string; parentId: string | null; fundAccountId: string; code: string; codeName: string; side: string; type: string; quantity: number; filledQty: number; price: number | null; avgPrice: number | null; status: string; createdAt: string };
@@ -195,7 +201,8 @@ export const adminApi = {
   get token() { return accessToken; },
   get user() { return currentUser; },
   async login(username: string, password: string, totp: string) {
-    const data = await request<{ accessToken: string; user: AdminUser }>('/admin/auth/login', { method: 'POST', body: JSON.stringify({ username, password, totp }) });
+    const data = await request<{ accessToken: string; mustChangePassword?: boolean; user: AdminUser }>('/admin/auth/login', { method: 'POST', body: JSON.stringify({ username, password, totp }) });
+    data.user.mustChangePassword = Boolean(data.mustChangePassword ?? data.user.mustChangePassword);
     accessToken = data.accessToken;
     currentUser = data.user;
     window.localStorage.setItem('lumin-admin-token', accessToken);
@@ -203,6 +210,11 @@ export const adminApi = {
     return data.user;
   },
   async logout() { if (accessToken) await request<null>('/admin/auth/logout', { method: 'POST' }); this.clearLocalSession(); },
+  async changePassword(oldPassword: string, newPassword: string) {
+    const data = await request<{ id: string; mustChangePassword: boolean }>('/admin/auth/change-password', { method: 'POST', body: JSON.stringify({ oldPassword, newPassword }) });
+    if (currentUser) { currentUser = { ...currentUser, mustChangePassword: data.mustChangePassword }; window.localStorage.setItem('lumin-admin-user', JSON.stringify(currentUser)); }
+    return data;
+  },
   clearLocalSession() { accessToken = ''; currentUser = null; window.localStorage.removeItem('lumin-admin-token'); window.localStorage.removeItem('lumin-admin-user'); },
   managementAccounts: () => request<ManagementAccount[]>('/admin/management-accounts'),
   createManagementAccount: (body: { login: string; initialPassword: string; totp?: string }) => command<ManagementAccount>('/admin/management-accounts', 'POST', body),
@@ -211,13 +223,25 @@ export const adminApi = {
   kickManagementAccount: (id: string) => command<{ id: string; kicked: boolean }>(`/admin/management-accounts/${encodeURIComponent(id)}/kick`, 'POST'),
   fundAccounts: () => request<FundAccount[]>('/admin/fund-accounts'),
   createFundAccount: (body: { id: string; productId?: string; broker?: string; permissions?: string[] }) => command<FundAccount>('/admin/fund-accounts', 'POST', body),
+  updateFundAccount: (id: string, body: Record<string, unknown>) => command<FundAccount>(`/admin/fund-accounts/${encodeURIComponent(id)}`, 'PATCH', body),
   deleteFundAccount: (id: string) => command<{ id: string; deleted: boolean }>(`/admin/fund-accounts/${encodeURIComponent(id)}`, 'DELETE'),
   tradingAccounts: () => request<TradingAccount[]>('/admin/trading-accounts'),
   createTradingAccount: (body: { id?: string; name: string; fundAccountIds?: string[] }) => command<TradingAccount>('/admin/trading-accounts', 'POST', body),
   updateTradingAccount: (id: string, body: { name?: string; status?: string }) => command<TradingAccount>(`/admin/trading-accounts/${encodeURIComponent(id)}`, 'PATCH', body),
+  updateTradingAccountPermissions: (id: string, permissions: string[]) => command<TradingAccount>(`/admin/trading-accounts/${encodeURIComponent(id)}/permissions`, 'PUT', { permissions }),
   deleteTradingAccount: (id: string) => command<{ id: string; deleted: boolean }>(`/admin/trading-accounts/${encodeURIComponent(id)}`, 'DELETE'),
   bindFundAccounts: (id: string, fundAccountIds: string[]) => command<TradingAccount>(`/admin/trading-accounts/${encodeURIComponent(id)}/fund-accounts`, 'POST', { fundAccountIds }),
   unbindFundAccount: (id: string, fundAccountId: string) => command<TradingAccount>(`/admin/trading-accounts/${encodeURIComponent(id)}/fund-accounts/${encodeURIComponent(fundAccountId)}`, 'DELETE'),
+  accountOpeningRequests: (query: { state?: string; accountType?: string } = {}) => request<{ items: AccountOpeningRequest[]; total: number }>(`/admin/account-opening-requests${toQuery(query)}`),
+  createAccountOpeningRequest: (body: Record<string, unknown>) => command<AccountOpeningRequest>('/admin/account-opening-requests', 'POST', body),
+  reviewAccountOpeningRequest: (id: string, body: { action: 'approve' | 'reject'; reviewerId: string; reviewerPassword: string; reason?: string }) => command<AccountOpeningRequest>(`/admin/account-opening-requests/${encodeURIComponent(id)}/review`, 'POST', body),
+  provisionAccountOpeningRequest: (id: string, body: { connected?: boolean } = {}) => command<AccountOpeningRequest>(`/admin/account-opening-requests/${encodeURIComponent(id)}/provision`, 'POST', body),
+  strategies: () => request<Strategy[]>('/admin/strategies'),
+  createStrategy: (body: { id?: string; name: string; productIds?: string[]; productId?: string }) => command<Strategy>('/admin/strategies', 'POST', body),
+  updateStrategy: (id: string, body: Record<string, unknown>) => command<Strategy>(`/admin/strategies/${encodeURIComponent(id)}`, 'PATCH', body),
+  accountBindings: (query: { accountId?: string; productId?: string; strategyId?: string } = {}) => request<AccountBinding[]>(`/admin/account-bindings${toQuery(query)}`),
+  bindAccount: (body: { accountType: string; accountId: string; productId?: string; strategyId?: string }) => command<AccountBinding>('/admin/account-bindings', 'POST', body),
+  unbindAccount: (id: string) => command<AccountBinding>(`/admin/account-bindings/${encodeURIComponent(id)}`, 'DELETE'),
   tradeParents: (query: { type?: string; status?: string } = {}) => request<{ items: TradeParent[]; total: number }>(`/admin/trades/parent-orders${toQuery(query)}`),
   tradeParent: (id: string) => request<{ parent: TradeParent; children: TradeOrder[]; fills: TradeFill[]; performance: TradePerformance }>(`/admin/trades/parent-orders/${encodeURIComponent(id)}`),
   tradePerformance: (id: string) => request<TradePerformance>(`/admin/trades/parent-orders/${encodeURIComponent(id)}/performance`),
@@ -232,9 +256,22 @@ export const adminApi = {
   accounts: () => request<AdminAccount[]>('/admin/accounts'),
   createAccount: (body: { id: string; productId: string; broker?: string; permissions?: string[] }) => command<AdminAccount>('/admin/accounts', 'POST', body),
   accountAction: (id: string, body: { action: 'reconnect' | 'disable' | 'enable'; reviewerId?: string; reviewerPassword?: string }) => command<{ commandId: string; account: AdminAccount }>(`/admin/accounts/${encodeURIComponent(id)}/actions`, 'POST', body),
+  updateAccountPermissions: (id: string, permissions: string[]) => command<AdminAccount>(`/admin/accounts/${encodeURIComponent(id)}/permissions`, 'PUT', { permissions }),
+  testAccountConnectivity: (id: string) => command<{ commandId: string; accountId: string; state: string; changedProductionState: boolean }>(`/admin/accounts/${encodeURIComponent(id)}/connectivity-test`, 'POST'),
   products: () => request<AdminProduct[]>('/admin/products'),
   createProduct: (body: { name: string; type?: string }) => command<AdminProduct>('/admin/products', 'POST', body),
   brokerTemplates: () => request<BrokerTemplate[]>('/admin/broker-templates'),
+  createBrokerTemplate: (body: Record<string, unknown>) => command<BrokerTemplate>('/admin/broker-templates', 'POST', body),
+  updateBrokerTemplate: (id: string, body: Record<string, unknown>) => command<BrokerTemplate>(`/admin/broker-templates/${encodeURIComponent(id)}`, 'PATCH', body),
+  connectionConfigs: () => request<ConnectionConfig[]>('/admin/connection-configs'),
+  createConnectionConfig: (body: Record<string, unknown>) => command<ConnectionConfig>('/admin/connection-configs', 'POST', body),
+  updateConnectionConfig: (id: string, body: Record<string, unknown>) => command<ConnectionConfig>(`/admin/connection-configs/${encodeURIComponent(id)}`, 'PATCH', body),
+  publishConnectionConfig: (id: string) => command<{ config: ConnectionConfig; dispatch: DispatchRecord }>(`/admin/connection-configs/${encodeURIComponent(id)}/publish`, 'POST'),
+  approvalRecords: (query: { targetType?: string; targetId?: string; state?: string } = {}) => request<{ items: ApprovalRecord[]; total: number }>(`/admin/approval-records${toQuery(query)}`),
+  configVersions: (query: { configType?: string; state?: string } = {}) => request<{ items: ConfigVersion[]; total: number }>(`/admin/config/versions${toQuery(query)}`),
+  createConfigVersion: (body: { id?: string; configType: string; version?: number; payload: Record<string, unknown>; state?: string }) => command<ConfigVersion>('/admin/config/versions', 'POST', body),
+  reviewConfigVersion: (id: string, body: { action: 'approve' | 'reject'; reviewerId: string; reviewerPassword: string; reason?: string }) => command<ConfigVersion>(`/admin/config/versions/${encodeURIComponent(id)}/review`, 'POST', body),
+  publishConfigVersion: (id: string) => command<{ configVersion: ConfigVersion; dispatch: DispatchRecord }>(`/admin/config/versions/${encodeURIComponent(id)}/publish`, 'POST'),
   users: () => request<ManagedUser[]>('/admin/users'),
   createUser: (body: { login: string; role: 'admin' | 'risk'; initialPassword: string }) => command<{ id: string; role: string }>('/admin/users', 'POST', body),
   updateUser: (id: string, body: { role?: 'admin' | 'risk'; status?: string }) => command<ManagedUser>(`/admin/users/${encodeURIComponent(id)}`, 'PATCH', body),

@@ -18,6 +18,7 @@
 #pragma GCC diagnostic pop
 
 #include "comm/codec/time.h"
+#include "lumin/config/env.hpp"
 #include "gateway/common/frame_publisher.h"
 #include "market_data/replay_gateway.h"
 
@@ -34,8 +35,40 @@ void init_logging()
 
 void usage()
 {
-    std::cout << "lumin-market-data --replay FILE [--signals FILE] [--topic-suffix SUFFIX] [--once] [--interval-ms N] [--start-delay-ms N]\n"
+    std::cout << "lumin-market-data --config FILE\n"
                  "  --self-check runs a built-in Thread-mode fixture\n";
+}
+
+bool load_config(const std::string& path, lumin::market_data::ReplayConfig& config, std::string& error)
+{
+    auto document = lumin::config::load_document(path, &error);
+    if (!document) return false;
+    config.snapshot_path = lumin::config::string_value(*document, "snapshot_file");
+    config.signal_path = lumin::config::string_value(*document, "signal_file");
+    const std::string mode = lumin::config::string_value(*document, "mode", "shared");
+    config.type = mode == "thread" ? MemoryType::Thread : MemoryType::Shared;
+    const std::string suffix = lumin::config::string_value(*document, "topic_suffix");
+    config.snapshot_topic = std::string(lumin::gw::kTopicMdSnapshot) + suffix;
+    config.signal_topic = std::string(lumin::gw::kTopicMdSignal) + suffix;
+    config.interval_ms = static_cast<int>(lumin::config::integer_value(*document, "interval_ms", config.interval_ms));
+    config.start_delay_ms = static_cast<int>(lumin::config::integer_value(*document, "start_delay_ms", config.start_delay_ms));
+    config.once = lumin::config::boolean_value(*document, "once", config.once);
+    if (const auto* timing = lumin::config::table_value(*document, "timing")) {
+        config.timing.heartbeat_ms = lumin::config::integer_value(*timing, "heartbeat_ms", config.timing.heartbeat_ms);
+        config.timing.silence_ms = lumin::config::integer_value(*timing, "silence_ms", config.timing.silence_ms);
+        config.timing.push_timeout_ms = lumin::config::integer_value(*timing, "push_timeout_ms", config.timing.push_timeout_ms);
+        config.timing.retry_ms = lumin::config::integer_value(*timing, "retry_ms", config.timing.retry_ms);
+        config.timing.probe_silence_ms = lumin::config::integer_value(*timing, "probe_silence_ms", config.timing.probe_silence_ms);
+    }
+    if (config.snapshot_path.empty()) {
+        error = "snapshot_file is required";
+        return false;
+    }
+    if (config.interval_ms < 0 || config.start_delay_ms < 0) {
+        error = "interval_ms and start_delay_ms must be non-negative";
+        return false;
+    }
+    return true;
 }
 
 int run_self_check()
@@ -111,41 +144,15 @@ int main(int argc, char** argv)
         flux::shutdown();
         return result;
     }
+    std::string config_path = "config/market_data.toml";
+    if (argc == 3 && std::strcmp(argv[1], "--config") == 0) config_path = argv[2];
+    else if (argc != 1) { usage(); return 2; }
     lumin::market_data::ReplayConfig config;
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--replay" && i + 1 < argc) config.snapshot_path = argv[++i];
-        else if (arg == "--signals" && i + 1 < argc) config.signal_path = argv[++i];
-        else if (arg == "--topic-suffix" && i + 1 < argc) {
-            const std::string suffix = argv[++i];
-            config.snapshot_topic = std::string(lumin::gw::kTopicMdSnapshot) + suffix;
-            config.signal_topic = std::string(lumin::gw::kTopicMdSignal) + suffix;
-        } else if (arg == "--interval-ms" && i + 1 < argc) {
-            try {
-                config.interval_ms = std::stoi(argv[++i]);
-            } catch (...) {
-                usage();
-                return 2;
-            }
-            if (config.interval_ms < 0) {
-                usage();
-                return 2;
-            }
-        } else if (arg == "--start-delay-ms" && i + 1 < argc) {
-            try {
-                config.start_delay_ms = std::stoi(argv[++i]);
-            } catch (...) {
-                usage();
-                return 2;
-            }
-            if (config.start_delay_ms < 0) {
-                usage();
-                return 2;
-            }
-        } else if (arg == "--once") config.once = true;
-        else { usage(); return 2; }
+    std::string error;
+    if (!load_config(config_path, config, error)) {
+        std::cerr << "invalid market-data config " << config_path << ": " << error << '\n';
+        return 2;
     }
-    if (config.snapshot_path.empty()) { usage(); return 2; }
     init_logging();
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);

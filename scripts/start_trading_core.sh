@@ -7,7 +7,7 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   cat <<'MSG'
 usage: scripts/start_trading_core.sh
 Starts market-data, strategy-engine, trade-gateway and query-gateway in dependency order.
-Use LUMIN_TOPIC_SUFFIX to isolate a parallel Shared-memory run.
+Edit config/*.toml to isolate a parallel Shared-memory run or change service parameters.
 MSG
   exit 0
 fi
@@ -35,10 +35,11 @@ start_component market-data start_market_data.sh
 start_component strategy-engine start_strategy_engine.sh
 start_component trade-gateway start_trade_gateway.sh
 start_component query-gateway start_query_gateway.sh
+start_component trade-manager start_trade_manager.sh
 
 cat <<'MSG'
-trading core started. Startup order: market-data -> strategy-engine -> trade-gateway -> query-gateway.
-Set LUMIN_TOPIC_SUFFIX to isolate a parallel run and LUMIN_SHARED_MEMORY_PREFIX to choose the IPC directory.
+trading core started. Startup order: market-data -> strategy-engine -> trade-gateway -> query-gateway -> trade-manager.
+Edit config/*.toml to change component parameters; set LUMIN_CONFIG_FILE only when selecting an alternate config file.
 Press Ctrl-C to stop all trading-core processes.
 MSG
 

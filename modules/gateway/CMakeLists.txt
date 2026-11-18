@@ -73,7 +73,7 @@ if(LUMIN_REDIS_CACHE_WITH_HIREDIS)
 endif()
 
 add_executable(lumin-query-gw query_gateway/main.cpp)
-target_link_libraries(lumin-query-gw PRIVATE lumin::gw)
+target_link_libraries(lumin-query-gw PRIVATE lumin::gw lumin::tomlplusplus)
 target_compile_options(lumin-query-gw PRIVATE -Wall -Wextra -Wpedantic)
 
 # Redis 封装由工程内 modules/comm_base/redis_cache 提供；网关状态镜像只依赖其

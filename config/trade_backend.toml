@@ -1,0 +1,7 @@
+host = "0.0.0.0"
+port = 19990
+api_mode = "real"
+market_replay = false
+market_replay_interval_ms = 3000
+trade_gateway_grpc_addr = ""
+query_gateway_grpc_addr = ""

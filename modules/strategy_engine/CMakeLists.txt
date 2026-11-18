@@ -10,6 +10,10 @@ if(NOT TARGET lumin::comm)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm
                      ${CMAKE_CURRENT_BINARY_DIR}/lumin_comm)
 endif()
+if(NOT TARGET lumin::tomlplusplus)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus
+                     ${CMAKE_CURRENT_BINARY_DIR}/lumin_tomlplusplus)
+endif()
 
 set(FLUX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FLUX_BUILD_BENCH OFF CACHE BOOL "" FORCE)
@@ -38,7 +42,7 @@ target_include_directories(lumin_strategy_engine PRIVATE
 target_compile_options(lumin_strategy_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(lumin-strategy-engine src/main.cpp)
-target_link_libraries(lumin-strategy-engine PRIVATE lumin::strategy_engine flux)
+target_link_libraries(lumin-strategy-engine PRIVATE lumin::strategy_engine flux lumin::tomlplusplus)
 target_compile_options(lumin-strategy-engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 option(LUMIN_STRATEGY_BUILD_TESTS "Build algorithm strategy tests" ON)

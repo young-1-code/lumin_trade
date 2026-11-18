@@ -1,0 +1,10 @@
+host = "127.0.0.1"
+port = 19992
+enable_ai = false
+admin_backend_url = "http://127.0.0.1:19991"
+ops_agent_service_token = "ops-agent-local-dev"
+llm_timeout_seconds = 8
+llm_max_tokens = 300
+llm_base_url = ""
+llm_model = ""
+llm_auth_token = ""

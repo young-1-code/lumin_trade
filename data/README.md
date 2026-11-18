@@ -43,7 +43,6 @@ python3 modules/market_data/tools/fetch_akshare.py \
 生成器可重复执行，适合 CI 和本地实验。行情回放进程使用扩展快照格式：
 
 ```bash
-/tmp/lumin_market_data_build/lumin-market-data \
-  --replay data/market_data/snapshots.csv \
-  --signals data/market_data/signals.jsonl --once
+# 将 config/market_data.toml 的 snapshot_file、signal_file 设为下列文件并开启 once
+bash scripts/start_market_data.sh
 ```

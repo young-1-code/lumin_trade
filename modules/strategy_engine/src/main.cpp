@@ -1,4 +1,5 @@
 #include "lumin/strategy_engine/process.hpp"
+#include "lumin/config/env.hpp"
 
 #include <csignal>
 #include <cstring>
@@ -25,6 +26,28 @@ void init_logging()
 
 void handle_signal(int) {
     if (g_process != nullptr) g_process->request_stop();
+}
+
+bool load_runtime_config(const std::string& path, bool& shared, std::string& topic_suffix,
+                         lumin::gw::Timing& timing, std::string& error)
+{
+    auto document = lumin::config::load_document(path, &error);
+    if (!document) return false;
+    const std::string mode = lumin::config::string_value(*document, "mode", "shared");
+    if (mode != "shared" && mode != "stdin") {
+        error = "strategy_engine mode must be shared or stdin";
+        return false;
+    }
+    shared = mode == "shared";
+    topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    if (const auto* table = lumin::config::table_value(*document, "timing")) {
+        timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
+        timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", timing.silence_ms);
+        timing.push_timeout_ms = lumin::config::integer_value(*table, "push_timeout_ms", timing.push_timeout_ms);
+        timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", timing.retry_ms);
+        timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", timing.probe_silence_ms);
+    }
+    return true;
 }
 
 class StdinTransport final : public lumin::strategy::IProcessTransport {
@@ -250,9 +273,8 @@ int self_check() {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--help") {
-        std::cout << "lumin-strategy-engine [--self-check|--shared [--topic-suffix SUFFIX]]\n"
-                     "  --shared subscribes lumin.gw.reports/lumin.md.snapshot and publishes lumin.eng.evt\n"
-                     "  --topic-suffix SUFFIX isolates one Shared-memory integration run\n"
+        std::cout << "lumin-strategy-engine --config FILE\n"
+                     "  config mode=shared subscribes reports/market and publishes engine events\n"
                      "stdin commands: create/start/pause/resume/stop/market/fill\n";
         return 0;
     }
@@ -265,26 +287,28 @@ int main(int argc, char** argv) {
 
     init_logging();
 
+    std::string config_file = "config/strategy_engine.toml";
+    if (argc == 3 && std::string(argv[1]) == "--config") config_file = argv[2];
+    else if (argc != 1) {
+        FLUX_ERROR(flux::get("strategy-engine"), "only --config FILE is accepted");
+        flux::shutdown();
+        return 2;
+    }
     bool shared = false;
     std::string topic_suffix;
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--shared") {
-            shared = true;
-        } else if (arg == "--topic-suffix" && i + 1 < argc) {
-            topic_suffix = argv[++i];
-        } else {
-            FLUX_ERROR(flux::get("strategy-engine"), "unknown argument: {}", arg);
-            flux::shutdown();
-            return 2;
-        }
+    lumin::gw::Timing timing;
+    std::string config_error;
+    if (!load_runtime_config(config_file, shared, topic_suffix, timing, config_error)) {
+        FLUX_ERROR(flux::get("strategy-engine"), "invalid config {}: {}", config_file, config_error);
+        flux::shutdown();
+        return 2;
     }
 
     std::unique_ptr<lumin::strategy::IProcessTransport> transport;
     lumin::strategy::SharedTransport* shared_transport_ptr = nullptr;
     if (shared) {
         auto shared_transport = std::make_unique<lumin::strategy::SharedTransport>(
-            lumin::strategy::SharedTransport::Config{topic_suffix, {}});
+            lumin::strategy::SharedTransport::Config{topic_suffix, timing});
         std::string error;
         const int result = shared_transport->init(&error);
         if (result != 0) {

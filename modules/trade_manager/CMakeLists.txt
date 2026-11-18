@@ -10,6 +10,10 @@ if(NOT TARGET lumin::comm)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm
                      ${CMAKE_CURRENT_BINARY_DIR}/lumin_comm)
 endif()
+if(NOT TARGET lumin::tomlplusplus)
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus
+                     ${CMAKE_CURRENT_BINARY_DIR}/lumin_tomlplusplus)
+endif()
 
 add_library(lumin_trade_manager_core STATIC
     src/manager.cpp
@@ -30,6 +34,7 @@ target_compile_options(lumin_trade_manager_core PRIVATE -Wall -Wextra -Wpedantic
 
 add_executable(lumin-trade-manager src/main.cpp)
 target_compile_options(lumin-trade-manager PRIVATE -Wall -Wextra -Wpedantic)
+target_link_libraries(lumin-trade-manager PRIVATE lumin::tomlplusplus)
 
 option(LUMIN_TRADE_MANAGER_BUILD_TESTS "Build trade-manager tests" ON)
 if(LUMIN_TRADE_MANAGER_BUILD_TESTS)

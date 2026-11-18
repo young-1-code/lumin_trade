@@ -1,0 +1,10 @@
+mode = "shared"
+topic_suffix = ""
+grpc_addr = ""
+
+[timing]
+heartbeat_ms = 1000
+silence_ms = 3000
+push_timeout_ms = 200
+retry_ms = 100
+probe_silence_ms = 3000

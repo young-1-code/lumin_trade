@@ -6,15 +6,13 @@ source "$SCRIPT_DIR/lib/common.sh"
 
 APP_DIR="$LUMIN_ROOT_DIR/modules/portal/frontend/trade-web"
 BIN="$APP_DIR/node_modules/.bin/vite"
+CONFIG_FILE="${LUMIN_CONFIG_FILE:-$LUMIN_ROOT_DIR/config/trade_web.toml}"
 lumin_require_command node
 lumin_require_executable "$BIN"
+lumin_require_file "$CONFIG_FILE"
 
-export HOST="${HOST:-0.0.0.0}"
-export PORT="${TRADE_WEB_PORT:-${PORT:-9990}}"
-export VITE_API_MODE="${VITE_API_MODE:-mock}"
-export VITE_API_BASE="${VITE_API_BASE:-http://127.0.0.1:19990}"
-export VITE_WS_URL="${VITE_WS_URL:-ws://127.0.0.1:19990/ws}"
+export LUMIN_CONFIG_FILE="$CONFIG_FILE"
 
 cd "$APP_DIR"
-echo "trade-web (${VITE_API_MODE}) listening on http://localhost:${PORT}"
-exec "$BIN" --host "$HOST" --port "$PORT" "$@"
+echo "trade-web using $CONFIG_FILE"
+exec "$BIN"

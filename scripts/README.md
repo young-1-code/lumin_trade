@@ -5,50 +5,46 @@
 ## 门户与运维
 
 ```bash
-bash scripts/start_trade_backend.sh       # 交易 BFF，19990
-bash scripts/start_admin_backend.sh       # 管理 BFF，19991
-bash scripts/start_ops_monitor_agent.sh   # ops-monitor-agent，19992
-bash scripts/start_trade_web.sh           # 交易终端，9990，默认 Mock
-bash scripts/start_admin_web.sh           # 管理后台，9991
+bash scripts/start_trade_backend.sh       # 交易 BFF，读取 config/trade_backend.toml
+bash scripts/start_admin_backend.sh       # 管理 BFF，读取 config/admin_backend.toml
+bash scripts/start_ops_monitor_agent.sh   # ops-monitor-agent，读取 config/ops_monitor_agent.toml
+bash scripts/start_trade_web.sh           # 交易终端，读取 config/trade_web.toml
+bash scripts/start_admin_web.sh           # 管理后台，读取 config/admin_web.toml
 bash scripts/start_portal.sh              # 一次启动以上五个组件
 ```
 
-组合启动时分别用 `TRADE_BACKEND_PORT`、`ADMIN_BACKEND_PORT`、`OPS_AGENT_PORT`、`TRADE_WEB_PORT` 和 `ADMIN_WEB_PORT` 改端口；单组件脚本仍可用通用的 `PORT`。
+组件端口、BFF 地址、API 模式和 Agent 参数统一编辑对应的 `config/*.toml`。启动脚本只传入配置文件，不再接受 `PORT`、`HOST` 或 `VITE_*` 业务参数。需要临时选择另一份配置时设置 `LUMIN_CONFIG_FILE=/绝对或相对路径`。
 
-交易终端切换到真实 BFF：
-
-```bash
-VITE_API_MODE=real \
-VITE_API_BASE=http://127.0.0.1:19990 \
-VITE_WS_URL=ws://127.0.0.1:19990/ws \
-bash scripts/start_trade_web.sh
-```
-
-Agent 默认使用本地开发凭证 `ops-agent-local-dev`，与管理 BFF 的默认配置一致。生产环境应通过环境变量覆盖 `OPS_AGENT_SERVICE_TOKEN`，不要把密钥写进脚本。
+Agent 默认使用配置文件中的本地开发凭证 `ops-agent-local-dev`；部署时直接修改 `config/ops_monitor_agent.toml` 和 `config/admin_backend.toml` 中的服务认证配置。
 
 ## 交易核心
 
 ```bash
 bash scripts/start_market_data.sh       # 离线行情/信号回放
 bash scripts/start_strategy_engine.sh   # Shared 策略引擎
-bash scripts/start_trade_gateway.sh     # 交易网关，默认内存状态
+bash scripts/start_trade_gateway.sh     # 交易网关
 bash scripts/start_query_gateway.sh     # 查询网关
+bash scripts/start_trade_manager.sh    # 交易管理器
 bash scripts/start_t0_strategy.sh       # T0 策略进程
-bash scripts/start_trading_core.sh      # 当前已实现的四个核心组件按依赖顺序一起启动；trade-manager 待实现
+bash scripts/start_trading_core.sh      # 核心组件按依赖顺序一起启动
 ```
 
-核心脚本支持这些常用变量：
+所有组件的运行参数集中在根目录 `config/*.toml`。启动脚本只选择默认配置文件并传给组件；不再通过启动参数或环境变量覆盖业务参数。需要临时使用另一份配置时，仅设置 `LUMIN_CONFIG_FILE=/绝对或相对路径`。
 
-| 变量 | 默认值 | 用途 |
+核心配置文件：`market_data.toml`、`strategy_engine.toml`、`trade_gateway.toml`、`query_gateway.toml`、`trade_manager.toml`、`t0_strategy.toml`。
+
+核心配置中的常用字段：
+
+| 字段 | 默认值 | 用途 |
 |---|---|---|
-| `LUMIN_TOPIC_SUFFIX` | 空 | 为一组 Shared 通道加隔离后缀 |
-| `LUMIN_SHARED_MEMORY_PREFIX` | Linux `/dev/shm/btchanel`，macOS `$TMPDIR/lumin_trade_shared` | Shared IPC 目录 |
-| `LUMIN_BUILD_JOBS` | `2` | CMake 并行编译数 |
-| `LUMIN_MD_SNAPSHOTS` / `LUMIN_MD_SIGNALS` | `data/market_data` 下的离线 fixture | 行情和信号回放文件 |
-| `LUMIN_TRADE_GATEWAY_GRPC_ADDR` | 空 | 启用 trade_gateway gRPC 写服务，例如 `127.0.0.1:50051` |
-| `LUMIN_QUERY_GATEWAY_GRPC_ADDR` | 空 | 启用 query_gateway gRPC 服务，例如 `127.0.0.1:55054` |
+| `mode` / `topic_suffix` | `shared` / 空 | 运行模式和 Shared 通道隔离后缀 |
+| `timing.*` | 见模板 | 心跳、重试、静默与推送超时 |
+| `grpc_addr` | 空 | 可选 gRPC 监听地址 |
+| `snapshot_file` / `signal_file` | `data/market_data` 下的 fixture | 行情和信号回放文件 |
 
-一次性进程级冒烟仍使用 `scripts/run_process_smoke.sh`；它会自行构建、启动和清理隔离进程，不与上述常驻脚本混用。
+Shared IPC 目录仍由 `LUMIN_SHARED_MEMORY_PREFIX` 选择，CMake 并行度仍由 `LUMIN_BUILD_JOBS` 选择；这两个是构建/运行环境设置，不是组件业务参数。
+
+一次性进程级冒烟仍使用 `scripts/run_process_smoke.sh`；它会生成临时 TOML 配置并以 `--config` 启动各进程，自行构建、启动和清理隔离进程，不与上述常驻脚本混用。
 
 `modules/ai_signal` 当前是 Python 推理库，没有独立 HTTP/常驻进程入口；测试方式仍是：
 

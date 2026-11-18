@@ -72,9 +72,35 @@ void print_help()
         "lumin-trade-gw: trade_gateway 骨架(双进程拆分)\n"
         "  subscribe: %s, %s\n"
         "  publish:   %s, %s\n"
-        "  usage:     lumin-trade-gw [--help|--self-check] [--topic-suffix SUFFIX] [--demo] [--grpc-addr HOST:PORT] [--config PATH] [--memory-state]\n"
+        "  usage:     lumin-trade-gw --config FILE\n"
         "  defaults:  heartbeat=1000ms silence=3000ms push_timeout=200ms retry=100ms\n",
         lumin::gw::kTopicEngEvt, lumin::gw::kTopicMdSnapshot, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout);
+}
+
+bool load_runtime_config(const std::string& path, std::string& topic_suffix, bool& demo,
+                         std::string& grpc_addr, std::string& env_file, bool& memory_state,
+                         lumin::gw::Timing& timing, std::string& error)
+{
+    auto document = lumin::config::load_document(path, &error);
+    if (!document) return false;
+    const std::string mode = lumin::config::string_value(*document, "mode", "shared");
+    if (mode != "shared") {
+        error = "trade_gateway mode must be shared";
+        return false;
+    }
+    topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    demo = lumin::config::boolean_value(*document, "demo_mode", false);
+    grpc_addr = lumin::config::string_value(*document, "grpc_addr");
+    env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
+    memory_state = lumin::config::boolean_value(*document, "memory_state", true);
+    if (const auto* table = lumin::config::table_value(*document, "timing")) {
+        timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
+        timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", timing.silence_ms);
+        timing.push_timeout_ms = lumin::config::integer_value(*table, "push_timeout_ms", timing.push_timeout_ms);
+        timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", timing.retry_ms);
+        timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", timing.probe_silence_ms);
+    }
+    return true;
 }
 
 void init_logging()
@@ -84,14 +110,15 @@ void init_logging()
     flux::init(std::move(config));
 }
 
-int run_default(const std::string& topic_suffix = {}, bool demo = false, const std::string& grpc_addr = {},
-                const std::string& config_path = "config/env.toml", bool force_memory = false)
+int run_default(const std::string& topic_suffix, bool demo, const std::string& grpc_addr,
+                const std::string& config_path, bool force_memory, const lumin::gw::Timing& timing)
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
     cfg.topic_suffix = topic_suffix;
     cfg.demo_mode = demo;
     cfg.resequence_external_reports = true;
+    cfg.timing = timing;
 
     log_line("trade-gateway", "starting (Shared; waiting for engine/md via subscribe retry)" +
                                   (topic_suffix.empty() ? std::string{} : " suffix=" + topic_suffix));
@@ -328,34 +355,29 @@ int main(int argc, char** argv)
         return result;
     }
     init_logging();
+    std::string config_file = "config/trade_gateway.toml";
+    if (argc == 3 && std::strcmp(argv[1], "--config") == 0) config_file = argv[2];
+    else if (argc != 1) {
+        print_help();
+        flux::shutdown();
+        return 2;
+    }
     std::string topic_suffix;
     bool demo = false;
     std::string grpc_addr;
-    std::string config_path = std::getenv("LUMIN_ENV_FILE") != nullptr ? std::getenv("LUMIN_ENV_FILE")
-                                                                           : "config/env.toml";
-    bool force_memory = false;
-    for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--topic-suffix") == 0 && i + 1 < argc) {
-            topic_suffix = argv[++i];
-        } else if (std::strcmp(argv[i], "--demo") == 0) {
-            demo = true;
-        } else if (std::strcmp(argv[i], "--grpc-addr") == 0 && i + 1 < argc) {
-            grpc_addr = argv[++i];
-        } else if (std::strcmp(argv[i], "--config") == 0 && i + 1 < argc) {
-            config_path = argv[++i];
-        } else if (std::strcmp(argv[i], "--memory-state") == 0) {
-            force_memory = true;
-        } else {
-            FLUX_ERROR(flux::get("trade-gateway"), "unknown argument: {}", argv[i]);
-            print_help();
-            flux::shutdown();
-            return 2;
-        }
+    std::string env_file;
+    bool force_memory = true;
+    lumin::gw::Timing timing;
+    std::string config_error;
+    if (!load_runtime_config(config_file, topic_suffix, demo, grpc_addr, env_file, force_memory, timing, config_error)) {
+        FLUX_ERROR(flux::get("trade-gateway"), "invalid config {}: {}", config_file, config_error);
+        flux::shutdown();
+        return 2;
     }
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, demo, grpc_addr, config_path, force_memory);
+    const int result = run_default(topic_suffix, demo, grpc_addr, env_file, force_memory, timing);
     flux::shutdown();
     return result;
 }

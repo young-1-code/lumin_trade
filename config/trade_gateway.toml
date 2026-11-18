@@ -1,0 +1,14 @@
+# 交易网关。Redis 连接参数放在 env_file 指向的统一部署配置中。
+mode = "shared"
+topic_suffix = ""
+demo_mode = false
+memory_state = true
+grpc_addr = ""
+env_file = "config/env.toml"
+
+[timing]
+heartbeat_ms = 1000
+silence_ms = 3000
+push_timeout_ms = 200
+retry_ms = 100
+probe_silence_ms = 3000

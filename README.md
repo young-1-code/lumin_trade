@@ -116,7 +116,7 @@ lumin_trade/
 | 管理后台服务 | `modules/portal/backend/admin-backend` | Node.js 管控服务（Admin API、配置中心、监控聚合与审计模块）；当前以内存仓储模拟 |
 | 自动化运维监控 Agent | `modules/ops/monitor_agent` | Python 3.11+ 交易日只读监控、MySQL/Redis/日志备库查询白名单、可选 OpenAI 兼容诊断、Incident/outbox 和 admin-backend 推送；默认禁止动作 |
 
-尚未在本仓库实现：trade-manager 的 MySQL 客户端生产适配、完整历史查询/对账/结算/绩效任务和真实 LDP/CTP 适配器、管理后台服务的生产级配置/监控适配、Redis 主从状态镜像，以及 RESYNC 实体重放。trade_gateway 已可从 `config/env.toml` 读取 `redis_url` 并在启用 hiredis 时使用 RedisStateStore；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade-manager 的完整迁移和真实柜台桥接仍待接入。
+尚未在本仓库实现：trade-manager 的 MySQL 客户端生产适配、完整历史查询/对账/结算/绩效任务和真实 LDP/CTP 适配器、Redis 主从状态镜像，以及 RESYNC 实体重放。`admin-backend` 管理域已经支持从 `config/env.toml` 读取 MySQL 并持久化管理数据；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel。交易 BFF 到 trade-manager 的完整迁移和真实柜台桥接仍待接入。
 
 各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `docs/specs/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
 
@@ -185,7 +185,6 @@ PYTHONPATH=modules python3 -m unittest discover -s modules/ai_signal/single_timi
 cd modules/portal/backend/trade-backend
 pnpm install --registry https://registry.npmmirror.com
 pnpm test
-pnpm dev    # 默认 0.0.0.0:19990，可用 PORT / HOST 覆盖
 ```
 
 管理后台服务（API + 控制面 worker）：
@@ -193,29 +192,27 @@ pnpm dev    # 默认 0.0.0.0:19990，可用 PORT / HOST 覆盖
 ```bash
 cd modules/portal/backend/admin-backend
 npm test
-npm start             # API + worker；健康检查 http://127.0.0.1:19991/healthz
-npm run start:api     # 只启动 API 角色
-npm run start:worker  # 只启动控制面 worker
+npm start             # 组件启动统一由 scripts/start_admin_backend.sh 管理
 ```
 
 交易终端与管理后台（各自目录内 `npm install` 后）：
 
 ```bash
-npm run dev      # Vite
 npm test
 npm run build
 ```
 
-交易终端默认 `VITE_API_MODE=mock`。对接 trade-backend：
+所有常驻组件统一从根目录 `config/*.toml` 读取启动参数，直接使用脚本启动：
 
 ```bash
-VITE_API_MODE=real \
-VITE_API_BASE=http://127.0.0.1:19990 \
-VITE_WS_URL=ws://127.0.0.1:19990/ws \
-npm run dev
+bash scripts/start_trading_core.sh   # market-data、strategy-engine、trade-gateway、query-gateway、trade-manager
+bash scripts/start_portal.sh         # trade/admin BFF、ops agent、两个 Web
+bash scripts/start_t0_strategy.sh    # T0 策略进程（按需）
 ```
 
-交易终端默认访问 `http://localhost:9990`，管理后台默认访问 `http://localhost:9991`。
+端口、地址、Shared topic 后缀、回放文件和 gRPC 监听地址直接编辑对应的配置文件。启动脚本只传入 `--config FILE`（Node/Python 通过 `LUMIN_CONFIG_FILE` 选择文件），不再通过 `PORT`、`HOST` 或 `VITE_*` 传入业务参数；临时切换配置时设置 `LUMIN_CONFIG_FILE`。
+
+逐个启动时可使用 `scripts/README.md` 中的组件脚本。交易终端默认访问 `http://localhost:9990`，管理后台默认访问 `http://localhost:9991`，实际地址以 `config/trade_web.toml` 和 `config/admin_web.toml` 为准。
 
 开发账号、验证码和本地 TOTP 只存在于对应模块 README，仅供本机联调，不能用于任何共享或生产环境。
 

@@ -8,9 +8,10 @@ MARKET_BUILD="${BUILD_DIR}/market_data"
 GATEWAY_BUILD="${BUILD_DIR}/gateway"
 STRATEGY_BUILD="${BUILD_DIR}/strategy_engine"
 LOG_DIR="${BUILD_DIR}/logs"
-SUFFIX="${LUMIN_MVP_TOPIC_SUFFIX:---mvp-${$}}"
+CONFIG_DIR="${BUILD_DIR}/config"
+SUFFIX="${LUMIN_MVP_TOPIC_SUFFIX:---mvp-$$}"
 BFF_DIR="${LUMIN_BFF_DIR:-${ROOT_DIR}/modules/portal/backend/trade-backend}"
-BFF_PORT="${LUMIN_MVP_BFF_PORT:-19991}"
+BFF_PORT="${LUMIN_MVP_BFF_PORT:-19993}"
 BFF_ENABLED="${LUMIN_MVP_BFF:-0}"
 BFF_SUMMARY=""
 if [[ "$BFF_ENABLED" == "1" ]]; then
@@ -53,8 +54,56 @@ cmake --build "$GATEWAY_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
 cmake -S "${ROOT_DIR}/modules/strategy_engine" -B "$STRATEGY_BUILD" -DLUMIN_STRATEGY_BUILD_TESTS=OFF
 cmake --build "$STRATEGY_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
 
-mkdir -p "$LOG_DIR"
+mkdir -p "$LOG_DIR" "$CONFIG_DIR"
 rm -f "$LOG_DIR"/*.log
+
+QUERY_GRPC_ADDR="${LUMIN_MVP_QUERY_GRPC_ADDR:-}"
+TRADE_GRPC_ADDR="${LUMIN_MVP_GRPC_ADDR:-}"
+if [[ "$BFF_ENABLED" == "1" ]]; then
+  QUERY_GRPC_ADDR="${QUERY_GRPC_ADDR:-127.0.0.1:55054}"
+  TRADE_GRPC_ADDR="${TRADE_GRPC_ADDR:-127.0.0.1:55051}"
+fi
+
+# The smoke process uses the same configuration contract as the regular
+# startup scripts. Test-specific values live in generated TOML files rather
+# than being passed as component command-line flags.
+cat >"$CONFIG_DIR/query_gateway.toml" <<EOF
+mode = "shared"
+topic_suffix = "$SUFFIX"
+grpc_addr = "$QUERY_GRPC_ADDR"
+EOF
+cat >"$CONFIG_DIR/strategy_engine.toml" <<EOF
+mode = "shared"
+topic_suffix = "$SUFFIX"
+EOF
+cat >"$CONFIG_DIR/trade_gateway.toml" <<EOF
+mode = "shared"
+topic_suffix = "$SUFFIX"
+demo_mode = true
+memory_state = true
+grpc_addr = "$TRADE_GRPC_ADDR"
+env_file = "$ROOT_DIR/config/env.toml"
+EOF
+cat >"$CONFIG_DIR/market_data.toml" <<EOF
+mode = "shared"
+topic_suffix = "$SUFFIX"
+snapshot_file = "$SNAPSHOTS"
+signal_file = "$SIGNALS"
+interval_ms = ${LUMIN_MVP_INTERVAL_MS:-10}
+start_delay_ms = ${LUMIN_MVP_START_DELAY_MS:-500}
+once = true
+EOF
+if [[ "$BFF_ENABLED" == "1" ]]; then
+  cat >"$CONFIG_DIR/trade_backend.toml" <<EOF
+host = "127.0.0.1"
+port = $BFF_PORT
+api_mode = "real"
+market_replay = false
+market_replay_interval_ms = 3000
+trade_gateway_grpc_addr = "$TRADE_GRPC_ADDR"
+query_gateway_grpc_addr = "$QUERY_GRPC_ADDR"
+EOF
+fi
 pids=()
 cleanup() {
   trap - EXIT INT TERM
@@ -68,31 +117,17 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "[1/4] start query_gateway"
-query_args=(--topic-suffix "$SUFFIX")
-if [[ -n "${LUMIN_MVP_QUERY_GRPC_ADDR:-}" ]]; then
-  query_args+=(--grpc-addr "$LUMIN_MVP_QUERY_GRPC_ADDR")
-elif [[ "$BFF_ENABLED" == "1" ]]; then
-  LUMIN_MVP_QUERY_GRPC_ADDR="127.0.0.1:55054"
-  query_args+=(--grpc-addr "$LUMIN_MVP_QUERY_GRPC_ADDR")
-fi
-"${GATEWAY_BUILD}/lumin-query-gw" "${query_args[@]}" >"$LOG_DIR/query.log" 2>&1 &
+"${GATEWAY_BUILD}/lumin-query-gw" --config "$CONFIG_DIR/query_gateway.toml" >"$LOG_DIR/query.log" 2>&1 &
 pids+=("$!")
 sleep 0.2
 
 echo "[2/4] start strategy_engine Shared transport"
-"${STRATEGY_BUILD}/lumin-strategy-engine" --shared --topic-suffix "$SUFFIX" >"$LOG_DIR/strategy.log" 2>&1 &
+"${STRATEGY_BUILD}/lumin-strategy-engine" --config "$CONFIG_DIR/strategy_engine.toml" >"$LOG_DIR/strategy.log" 2>&1 &
 pids+=("$!")
 sleep 0.2
 
 echo "[3/4] start trade_gateway demo MockAdapter"
-gateway_args=(--demo --topic-suffix "$SUFFIX")
-if [[ -n "${LUMIN_MVP_GRPC_ADDR:-}" ]]; then
-  gateway_args+=(--grpc-addr "$LUMIN_MVP_GRPC_ADDR")
-elif [[ "$BFF_ENABLED" == "1" ]]; then
-  LUMIN_MVP_GRPC_ADDR="127.0.0.1:55051"
-  gateway_args+=(--grpc-addr "$LUMIN_MVP_GRPC_ADDR")
-fi
-"${GATEWAY_BUILD}/lumin-trade-gw" "${gateway_args[@]}" >"$LOG_DIR/trade.log" 2>&1 &
+"${GATEWAY_BUILD}/lumin-trade-gw" --config "$CONFIG_DIR/trade_gateway.toml" >"$LOG_DIR/trade.log" 2>&1 &
 pids+=("$!")
 
 if [[ "$BFF_ENABLED" == "1" ]]; then
@@ -103,10 +138,8 @@ if [[ "$BFF_ENABLED" == "1" ]]; then
   echo "[4/5] start trade-backend BFF"
   (
     cd "$BFF_DIR"
-    PORT="$BFF_PORT" HOST=127.0.0.1 \
-      TRADE_GATEWAY_GRPC_ADDR="$LUMIN_MVP_GRPC_ADDR" \
-      QUERY_GATEWAY_GRPC_ADDR="$LUMIN_MVP_QUERY_GRPC_ADDR" \
-      node_modules/.bin/tsx src/main.ts
+    LUMIN_CONFIG_FILE="$CONFIG_DIR/trade_backend.toml" \
+      node --import tsx/esm src/main.ts
   ) >"$LOG_DIR/bff.log" 2>&1 &
   pids+=("$!")
 fi
@@ -115,10 +148,7 @@ fi
 # before waiting for the gateway ready log.  Keep a small interval so both
 # consumers attach before the fixture is exhausted.
 echo "[$([[ "$BFF_ENABLED" == "1" ]] && echo 5 || echo 4)/$([[ "$BFF_ENABLED" == "1" ]] && echo 5 || echo 4)] replay market_data into the live chain"
-"${MARKET_BUILD}/lumin-market-data" --topic-suffix "$SUFFIX" \
-  --replay "$SNAPSHOTS" --signals "$SIGNALS" --once \
-  --interval-ms "${LUMIN_MVP_INTERVAL_MS:-10}" \
-  --start-delay-ms "${LUMIN_MVP_START_DELAY_MS:-500}" >"$LOG_DIR/market.log" 2>&1 &
+"${MARKET_BUILD}/lumin-market-data" --config "$CONFIG_DIR/market_data.toml" >"$LOG_DIR/market.log" 2>&1 &
 MARKET_PID="$!"
 pids+=("$MARKET_PID")
 
@@ -145,7 +175,7 @@ if ! grep -q "query-gateway: ready" "$LOG_DIR/query.log"; then
   cat "$LOG_DIR/query.log" >&2 || true
   exit 1
 fi
-if [[ -n "${LUMIN_MVP_QUERY_GRPC_ADDR:-}" ]] && \
+if [[ -n "$QUERY_GRPC_ADDR" ]] && \
    ! grep -q "ReportStream gRPC ready" "$LOG_DIR/query.log"; then
   echo "error: query_gateway gRPC endpoint did not become ready" >&2
   cat "$LOG_DIR/query.log" >&2 || true
@@ -202,7 +232,7 @@ fi
 cat <<MSG
 MVP process smoke passed (Shared IPC, suffix=${SUFFIX}).
   market_data -> strategy_engine -> trade_gateway demo fill -> query_gateway
-  ${LUMIN_MVP_QUERY_GRPC_ADDR:+query_gateway ReportStream -> optional gRPC endpoint ${LUMIN_MVP_QUERY_GRPC_ADDR}}
+  ${QUERY_GRPC_ADDR:+query_gateway ReportStream -> optional gRPC endpoint ${QUERY_GRPC_ADDR}}
   ${BFF_SUMMARY}
 Logs: ${LOG_DIR}
 MSG

@@ -4,6 +4,8 @@ import asyncio
 import hmac
 import json
 import os
+from pathlib import Path
+import tomllib
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -237,15 +239,33 @@ class AgentServer:
 
 def create_agent_server(*, agent: OpsMonitorAgent, token: str | None = None,
                         host: str | None = None, port: int | None = None) -> AgentServer:
-    return AgentServer(agent, token=token or os.getenv("OPS_AGENT_SERVICE_TOKEN", "ops-agent-local-dev"),
-                       host=host or os.getenv("HOST", "127.0.0.1"), port=int(port if port is not None else os.getenv("PORT", "19992")))
+    return AgentServer(agent, token=token or "ops-agent-local-dev",
+                       host=host or "127.0.0.1", port=int(port if port is not None else 19992))
 
 
 def main() -> None:
-    notifier = AdminBackendNotifier(base_url=os.getenv("ADMIN_BACKEND_URL", "http://127.0.0.1:19991"), token=os.getenv("OPS_AGENT_SERVICE_TOKEN", ""))
+    repository_root = Path(__file__).resolve().parents[4]
+    configured_path = os.getenv("LUMIN_CONFIG_FILE")
+    config_path = Path(configured_path) if configured_path else repository_root / "config/ops_monitor_agent.toml"
+    if not config_path.is_absolute():
+        config_path = repository_root / config_path
+    try:
+        with config_path.open("rb") as handle:
+            config = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise SystemExit(f"invalid ops-monitor-agent config {config_path}: {exc}") from exc
+    os.environ["OPS_AGENT_ENABLE_AI"] = str(bool(config.get("enable_ai", False))).lower()
+    os.environ["ANTHROPIC_BASE_URL"] = str(config.get("llm_base_url", os.getenv("ANTHROPIC_BASE_URL", "")))
+    os.environ["ANTHROPIC_MODEL"] = str(config.get("llm_model", os.getenv("ANTHROPIC_MODEL", "")))
+    os.environ["ANTHROPIC_AUTH_TOKEN"] = str(config.get("llm_auth_token", os.getenv("ANTHROPIC_AUTH_TOKEN", "")))
+    os.environ["OPS_AGENT_LLM_TIMEOUT_SECONDS"] = str(config.get("llm_timeout_seconds", 8))
+    os.environ["OPS_AGENT_LLM_MAX_TOKENS"] = str(config.get("llm_max_tokens", 300))
+    token = str(config.get("ops_agent_service_token", "ops-agent-local-dev"))
+    notifier = AdminBackendNotifier(base_url=str(config.get("admin_backend_url", "http://127.0.0.1:19991")), token=token)
     diagnosis_provider = create_env_diagnosis_provider()
     agent = create_default_agent(notifier=notifier, diagnosis_provider=diagnosis_provider)
-    runtime = create_agent_server(agent=agent)
+    runtime = create_agent_server(agent=agent, token=token, host=str(config.get("host", "127.0.0.1")),
+                                  port=int(config.get("port", 19992)))
     runtime.agent.start()
     print(f"ops-monitor-agent listening on http://{runtime.host}:{runtime.port}", flush=True)
     try:

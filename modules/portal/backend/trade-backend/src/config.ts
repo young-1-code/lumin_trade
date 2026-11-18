@@ -1,0 +1,41 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export interface TradeBackendConfig {
+  host: string;
+  port: number;
+  api_mode: string;
+  market_replay: boolean;
+  market_replay_interval_ms: number;
+  trade_gateway_grpc_addr: string;
+  query_gateway_grpc_addr: string;
+}
+
+function parseValue(raw: string): string | number | boolean {
+  const value = raw.replace(/\s+#.*$/, '').trim();
+  if (value.startsWith('"') && value.endsWith('"')) return value.slice(1, -1);
+  if (value === 'true' || value === 'false') return value === 'true';
+  const number = Number(value);
+  return Number.isFinite(number) ? number : value;
+}
+
+const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+
+export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FILE ?? path.resolve(repositoryRoot, 'config/trade_backend.toml')): TradeBackendConfig {
+  const values: Record<string, string | number | boolean> = {};
+  const resolvedPath = path.isAbsolute(configPath) ? configPath : path.resolve(repositoryRoot, configPath);
+  for (const line of readFileSync(resolvedPath, 'utf8').split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/);
+    if (match) values[match[1]] = parseValue(match[2]);
+  }
+  return {
+    host: String(values.host ?? '0.0.0.0'),
+    port: Number(values.port ?? 19990),
+    api_mode: String(values.api_mode ?? 'real'),
+    market_replay: Boolean(values.market_replay ?? false),
+    market_replay_interval_ms: Number(values.market_replay_interval_ms ?? 3000),
+    trade_gateway_grpc_addr: String(values.trade_gateway_grpc_addr ?? ''),
+    query_gateway_grpc_addr: String(values.query_gateway_grpc_addr ?? ''),
+  };
+}
