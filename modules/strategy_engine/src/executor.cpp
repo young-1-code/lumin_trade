@@ -286,8 +286,17 @@ public:
     void requeue_pending_orders() override
     {
         for (const auto& item : pending_) {
+            const bool cancel = status_ != ParentStatus::Running;
+            const bool already_queued = std::any_of(outputs_.begin(), outputs_.end(), [&](const Output& queued) {
+                if (cancel && queued.kind == OutputKind::ChildCancel)
+                    return queued.child_cancel.client_order_id == item.first;
+                if (!cancel && queued.kind == OutputKind::ChildOrder)
+                    return queued.child_order.client_order_id == item.first;
+                return false;
+            });
+            if (already_queued) continue;
             Output output;
-            if (status_ == ParentStatus::Running) {
+            if (!cancel) {
                 lumin::wire::ChildOrderMsg order{};
                 order.parent_id = config_.parent_id;
                 order.client_order_id = item.first;
