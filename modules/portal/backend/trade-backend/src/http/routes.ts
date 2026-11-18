@@ -18,6 +18,8 @@ interface Deps {
   auth: AuthService;
   idempotency: IdempotencyStore;
   gateway?: TradeGatewayClient;
+  /** Production must never mutate the process-local projection as a fallback. */
+  allowLocalMutations?: boolean;
 }
 
 function sendError(reply: FastifyReply, caught: unknown): void {
@@ -71,6 +73,12 @@ function operationScope(request: FastifyRequest, userId: string, acctId?: string
 
 export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   const { ledger, auth, idempotency } = deps;
+  const allowLocalMutations = deps.allowLocalMutations ?? true;
+  const requireWritePath = () => {
+    if (!allowLocalMutations && !deps.gateway) {
+      throw new ApiError(50302, '交易写入服务未连接，已禁止使用本地内存回退', 503);
+    }
+  };
 
   app.setErrorHandler((error, _request, reply) => {
     sendError(reply, error);
@@ -138,6 +146,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const session = guard(request);
       const input = request.body as PlaceOrderRequest;
       auth.requireAccount(session, input?.acctId);
+      requireWritePath();
       const scope = operationScope(request, session.userId, input.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
@@ -158,6 +167,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.delete('/api/v1/orders/:orderId', async (request, reply) => {
     try {
       const session = guard(request);
+      requireWritePath();
       const { orderId } = request.params as { orderId: string };
       const current = ledger.getOrder(orderId);
       auth.requireAccount(session, current.acctId);
@@ -183,6 +193,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     try {
       const session = guard(request);
       const filter = request.body as CancelBatchFilter;
+      requireWritePath();
       const requestedAccount = filter?.acctId;
       if (requestedAccount) auth.requireAccount(session, requestedAccount);
       const scope = operationScope(request, session.userId, requestedAccount);
@@ -277,6 +288,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const session = guard(request);
       const input = request.body as { acctId?: string };
       auth.requireAccount(session, input?.acctId);
+      requireWritePath();
       // Validate before crossing the process boundary. A malformed request
       // must never create an orphan parent in trade_gateway.
       ledger.validateCreateParent(request.body as never);
@@ -311,6 +323,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const body = request.body as { action: ParentAction } & Record<string, unknown>;
       const current = ledger.getParent(parentId);
       auth.requireAccount(session, current.parent.acctId);
+      requireWritePath();
       // Validate the local state and amend payload before forwarding to the
       // external strategy process, otherwise a rejected BFF request could
       // still mutate the live strategy.
@@ -384,6 +397,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const session = guard(request);
       const input = request.body as { acctId?: string };
       auth.requireAccount(session, input?.acctId);
+      requireWritePath();
       const scope = operationScope(request, session.userId, input.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
@@ -402,6 +416,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const { action } = request.body as { action: T0Action };
       const current = ledger.getInstance(instanceId);
       auth.requireAccount(session, current.instance.acctId);
+      requireWritePath();
       const scope = operationScope(request, session.userId, current.instance.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;

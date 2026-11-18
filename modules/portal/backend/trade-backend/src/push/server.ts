@@ -2,7 +2,6 @@ import websocket from '@fastify/websocket';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import type { AuthService } from '../auth/authService.js';
-import { WATCHLIST } from '../domain/seed.js';
 import type { Ledger } from '../domain/ledger.js';
 import type { PushGateway } from '../push/gateway.js';
 
@@ -94,11 +93,16 @@ export async function registerPush(app: FastifyInstance, deps: Deps): Promise<vo
   }
   // 行情定时跳。只推自选里的代码，订阅者由网关筛选。
   const timer = setInterval(() => {
-    for (const code of WATCHLIST) {
-      const { quote, tick } = ledger.tick(code);
-      push.publish({ topic: `quote:${code}`, type: 'quote.snapshot', data: quote });
-      if (tick) {
-        push.publish({ topic: `quote:${code}`, type: 'quote.tick', data: tick });
+    for (const code of ledger.watchlist()) {
+      try {
+        const { quote, tick } = ledger.tick(code);
+        push.publish({ topic: `quote:${code}`, type: 'quote.snapshot', data: quote });
+        if (tick) {
+          push.publish({ topic: `quote:${code}`, type: 'quote.tick', data: tick });
+        }
+      } catch {
+        // A production instance without a market source must remain quiet;
+        // it must never synthesize a quote just to keep the socket busy.
       }
     }
   }, quoteIntervalMs);

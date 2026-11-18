@@ -1,7 +1,11 @@
 host = "0.0.0.0"
 port = 19990
 api_mode = "real"
+env_file = "config/env.toml"
+storage_mode = "mysql"
+require_real_data = true
 market_replay = false
 market_replay_interval_ms = 3000
+trade_manager_grpc_addr = "127.0.0.1:55052"
 trade_gateway_grpc_addr = ""
-query_gateway_grpc_addr = ""
+query_gateway_grpc_addr = "127.0.0.1:55054"

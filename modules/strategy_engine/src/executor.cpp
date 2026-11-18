@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <string_view>
 
+#include "comm/codec/time.h"
 #include "comm/id_registry.h"
 
 namespace lumin::strategy {
@@ -541,12 +542,17 @@ private:
         output.parent_state.term_reason = term_reason;
         output.parent_state.filled_qty = filled_qty_;
         output.parent_state.avg_fill_price = avg_fill_price_e4_;
-        output.parent_state.ts_ns = market_.ts_ns;
+        // Replay fixtures can carry historical market timestamps. State
+        // events are process observations and must remain newer than the
+        // command acknowledgement in the BFF/read model, so never publish an
+        // event timestamp older than the local wall clock.
+        output.parent_state.ts_ns = event_ts_ns();
         outputs_.push_back(output);
     }
 
     void emit_progress(int64_t price)
     {
+        (void)price;
         Output output;
         output.kind = OutputKind::Progress;
         output.progress.parent_id = config_.parent_id;
@@ -556,8 +562,14 @@ private:
         output.progress.progress_ppm = config_.total_qty > 0
                                            ? static_cast<uint32_t>(std::min<int64_t>(kPpm, filled_qty_ * kPpm / config_.total_qty))
                                            : 0;
-        output.progress.ts_ns = market_.ts_ns > 0 ? market_.ts_ns : price;
+        output.progress.ts_ns = event_ts_ns();
         outputs_.push_back(output);
+    }
+
+    int64_t event_ts_ns() const
+    {
+        const int64_t now = static_cast<int64_t>(lumin::codec::epoch_ns_now());
+        return std::max<int64_t>(market_.ts_ns, now);
     }
 
 protected:

@@ -177,7 +177,7 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
     this.origin = url.origin;
   }
 
-  private unary(path: string, message: Buffer, metadata: Record<string, string>): Promise<Buffer> {
+  protected unary(path: string, message: Buffer, metadata: Record<string, string>): Promise<Buffer> {
     return new Promise((resolve, reject) => {
       const session = http2.connect(this.origin);
       const chunks: Buffer[] = [];
@@ -367,5 +367,108 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
     if (!fieldBool(fields, 1)) {
       throw new ApiError(Number(fieldBigInt(fields, 2, 40003n)), fieldString(fields, 3, '交易网关拒绝母单动作'));
     }
+  }
+}
+
+/**
+ * Northbound trade-manager client.  It shares the dependency-free HTTP/2 and
+ * protobuf framing implementation with the legacy gateway client, but uses
+ * TradeCommandService's durable command contract and acknowledgement fields.
+ */
+export class TradeManagerGrpcClient extends TradeGatewayGrpcClient {
+  private static managerState(fields: Decoded): string {
+    return fieldString(fields, 6, 'REJECTED');
+  }
+
+  private static ensureAccepted(fields: Decoded, fallback: string): void {
+    if (TradeManagerGrpcClient.managerState(fields) === 'REJECTED' || fieldBigInt(fields, 8) !== 0n) {
+      throw new ApiError(Number(fieldBigInt(fields, 8, 40003n)), fallback, 502);
+    }
+  }
+
+  async placeOrder(input: PlaceOrderRequest, idempotencyKey: string, actor: string): Promise<Order> {
+    if (input.price === null || !/^\d+$/.test(input.price) || input.price === '0') {
+      throw new ApiError(10001, '交易管理器 MVP 只支持带价格的限价单');
+    }
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.TradeCommandService/PlaceOrder',
+      Buffer.concat([
+        stringField(1, String(Date.now())), stringField(2, idempotencyKey),
+        intField(3, accountNumber(input.acctId)), intField(4, 0n), stringField(5, input.code),
+        intField(6, input.side === 'sell' ? 2n : 1n), intField(7, BigInt(input.price)),
+        intField(8, BigInt(input.quantity)), stringField(9, input.orderType),
+        stringField(10, input.bizType), intField(11, 1n),
+      ]),
+      { 'idempotency-key': idempotencyKey },
+    ));
+    TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝委托');
+    const orderId = fieldBigInt(fields, 2);
+    if (orderId <= 0n) throw new ApiError(50200, '交易管理器返回了无效订单号', 502);
+    const createdAt = Number(fieldBigInt(fields, 9, BigInt(Date.now() * 1_000_000)) / 1_000_000n);
+    return {
+      orderId: `GW-${orderId.toString()}`,
+      clientOrderId: input.clientOrderId ?? `GW-${orderId.toString()}`,
+      acctId: input.acctId, bizType: input.bizType, code: input.code, codeName: codeName(input.code),
+      side: input.side, orderType: input.orderType, price: input.price, quantity: input.quantity,
+      filledQty: 0, avgPrice: null, status: 'submitted', createdAt, updatedAt: createdAt,
+    };
+  }
+
+  async cancelOrder(orderId: string, idempotencyKey: string, actor: string): Promise<void> {
+    const numeric = orderIdNumber(orderId);
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.TradeCommandService/CancelOrder',
+      Buffer.concat([
+        stringField(1, String(Date.now())), stringField(2, idempotencyKey),
+        intField(3, numeric), intField(4, numeric), intField(5, numeric), intField(6, 1n),
+      ]),
+      { 'idempotency-key': idempotencyKey },
+    ));
+    TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝撤单');
+  }
+
+  async cancelBatch(orderIds: string[], idempotencyKey: string, actor: string): Promise<{ cancelled: number }> {
+    let cancelled = 0;
+    for (const orderId of orderIds) {
+      await this.cancelOrder(orderId, `${idempotencyKey}:${orderId}`, actor);
+      cancelled += 1;
+    }
+    return { cancelled };
+  }
+
+  async createParent(input: CreateParentRequest, idempotencyKey: string, actor: string): Promise<Pick<ParentOrder, 'parentId'>> {
+    const startNs = clockNs(input.startTime);
+    const endNs = clockNs(input.endTime);
+    if (endNs <= startNs) throw new ApiError(10001, '母单结束时间必须晚于开始时间');
+    const algo = input.benchmark === 'VWAP' ? 2n : 1n;
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.TradeCommandService/CreateParent',
+      Buffer.concat([
+        stringField(1, String(Date.now())), stringField(2, idempotencyKey),
+        intField(3, accountNumber(input.acctId)), intField(4, 0n), stringField(5, input.code),
+        intField(6, input.side === 'sell' ? 2n : 1n), intField(7, BigInt(input.targetQty)),
+        intField(8, algo), intField(9, startNs), intField(10, endNs), intField(11, priceE4(input.priceLimit)),
+      ]),
+      { 'idempotency-key': idempotencyKey },
+    ));
+    TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝母单');
+    const parentId = fieldBigInt(fields, 3);
+    if (parentId <= 0n) throw new ApiError(50200, '交易管理器返回了无效母单号', 502);
+    return { parentId: `P-${parentId.toString()}` };
+  }
+
+  async parentAction(parentId: string, action: ParentAction, params: Record<string, unknown> | undefined,
+    idempotencyKey: string, actor: string): Promise<void> {
+    const actionCode: Record<ParentAction, bigint> = { start: 2n, pause: 3n, resume: 4n, stop: 5n, amend: 6n };
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.TradeCommandService/ParentAction',
+      Buffer.concat([
+        stringField(1, String(Date.now())), stringField(2, idempotencyKey), intField(3, parentIdNumber(parentId)),
+        intField(4, actionCode[action]), intField(5, BigInt(Number(params?.remainingQty ?? 0))),
+        intField(6, priceE4(String(params?.priceLimit ?? ''))),
+      ]),
+      { 'idempotency-key': idempotencyKey },
+    ));
+    TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝母单动作');
   }
 }

@@ -19,9 +19,13 @@ const base = process.env.LUMIN_MVP_BFF_URL ?? `http://127.0.0.1:${port}`;
 const credentials = { username: 'trader01', password: 'lumin-trade', totp: '123456' };
 
 async function request(path, options = {}) {
+  const headers = {
+    ...(options.body === undefined ? {} : { 'content-type': 'application/json' }),
+    ...(options.headers ?? {}),
+  };
   const response = await fetch(`${base}${path}`, {
     ...options,
-    headers: { 'content-type': 'application/json', ...(options.headers ?? {}) },
+    headers,
   });
   const body = await response.json();
   if (!response.ok || body.code !== 0) {
@@ -58,14 +62,17 @@ const headers = { authorization: `Bearer ${login.token}` };
 const wsToken = (await request('/api/v1/auth/ws-token', { method: 'POST', headers })).wsToken;
 
 const now = new Date(Date.now() - 5_000);
-const end = new Date(Date.now() + 60_000);
+// Keep the replay smoke inside a single TWAP slice. The default strategy
+// interval is 30s; a 5s window makes the one generated child cover the full
+// target quantity so the real chain reaches FINISHED before the 15s WS bound.
+const end = new Date(Date.now() + 5_000);
 const idempotency = `bff-parent-smoke-${Date.now()}`;
 const parent = await request('/api/v1/parent-orders', {
   method: 'POST',
   headers: { ...headers, 'idempotency-key': idempotency },
   body: JSON.stringify({
     name: 'BFF 进程冒烟母单', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
-    targetQty: 100, benchmark: 'TWAP', startTime: timeText(now), endTime: timeText(end), priceLimit: '1800.00',
+    targetQty: 50, benchmark: 'TWAP', startTime: timeText(now), endTime: timeText(end), priceLimit: '1800.00',
   }),
 });
 if (!/^P-\d+$/.test(parent.parentId)) throw new Error(`unexpected parent id: ${parent.parentId}`);

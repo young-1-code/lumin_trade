@@ -14,9 +14,11 @@ import {
 } from './seed.js';
 import {
   ApiError,
+  type Account,
   type AuditLog,
   type CancelBatchFilter,
   type ChildOrder,
+  type CodeInfo,
   type CreateParentRequest,
   type CreateT0Request,
   type Fill,
@@ -83,6 +85,14 @@ function isMarginType(value: unknown): value is MarginType {
 export interface LedgerOptions {
   /** Optional deterministic captured-market provider used by local experiments. */
   replay?: MarketReplay;
+  /** Production starts with an empty projection; demo seed data is opt-in. */
+  seedData?: boolean;
+  /** Metadata loaded from the real admin/trade storage adapters. */
+  accounts?: Account[];
+  codes?: CodeInfo[];
+  watchlist?: string[];
+  /** Synthetic quotes are only enabled by the explicit local test mode. */
+  allowSyntheticQuotes?: boolean;
 }
 
 /** 价格定点（万分之一）相乘，结果仍是定点字符串，全程不用浮点。 */
@@ -230,6 +240,10 @@ export class Ledger {
   private counter = 1000;
   private readonly lastQuote = new Map<string, Quote>();
   private readonly replay?: MarketReplay;
+  private readonly accountCatalog: Account[];
+  private readonly codeCatalog: CodeInfo[];
+  private readonly watchlistCatalog: string[];
+  private readonly allowSyntheticQuotes: boolean;
   private readonly processedGatewayReports = new Set<string>();
   /** Per-child cumulative quantities let parent progress aggregate split orders. */
   private readonly gatewayChildFills = new Map<string, number>();
@@ -252,13 +266,26 @@ export class Ledger {
 
   constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
     this.replay = options.replay;
+    this.accountCatalog = (options.accounts ?? ACCOUNTS).map((item) => ({ ...item }));
+    this.codeCatalog = (options.codes ?? CODES).map((item) => ({ ...item }));
+    this.watchlistCatalog = [...(options.watchlist ?? WATCHLIST)];
+    this.allowSyntheticQuotes = options.allowSyntheticQuotes ?? true;
     const base = Date.now();
-    this.orders = seedOrders(base);
-    this.fills = seedFills(base);
-    this.parents = seedParents(base);
-    this.instances = seedInstances(base);
-    this.alerts = seedAlerts(base);
-    this.audits = seedAudits(base);
+    if (options.seedData ?? true) {
+      this.orders = seedOrders(base);
+      this.fills = seedFills(base);
+      this.parents = seedParents(base);
+      this.instances = seedInstances(base);
+      this.alerts = seedAlerts(base);
+      this.audits = seedAudits(base);
+    } else {
+      this.orders = [];
+      this.fills = [];
+      this.parents = [];
+      this.instances = [];
+      this.alerts = [];
+      this.audits = [];
+    }
   }
 
   private nextId(prefix: string): string {
@@ -278,15 +305,15 @@ export class Ledger {
   }
 
   accounts() {
-    return ACCOUNTS.map((item) => ({ ...item }));
+    return this.accountCatalog.map((item) => ({ ...item }));
   }
 
   codes() {
-    return CODES.map((item) => ({ ...item }));
+    return this.codeCatalog.map((item) => ({ ...item }));
   }
 
   watchlist() {
-    return [...WATCHLIST];
+    return [...this.watchlistCatalog];
   }
 
   boot(accountIds?: readonly string[]) {
@@ -302,7 +329,7 @@ export class Ledger {
   /** Resolve the account owning a private push topic. */
   accountForTopic(topic: string): string | undefined {
     const direct = /^(?:orders|risk|account):([^:]+)$/.exec(topic);
-    if (direct) return direct[1];
+    if (direct && this.accountCatalog.some((account) => account.acctId === direct[1])) return direct[1];
     const parent = /^parent:([^:]+)$/.exec(topic);
     if (parent) return this.findParentByGatewayId(parent[1])?.acctId;
     const instance = /^t0:([^:]+)$/.exec(topic);
@@ -311,10 +338,14 @@ export class Ledger {
   }
 
   quote(code: string): Quote {
-    if (!CODES.some((item) => item.code === code)) {
+    if (!this.codeCatalog.some((item) => item.code === code)) {
       throw new ApiError(10002, '标的不存在', 404);
     }
-    const quote = this.replay?.quote(code) ?? quoteFor(code, Date.now());
+    const replayQuote = this.replay?.quote(code);
+    if (!replayQuote && !this.allowSyntheticQuotes) {
+      throw new ApiError(50301, '行情源未连接，暂时无法提供行情', 503);
+    }
+    const quote = replayQuote ?? quoteFor(code, Date.now());
     this.lastQuote.set(code, quote);
     return quote;
   }
@@ -324,13 +355,16 @@ export class Ledger {
    * 返回需要推送的帧，调用方决定发给谁。
    */
   tick(code: string): { quote: Quote; tick: QuoteTick | null } {
-    if (!CODES.some((item) => item.code === code)) {
+    if (!this.codeCatalog.some((item) => item.code === code)) {
       throw new ApiError(10002, '标的不存在', 404);
     }
     const replayTick = this.replay?.tick(code, this.lastQuote.get(code));
     if (replayTick) {
       this.lastQuote.set(code, replayTick.quote);
       return replayTick;
+    }
+    if (!this.allowSyntheticQuotes) {
+      throw new ApiError(50301, '行情源未连接，暂时无法提供行情', 503);
     }
     const prev = this.lastQuote.get(code) ?? quoteFor(code, Date.now());
     const base = BigInt(PRICE_BASE[code] ?? '1000000');
@@ -354,10 +388,10 @@ export class Ledger {
   }
 
   placeOrder(input: PlaceOrderRequest, actor: string): Order {
-    if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+    if (!this.accountCatalog.some((item) => item.acctId === input.acctId)) {
       throw new ApiError(10004, '账户不存在');
     }
-    if (!CODES.some((item) => item.code === input.code)) {
+    if (!this.codeCatalog.some((item) => item.code === input.code)) {
       throw new ApiError(10002, '标的不存在');
     }
     if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
@@ -489,6 +523,43 @@ export class Ledger {
           this.emit(`orders:${order.acctId}`, 'order.accept', { ...order });
         }
       }
+    }
+    // A fresh BFF has no local seed rows in production. Materialize an order
+    // directly from the authoritative query_gateway report so historical
+    // orders/fills survive a restart and become visible immediately.
+    if (!order && numericId !== '0' && report.acctId && report.symbol && this.accountCatalog.some((item) => item.acctId === report.acctId)) {
+      const stamp = report.tsNs ? epochNsToMs(report.tsNs) : Date.now();
+      const quantity = Math.max(1, Math.trunc(Math.max(report.qty ?? 0, report.filledQty ?? 0)));
+      const filledQty = Math.max(0, Math.trunc(report.filledQty ?? (report.reportType === 'fill' ? quantity : 0)));
+      const status: Order['status'] = report.reportType === 'rejected'
+        ? 'rejected'
+        : report.reportType === 'cancelled'
+          ? 'cancelled'
+          : report.reportType === 'fill' && filledQty >= quantity
+            ? 'filled'
+            : report.reportType === 'fill' && filledQty > 0
+              ? 'partial'
+              : 'submitted';
+      order = {
+        orderId: `GW-${numericId}`,
+        clientOrderId: report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`,
+        acctId: report.acctId,
+        bizType: this.accountCatalog.find((item) => item.acctId === report.acctId)?.bizType ?? 'spot',
+        code: report.symbol,
+        codeName: codeName(report.symbol),
+        side: report.side ?? 'buy',
+        orderType: 'limit',
+        price: report.price ?? null,
+        quantity,
+        filledQty: Math.min(quantity, filledQty),
+        avgPrice: report.avgFillPrice ?? (report.price && filledQty > 0 ? report.price : null),
+        status,
+        ...(report.errorCode ? { errorCode: report.errorCode, rejectReason: `柜台拒绝（${report.errorCode}）` } : {}),
+        createdAt: stamp,
+        updatedAt: stamp,
+      };
+      this.orders = [order, ...this.orders];
+      this.emit(`orders:${order.acctId}`, status === 'rejected' ? 'order.reject' : 'order.ack', { ...order });
     }
     if (!order) return null;
 
@@ -820,7 +891,7 @@ export class Ledger {
   }
 
   positions(acctId: string): PositionsData {
-    if (!ACCOUNTS.some((item) => item.acctId === acctId)) {
+    if (!this.accountCatalog.some((item) => item.acctId === acctId)) {
       throw new ApiError(10004, '账户不存在', 404);
     }
     const held = this.orders.filter(
@@ -854,7 +925,7 @@ export class Ledger {
       marketValue,
       totalAsset: (1_000_000_000_000n + BigInt(marketValue)).toString(),
     };
-    const account = ACCOUNTS.find((item) => item.acctId === acctId);
+    const account = this.accountCatalog.find((item) => item.acctId === acctId);
     const marginDebt =
       account?.type === 'margin'
         ? { acctId, debtBalance: '5000000000', interest: '12000000', maintenanceRatioPpm: 2_500_000 }
@@ -894,7 +965,7 @@ export class Ledger {
     if (!input.name || !input.code) {
       throw new ApiError(10001, '名称与代码不能为空');
     }
-    if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+    if (!this.accountCatalog.some((item) => item.acctId === input.acctId)) {
       throw new ApiError(10004, '账户不存在');
     }
     if (!Number.isInteger(input.targetQty) || input.targetQty <= 0) {
@@ -911,7 +982,7 @@ export class Ledger {
     if (startSeconds === null || endSeconds === null || endSeconds <= startSeconds) {
       throw new ApiError(10001, '母单时间窗无效');
     }
-    if (!CODES.some((item) => item.code === input.code)) {
+    if (!this.codeCatalog.some((item) => item.code === input.code)) {
       throw new ApiError(10002, '标的不存在');
     }
     if (input.bizType === 'future') {
@@ -1080,10 +1151,10 @@ export class Ledger {
   }
 
   createInstance(input: CreateT0Request, actor: string): T0Instance {
-    if (!ACCOUNTS.some((item) => item.acctId === input.acctId)) {
+    if (!this.accountCatalog.some((item) => item.acctId === input.acctId)) {
       throw new ApiError(10004, '账户不存在');
     }
-    if (!CODES.some((item) => item.code === input.code)) {
+    if (!this.codeCatalog.some((item) => item.code === input.code)) {
       throw new ApiError(10002, '标的不存在');
     }
     if (!Number.isInteger(input.baseQty) || input.baseQty <= 0) {

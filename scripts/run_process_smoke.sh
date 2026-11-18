@@ -7,6 +7,7 @@ BUILD_DIR="${LUMIN_PROCESS_SMOKE_BUILD_DIR:-/tmp/lumin_process_smoke_build}"
 MARKET_BUILD="${BUILD_DIR}/market_data"
 GATEWAY_BUILD="${BUILD_DIR}/gateway"
 STRATEGY_BUILD="${BUILD_DIR}/strategy_engine"
+TRADE_MANAGER_BUILD="${BUILD_DIR}/trade_manager"
 LOG_DIR="${BUILD_DIR}/logs"
 CONFIG_DIR="${BUILD_DIR}/config"
 SUFFIX="${LUMIN_MVP_TOPIC_SUFFIX:---mvp-$$}"
@@ -53,15 +54,19 @@ cmake -S "${ROOT_DIR}/modules/gateway" -B "$GATEWAY_BUILD" -DLUMIN_GATEWAY_BUILD
 cmake --build "$GATEWAY_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
 cmake -S "${ROOT_DIR}/modules/strategy_engine" -B "$STRATEGY_BUILD" -DLUMIN_STRATEGY_BUILD_TESTS=OFF
 cmake --build "$STRATEGY_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
+cmake -S "${ROOT_DIR}/modules/trade_manager" -B "$TRADE_MANAGER_BUILD" -DLUMIN_TRADE_MANAGER_BUILD_TESTS=OFF
+cmake --build "$TRADE_MANAGER_BUILD" -j"${LUMIN_BUILD_JOBS:-2}"
 
 mkdir -p "$LOG_DIR" "$CONFIG_DIR"
 rm -f "$LOG_DIR"/*.log
 
 QUERY_GRPC_ADDR="${LUMIN_MVP_QUERY_GRPC_ADDR:-}"
 TRADE_GRPC_ADDR="${LUMIN_MVP_GRPC_ADDR:-}"
+TRADE_MANAGER_GRPC_ADDR="${LUMIN_MVP_TRADE_MANAGER_GRPC_ADDR:-}"
 if [[ "$BFF_ENABLED" == "1" ]]; then
   QUERY_GRPC_ADDR="${QUERY_GRPC_ADDR:-127.0.0.1:55054}"
   TRADE_GRPC_ADDR="${TRADE_GRPC_ADDR:-127.0.0.1:55051}"
+  TRADE_MANAGER_GRPC_ADDR="${TRADE_MANAGER_GRPC_ADDR:-127.0.0.1:55052}"
 fi
 
 # The smoke process uses the same configuration contract as the regular
@@ -84,6 +89,11 @@ memory_state = true
 grpc_addr = "$TRADE_GRPC_ADDR"
 env_file = "$ROOT_DIR/config/env.toml"
 EOF
+cat >"$CONFIG_DIR/trade_manager.toml" <<EOF
+mode = "shared"
+topic_suffix = "$SUFFIX"
+grpc_addr = "$TRADE_MANAGER_GRPC_ADDR"
+EOF
 cat >"$CONFIG_DIR/market_data.toml" <<EOF
 mode = "shared"
 topic_suffix = "$SUFFIX"
@@ -100,6 +110,7 @@ port = $BFF_PORT
 api_mode = "real"
 market_replay = false
 market_replay_interval_ms = 3000
+trade_manager_grpc_addr = "$TRADE_MANAGER_GRPC_ADDR"
 trade_gateway_grpc_addr = "$TRADE_GRPC_ADDR"
 query_gateway_grpc_addr = "$QUERY_GRPC_ADDR"
 EOF
@@ -116,17 +127,22 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "[1/4] start query_gateway"
+echo "[1/5] start trade_manager"
+"${TRADE_MANAGER_BUILD}/lumin-trade-manager" --config "$CONFIG_DIR/trade_manager.toml" >"$LOG_DIR/trade_manager.log" 2>&1 &
+pids+=("$!")
+sleep 0.2
+
+echo "[2/5] start query_gateway"
 "${GATEWAY_BUILD}/lumin-query-gw" --config "$CONFIG_DIR/query_gateway.toml" >"$LOG_DIR/query.log" 2>&1 &
 pids+=("$!")
 sleep 0.2
 
-echo "[2/4] start strategy_engine Shared transport"
+echo "[3/5] start strategy_engine Shared transport"
 "${STRATEGY_BUILD}/lumin-strategy-engine" --config "$CONFIG_DIR/strategy_engine.toml" >"$LOG_DIR/strategy.log" 2>&1 &
 pids+=("$!")
 sleep 0.2
 
-echo "[3/4] start trade_gateway demo MockAdapter"
+echo "[4/5] start trade_gateway demo MockAdapter"
 "${GATEWAY_BUILD}/lumin-trade-gw" --config "$CONFIG_DIR/trade_gateway.toml" >"$LOG_DIR/trade.log" 2>&1 &
 pids+=("$!")
 
@@ -135,7 +151,7 @@ if [[ "$BFF_ENABLED" == "1" ]]; then
     echo "error: BFF dependencies are missing: $BFF_DIR/node_modules/.bin/tsx" >&2
     exit 2
   fi
-  echo "[4/5] start trade-backend BFF"
+  echo "[5/6] start trade-backend BFF"
   (
     cd "$BFF_DIR"
     LUMIN_CONFIG_FILE="$CONFIG_DIR/trade_backend.toml" \
@@ -147,7 +163,7 @@ fi
 # TradeGwApp waits for md.snapshot during init, so start the replay producer
 # before waiting for the gateway ready log.  Keep a small interval so both
 # consumers attach before the fixture is exhausted.
-echo "[$([[ "$BFF_ENABLED" == "1" ]] && echo 5 || echo 4)/$([[ "$BFF_ENABLED" == "1" ]] && echo 5 || echo 4)] replay market_data into the live chain"
+echo "[$([[ "$BFF_ENABLED" == "1" ]] && echo 6 || echo 5)/$([[ "$BFF_ENABLED" == "1" ]] && echo 6 || echo 5)] replay market_data into the live chain"
 "${MARKET_BUILD}/lumin-market-data" --config "$CONFIG_DIR/market_data.toml" >"$LOG_DIR/market.log" 2>&1 &
 MARKET_PID="$!"
 pids+=("$MARKET_PID")

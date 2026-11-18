@@ -6,9 +6,13 @@ export interface TradeBackendConfig {
   host: string;
   port: number;
   api_mode: string;
+  env_file: string;
+  storage_mode: string;
+  require_real_data: boolean;
   market_replay: boolean;
   market_replay_interval_ms: number;
   trade_gateway_grpc_addr: string;
+  trade_manager_grpc_addr: string;
   query_gateway_grpc_addr: string;
 }
 
@@ -33,9 +37,13 @@ export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     host: String(values.host ?? '0.0.0.0'),
     port: Number(values.port ?? 19990),
     api_mode: String(values.api_mode ?? 'real'),
+    env_file: String(values.env_file ?? 'config/env.toml'),
+    storage_mode: String(values.storage_mode ?? 'memory').toLowerCase(),
+    require_real_data: Boolean(values.require_real_data ?? false),
     market_replay: Boolean(values.market_replay ?? false),
     market_replay_interval_ms: Number(values.market_replay_interval_ms ?? 3000),
     trade_gateway_grpc_addr: String(values.trade_gateway_grpc_addr ?? ''),
+    trade_manager_grpc_addr: String(values.trade_manager_grpc_addr ?? ''),
     query_gateway_grpc_addr: String(values.query_gateway_grpc_addr ?? ''),
   };
 }

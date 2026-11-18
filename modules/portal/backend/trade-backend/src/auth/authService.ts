@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { ACCOUNTS } from '../domain/seed.js';
 import { ApiError, type Account } from '../domain/types.js';
 
@@ -19,9 +19,15 @@ interface Issued {
 
 export interface AuthUser {
   username: string;
-  password: string;
+  /** Plaintext is retained only for the explicit in-memory test fixture. */
+  password?: string;
+  /** Production admin_user.password_hash (salt:digest, same format as admin-backend). */
+  passwordHash?: string;
   accounts: Account[];
   userId?: string;
+  role?: string;
+  status?: string;
+  totp?: string;
 }
 
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -50,19 +56,37 @@ export class AuthService {
     if (!/^\d{6}$/.test(input.totp ?? '')) {
       throw new ApiError(10001, '动态验证码应为 6 位数字');
     }
-    const user = this.users.find((item) => item.username === input.username && item.password === input.password);
-    if (!user) {
+    const user = this.users.find((item) => item.username === input.username);
+    if (!user || user.status === 'disabled' || !this.verifyPassword(input.password, user)) {
       throw new ApiError(40001, '账号或密码错误', 401);
+    }
+    if (user.totp && user.totp !== '000000' && user.totp !== input.totp) {
+      throw new ApiError(40001, '动态验证码错误', 401);
     }
     const session: Session = {
       userId: user.userId ?? `U-${user.username}`,
       name: input.username,
-      roles: ['trader'],
+      roles: [user.role ?? 'trader'],
       accounts: user.accounts.map((item) => ({ ...item })),
     };
     const token = randomBytes(24).toString('hex');
     this.sessions.set(token, { session, expiresAt: Date.now() + SESSION_TTL_MS });
     return { token, wsToken: this.issueWsToken(token, session), user: session, accounts: session.accounts };
+  }
+
+  private verifyPassword(password: string | undefined, user: AuthUser): boolean {
+    if (!password) return false;
+    if (user.password !== undefined) return user.password === password;
+    const encoded = String(user.passwordHash ?? '');
+    const [salt, digest] = encoded.split(':');
+    if (!salt || !digest) return false;
+    try {
+      const actual = scryptSync(password, salt, 32);
+      const expected = Buffer.from(digest, 'hex');
+      return expected.length === actual.length && timingSafeEqual(actual, expected);
+    } catch {
+      return false;
+    }
   }
 
   /** 重连时换发新的 WS token，旧的立即失效。 */

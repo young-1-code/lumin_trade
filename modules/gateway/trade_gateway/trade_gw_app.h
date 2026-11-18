@@ -20,6 +20,9 @@
 #include <string>
 #include <utility>
 
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
+
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wsign-compare"
@@ -31,6 +34,7 @@
 #include "comm/codec/time.h"
 #include "comm/wire/engine_gateway_msgs.h"
 #include "comm/wire/msg_header.h"
+#include "comm/wire/trade_manager_msgs.h"
 #include "gateway/common/boot.h"
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/frame_subscriber.h"
@@ -64,6 +68,7 @@ class TradeGwApp {
         const std::string fanout_topic = std::string(kTopicGwFanout) + cfg.topic_suffix;
         const std::string engine_topic = std::string(kTopicEngEvt) + cfg.topic_suffix;
         const std::string md_topic = std::string(kTopicMdSnapshot) + cfg.topic_suffix;
+        const std::string trade_manager_topic = std::string(kTopicTmGatewayCmd) + cfg.topic_suffix;
 
         // 同进程两个生产者共享一个 boot_id(boot.h 约定),心跳才能被对端
         // 一致识别为同一次网关启动。
@@ -94,7 +99,13 @@ class TradeGwApp {
         if (result != 0) {
             return result;
         }
-        return md_.subscribe_retry(md_topic, PopMode::kPopLock, cfg.timing);
+        result = md_.subscribe_retry(md_topic, PopMode::kPopLock, cfg.timing);
+        if (result != 0) {
+            return result;
+        }
+        result = trade_manager_.subscribe_retry(trade_manager_topic, PopMode::kCopy, cfg.timing);
+        if (result == 0) trade_manager_ready_ = true;
+        return result;
     }
 
     // Thread 模式注入口(init 前调用):测试用生产者 shm 指针直接接线。
@@ -115,6 +126,10 @@ class TradeGwApp {
             return result;
         }
         result = drain_md();
+        if (result != 0) {
+            return result;
+        }
+        result = drain_trade_manager_commands();
         if (result != 0) {
             return result;
         }
@@ -260,6 +275,60 @@ class TradeGwApp {
         return 0;
     }
 
+    int drain_trade_manager_commands()
+    {
+        // Thread-mode unit tests inject only engine/md channels. The command
+        // channel is a Shared-mode deployment dependency and is intentionally
+        // absent from that in-process fixture.
+        if (!trade_manager_ready_) return 0;
+        for (;;) {
+            Frame frame{};
+            const int result = trade_manager_.pop_frame(frame);
+            if (result == channel_status::kWouldBlock) return 0;
+            if (result != 0) return result;
+            switch (static_cast<comm::MsgType>(frame.hdr.msg_type)) {
+                case comm::MsgType::kTradeOrderCommand: {
+                    if (frame.body_len != sizeof(wire::TradeOrderCommand) || child_order_handler_ == nullptr)
+                        return frame.body_len == sizeof(wire::TradeOrderCommand) ? 0 : comm::kErrFrameCheck;
+                    wire::TradeOrderCommand command{};
+                    std::memcpy(&command, frame.body, sizeof(command));
+                    wire::ChildOrderMsg child{};
+                    child.parent_id = command.parent_id;
+                    child.intent_id = command.command_id;
+                    child.client_order_id = command.client_order_id != 0 ? command.client_order_id : command.order_id;
+                    child.acct_id = command.acct_id;
+                    child.prod_id = command.prod_id;
+                    std::memcpy(child.symbol, command.symbol, sizeof(child.symbol));
+                    child.biz = command.biz;
+                    child.side = command.side;
+                    child.type = command.type;
+                    child.source = static_cast<uint8_t>(wire::IntentSource::kManual);
+                    child.price = command.price;
+                    child.qty = command.qty;
+                    child.position_flag = command.position_flag;
+                    const int handled = child_order_handler_(child);
+                    if (handled != 0) return handled;
+                    break;
+                }
+                case comm::MsgType::kTradeCancelCommand: {
+                    if (frame.body_len != sizeof(wire::TradeCancelCommand) || child_cancel_handler_ == nullptr)
+                        return frame.body_len == sizeof(wire::TradeCancelCommand) ? 0 : comm::kErrFrameCheck;
+                    wire::TradeCancelCommand command{};
+                    std::memcpy(&command, frame.body, sizeof(command));
+                    wire::ChildCancelMsg cancel{};
+                    cancel.parent_id = 0;
+                    cancel.client_order_id = command.client_order_id;
+                    cancel.reason = command.reason;
+                    const int handled = child_cancel_handler_(cancel);
+                    if (handled != 0) return handled;
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+    }
+
     int drain_external_controls()
     {
         std::lock_guard<std::mutex> lock(external_reports_mutex_);
@@ -362,6 +431,11 @@ class TradeGwApp {
                     wire::ResvEvent event{};
                     const int result = reservation_handler_(request, event);
                     if (result != 0) return result;
+                    FLUX_INFO(flux::get("trade-gateway"),
+                              "reservation parent={} kind={} op={} qty={} amount={} err={}",
+                              request.parent_id, static_cast<unsigned>(request.kind),
+                              static_cast<unsigned>(request.op), request.qty, request.amount,
+                              event.err_code);
                     ++engine_msg_count_;
                     return publish_reservation_event(event);
                 }
@@ -553,10 +627,15 @@ class TradeGwApp {
     }
 
     TradeGwConfig cfg_{};
-    FramePublisher<SpscPublisher, SpscSubscriber> reports_;
+    // Reports are consumed by both strategy_engine and trade-manager. Keep
+    // the same frame layout while using the multi-subscriber publisher so
+    // each consumer receives an independent cursor.
+    FramePublisher<Pulisher, Subscriber> reports_;
     FramePublisher<Pulisher, Subscriber> fanout_;
-    FrameSubscriber<SpscSubscriber> engine_;
+    FrameSubscriber<Subscriber> engine_;
     FrameSubscriber<Subscriber> md_;
+    FrameSubscriber<SpscSubscriber> trade_manager_;
+    bool trade_manager_ready_ = false;
     void* engine_shm_ = nullptr;
     void* md_shm_ = nullptr;
     uint64_t engine_boot_changes_ = 0;

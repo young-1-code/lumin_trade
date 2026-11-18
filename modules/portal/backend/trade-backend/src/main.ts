@@ -7,13 +7,18 @@ import { PushGateway } from './push/gateway.js';
 import { registerPush } from './push/server.js';
 import { MarketReplay } from './replay/marketReplay.js';
 import { MARKET_REPLAY_DATA } from './replay/marketReplayData.js';
-import { TradeGatewayGrpcClient, type TradeGatewayClient } from './gateway/tradeGatewayGrpc.js';
+import { TradeGatewayGrpcClient, TradeManagerGrpcClient, type TradeGatewayClient } from './gateway/tradeGatewayGrpc.js';
 import { TradeGatewayReportStream, type GatewayReportSource } from './gateway/tradeGatewayReports.js';
 import { loadTradeBackendConfig } from './config.js';
+import { createTradeMysqlRepository, loadMysqlConfig } from './storage/tradeMysqlRepository.js';
+import type { AuthUser } from './auth/authService.js';
+import { CODES } from './domain/seed.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
   liveQuotes?: boolean;
+  /** Seed the in-memory projection for local demo/test runs. */
+  seedData?: boolean;
   /** 使用抓取的公开日线样本循环回放；服务启动时来自 config/trade_backend.toml。 */
   marketReplay?: boolean;
   /** 覆盖行情推送间隔，单位毫秒。 */
@@ -23,7 +28,14 @@ export interface AppOptions {
   /** 查询网关的异步回报流；服务启动时来自配置文件。 */
   gatewayReports?: GatewayReportSource;
   tradeGatewayAddress?: string;
+  /** Preferred northbound trade-manager command endpoint. */
+  tradeManagerAddress?: string;
   gatewayReportsAddress?: string;
+  /** `mysql`/`database` loads admin accounts and users from config/env.toml. */
+  storageMode?: 'memory' | 'mysql' | 'database';
+  /** Reject local write fallbacks when no trade-manager/gateway is configured. */
+  requireRealData?: boolean;
+  envFile?: string;
   /** 测试或嵌入场景注入带账户授权范围的认证服务。 */
   auth?: AuthService;
 }
@@ -55,16 +67,41 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     }
   });
   const push = new PushGateway();
+  const storageMode = options.storageMode ?? 'memory';
+  const useDatabase = storageMode === 'mysql' || storageMode === 'database';
+  let storage: Awaited<ReturnType<typeof createTradeMysqlRepository>> | undefined;
+  let storedUsers: AuthUser[] | undefined;
+  let storedAccounts;
+  let storedCodes;
+  if (useDatabase) {
+    storage = await createTradeMysqlRepository(loadMysqlConfig(options.envFile));
+    await storage.ping();
+    const snapshot = await storage.snapshot();
+    storedUsers = snapshot.users;
+    storedAccounts = snapshot.accounts;
+    // An optional instrument table is authoritative when present. With no
+    // such table, keep only the checked-in reference catalog for validation;
+    // order/position/fund facts still never come from it.
+    storedCodes = snapshot.codes.length > 0 ? snapshot.codes : CODES;
+  }
   const replayEnabled = options.marketReplay ?? false;
   const replay = replayEnabled ? new MarketReplay(MARKET_REPLAY_DATA) : undefined;
   const ledger = new Ledger((event) => {
     push.publish(event);
-  }, { replay });
-  const auth = options.auth ?? new AuthService();
+  }, {
+    replay,
+    seedData: useDatabase ? false : options.seedData,
+    accounts: storedAccounts,
+    codes: storedCodes,
+    allowSyntheticQuotes: !useDatabase,
+  });
+  const auth = options.auth ?? new AuthService(storedUsers);
   const idempotency = new IdempotencyStore();
   const tradeGateway = options.tradeGateway ?? (
-    options.tradeGatewayAddress
-      ? new TradeGatewayGrpcClient(options.tradeGatewayAddress)
+    options.tradeManagerAddress
+      ? new TradeManagerGrpcClient(options.tradeManagerAddress)
+      : options.tradeGatewayAddress
+        ? new TradeGatewayGrpcClient(options.tradeGatewayAddress)
       : undefined
   );
   const gatewayReports = options.gatewayReports ?? (
@@ -78,7 +115,13 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     ledger.ingestGatewayReport(report);
   });
 
-  registerRoutes(app, { ledger, auth, idempotency, gateway: tradeGateway });
+  registerRoutes(app, {
+    ledger,
+    auth,
+    idempotency,
+    gateway: tradeGateway,
+    allowLocalMutations: !useDatabase && !options.requireRealData,
+  });
   await registerPush(app, {
     ledger,
     auth,
@@ -95,6 +138,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       gatewayReports.stop();
     });
   }
+  if (storage) {
+    app.addHook('onClose', async () => {
+      await storage?.close();
+    });
+  }
   return app;
 }
 
@@ -104,7 +152,14 @@ async function main(): Promise<void> {
     marketReplay: config.market_replay,
     marketReplayIntervalMs: config.market_replay_interval_ms,
     tradeGatewayAddress: config.trade_gateway_grpc_addr || undefined,
+    tradeManagerAddress: config.trade_manager_grpc_addr || undefined,
     gatewayReportsAddress: config.query_gateway_grpc_addr || undefined,
+    storageMode: config.storage_mode as 'memory' | 'mysql' | 'database',
+    requireRealData: config.require_real_data,
+    envFile: config.env_file,
+    // In production there is no quote replay fallback. A replay can still be
+    // explicitly enabled for a local experiment by setting market_replay=true.
+    liveQuotes: config.market_replay,
   });
   const port = config.port;
   const host = config.host;

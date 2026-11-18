@@ -287,7 +287,8 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& g
     log_line("trade-gateway", "stopped by signal; md_frames=" + std::to_string(app.md_frame_count()) +
                                   " engine_messages=" + std::to_string(app.engine_msg_count()) +
                                   " demo_orders=" + std::to_string(app.demo_order_count()) +
-                                  " demo_reports=" + std::to_string(app.demo_report_count()));
+                                  " demo_reports=" + std::to_string(app.demo_report_count()) +
+                                  " reservation_events=" + std::to_string(app.reservation_event_count()));
 #ifdef LUMIN_GATEWAY_HAS_GRPC
     if (grpc_server) grpc_server->Shutdown();
     if (grpc_core) grpc_core->stop();
@@ -308,8 +309,12 @@ int run_self_check()
     {
         SpscPublisher engine_producer;
         Pulisher md_producer;
+        SpscPublisher manager_producer;
         if (engine_producer.create(lumin::gw::kCapEngEvt, engine_topic, MemoryType::Shared) != channel_status::kOk ||
-            md_producer.create(lumin::gw::kCapMdSnapshot, md_topic, MemoryType::Shared) != channel_status::kOk) {
+            md_producer.create(lumin::gw::kCapMdSnapshot, md_topic, MemoryType::Shared) != channel_status::kOk ||
+            manager_producer.create(lumin::gw::kCapTmGatewayCmd,
+                                    std::string(lumin::gw::kTopicTmGatewayCmd) + suffix,
+                                    MemoryType::Shared) != channel_status::kOk) {
             log_line("trade-gateway", "self-check: failed to create simulated producers");
             return 1;
         }
@@ -327,7 +332,7 @@ int run_self_check()
     }
 
     for (const char* base : {lumin::gw::kTopicEngEvt, lumin::gw::kTopicGwReports, lumin::gw::kTopicGwFanout,
-                             lumin::gw::kTopicMdSnapshot}) {
+                             lumin::gw::kTopicMdSnapshot, lumin::gw::kTopicTmGatewayCmd}) {
         const std::string topic = std::string(base) + suffix;
         ::unlink(lumin::gw::detail::shared_path_for_topic(topic).c_str());
     }

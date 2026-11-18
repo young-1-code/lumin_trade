@@ -31,8 +31,10 @@ public:
 
 private:
     bool poll_reports(Input& input);
+    bool poll_manager_commands(Input& input);
     bool poll_market(Input& input);
     bool decode_report(const lumin::gw::Frame& frame, Input& input) const;
+    bool decode_manager_command(const lumin::gw::Frame& frame, Input& input) const;
     bool decode_market(const lumin::gw::Frame& frame, Input& input) const;
     bool fail(const std::string& message);
 
@@ -41,9 +43,11 @@ private:
     bool closed_{false};
     bool initialized_{false};
     bool poll_reports_first_{true};
-    lumin::gw::FrameSubscriber<SpscSubscriber> reports_;
+    lumin::gw::FrameSubscriber<Subscriber> reports_;
+    lumin::gw::FrameSubscriber<SpscSubscriber> manager_commands_;
     lumin::gw::FrameSubscriber<Subscriber> market_;
-    lumin::gw::FramePublisher<SpscPublisher, SpscSubscriber> engine_;
+    // Engine events are consumed by trade_gateway and trade-manager.
+    lumin::gw::FramePublisher<Pulisher, Subscriber> engine_;
 };
 
 }  // namespace lumin::strategy
