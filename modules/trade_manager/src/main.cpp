@@ -6,6 +6,7 @@
 #include <chrono>
 #include <iostream>
 #include <memory>
+#include <csignal>
 #include <string>
 #include <thread>
 
@@ -22,6 +23,10 @@ using lumin::trade_manager::MemoryTradeRepository;
 using lumin::trade_manager::OutboxRecord;
 using lumin::trade_manager::OutboxTransport;
 using lumin::trade_manager::TradeManagerCore;
+
+std::atomic<bool> g_stop{false};
+
+void handle_signal(int) { g_stop.store(true, std::memory_order_release); }
 
 class SelfCheckTransport final : public OutboxTransport {
 public:
@@ -115,12 +120,40 @@ int serve_grpc(const std::string& address, const lumin::trade_manager::IpcConfig
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
     });
+    std::thread shutdown_watcher([&]() {
+        while (!g_stop.load(std::memory_order_acquire)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        server->Shutdown();
+    });
     server->Wait();
+    g_stop.store(true, std::memory_order_release);
     stop.store(true, std::memory_order_release);
     dispatcher.join();
+    if (shutdown_watcher.joinable()) shutdown_watcher.join();
     return 0;
 }
 #endif
+
+int run_worker(const lumin::trade_manager::IpcConfig& config,
+               lumin::trade_manager::IpcTransport& transport)
+{
+    auto repository = std::make_shared<MemoryTradeRepository>();
+    TradeManagerCore manager(repository);
+    lumin::trade_manager::IpcEventConsumer event_consumer;
+    if (event_consumer.init(config) != 0) return 1;
+    lumin::trade_manager::TradeProjector projector(repository);
+
+    while (!g_stop.load(std::memory_order_acquire)) {
+        const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
+        (void)manager.dispatch_once(now, 100'000'000, transport);
+        (void)event_consumer.poll(projector, 1024);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return 0;
+}
 
 bool load_config(const std::string& path, lumin::trade_manager::IpcConfig& config,
                 std::string& grpc_addr, std::string& error)
@@ -170,9 +203,10 @@ int main(int argc, char** argv)
         std::cerr << "trade-manager IPC init failed\n";
         return 1;
     }
+    std::signal(SIGINT, handle_signal);
+    std::signal(SIGTERM, handle_signal);
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
     if (!grpc_addr.empty()) return serve_grpc(grpc_addr, config);
 #endif
-    std::cout << "lumin-trade-manager IPC command publishers ready\n";
-    return 0;
+    return run_worker(config, transport);
 }
