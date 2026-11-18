@@ -74,6 +74,8 @@ private:
     std::atomic<bool> stopping_{false};
     bool resyncing_{false};
     bool durable_failure_{false};
+    uint64_t resync_boot_id_{0};
+    uint32_t resync_records_{0};
     size_t published_outputs_{0};
 };
 

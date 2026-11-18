@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <limits>
 #include <thread>
 
 #include "comm/id_registry.h"
@@ -73,17 +74,29 @@ bool StrategyProcess::submit(const Input& input)
             handle_market(input.market);
             return !durable_failure_;
         case InputKind::ExecutionReport:
+            if (resyncing_ && resync_records_ == std::numeric_limits<uint32_t>::max()) {
+                durable_failure_ = true;
+                stopping_.store(true);
+                return false;
+            }
+            if (resyncing_) ++resync_records_;
             handle_report(input.report);
             return !durable_failure_;
         case InputKind::ReservationEvent:
+            if (resyncing_ && resync_records_ == std::numeric_limits<uint32_t>::max()) {
+                durable_failure_ = true;
+                stopping_.store(true);
+                return false;
+            }
+            if (resyncing_) ++resync_records_;
             handle_reservation(input.reservation);
             return !durable_failure_;
         case InputKind::ResyncBegin:
             handle_resync(input.resync, true);
-            return true;
+            return !durable_failure_;
         case InputKind::ResyncEnd:
             handle_resync(input.resync, false);
-            return true;
+            return !durable_failure_;
     }
     return false;
 }
@@ -255,12 +268,30 @@ void StrategyProcess::handle_reservation(const lumin::wire::ResvEvent& event)
     publish_outputs(*executor);
 }
 
-void StrategyProcess::handle_resync(const lumin::wire::ResyncMark&, bool begin)
+void StrategyProcess::handle_resync(const lumin::wire::ResyncMark& mark, bool begin)
 {
     // Keep existing executors alive while the gateway replays authoritative
     // reports. Their state is reconciled by the replayed fills/reservations;
     // timer-driven child orders remain paused until RESYNC_END arrives.
-    resyncing_ = begin;
+    if (begin) {
+        if (resyncing_ || mark.boot_id == 0 || mark.record_count != 0) {
+            durable_failure_ = true;
+            stopping_.store(true);
+            return;
+        }
+        resyncing_ = true;
+        resync_boot_id_ = mark.boot_id;
+        resync_records_ = 0;
+        return;
+    }
+    if (!resyncing_ || mark.boot_id != resync_boot_id_ || mark.record_count != resync_records_) {
+        durable_failure_ = true;
+        stopping_.store(true);
+        return;
+    }
+    resyncing_ = false;
+    resync_boot_id_ = 0;
+    resync_records_ = 0;
 }
 
 void StrategyProcess::publish_outputs(IExecutor& executor)

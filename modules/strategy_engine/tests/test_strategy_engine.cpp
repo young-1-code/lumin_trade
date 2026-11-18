@@ -228,13 +228,38 @@ void test_resync_pauses_timer_outputs()
     Input end{};
     end.kind = InputKind::ResyncEnd;
     end.resync.boot_id = 11;
-    end.resync.record_count = 1;
+    end.resync.record_count = 0;
     assert(process.submit(end));
     assert(!process.resyncing());
     process.run_once(1);
     bool emitted_order = false;
     for (const auto& item : out->outputs) emitted_order |= item.kind == OutputKind::ChildOrder;
     assert(emitted_order);
+}
+
+void test_resync_record_count_and_boot_are_validated()
+{
+    StrategyProcess process;
+    Input begin{};
+    begin.kind = InputKind::ResyncBegin;
+    begin.resync.boot_id = 21;
+    assert(process.submit(begin));
+    Input end{};
+    end.kind = InputKind::ResyncEnd;
+    end.resync.boot_id = 21;
+    end.resync.record_count = 1;
+    assert(!process.submit(end));
+    assert(process.resyncing());
+    assert(process.durable_failure());
+
+    StrategyProcess boot_mismatch;
+    begin.resync.boot_id = 22;
+    assert(boot_mismatch.submit(begin));
+    end.resync.boot_id = 23;
+    end.resync.record_count = 0;
+    assert(!boot_mismatch.submit(end));
+    assert(boot_mismatch.resyncing());
+    assert(boot_mismatch.durable_failure());
 }
 
 void test_strategy_snapshot_round_trip()
@@ -464,6 +489,7 @@ int main() {
     test_terminal_window_releases_reservation();
     test_delayed_reservation_reply_is_released_after_stop();
     test_resync_pauses_timer_outputs();
+    test_resync_record_count_and_boot_are_validated();
     test_strategy_snapshot_round_trip();
     test_strategy_snapshot_rejects_duplicate_keys_and_preserves_output();
     test_strategy_process_restart_restores_executor();
