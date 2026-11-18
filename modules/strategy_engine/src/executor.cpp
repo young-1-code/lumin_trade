@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <unordered_map>
 #include <unordered_set>
+#include <string_view>
 
 #include "comm/id_registry.h"
 
@@ -25,6 +27,51 @@ int64_t safe_add(int64_t a, int64_t b)
     if (b > 0 && a > std::numeric_limits<int64_t>::max() - b) return std::numeric_limits<int64_t>::max();
     if (b < 0 && a < std::numeric_limits<int64_t>::min() - b) return std::numeric_limits<int64_t>::min();
     return a + b;
+}
+
+template <typename Message>
+void encode_output_message(const Message& message, StrategySnapshot::PendingOutput& output)
+{
+    output.payload.assign(reinterpret_cast<const char*>(&message), sizeof(message));
+}
+
+template <typename Message>
+bool decode_output_message(std::string_view payload, Message& message)
+{
+    if (payload.size() != sizeof(message)) return false;
+    std::memcpy(&message, payload.data(), sizeof(message));
+    return true;
+}
+
+StrategySnapshot::PendingOutput encode_output(const Output& output)
+{
+    StrategySnapshot::PendingOutput result;
+    result.kind = static_cast<uint8_t>(output.kind);
+    switch (output.kind) {
+        case OutputKind::ChildOrder: encode_output_message(output.child_order, result); break;
+        case OutputKind::ChildCancel: encode_output_message(output.child_cancel, result); break;
+        case OutputKind::ParentState: encode_output_message(output.parent_state, result); break;
+        case OutputKind::Progress: encode_output_message(output.progress, result); break;
+        case OutputKind::CtrlAck: encode_output_message(output.ctrl_ack, result); break;
+        case OutputKind::ReservationRequest: encode_output_message(output.reservation_request, result); break;
+    }
+    return result;
+}
+
+bool decode_output(const StrategySnapshot::PendingOutput& encoded, Output& output)
+{
+    output = Output{};
+    output.kind = static_cast<OutputKind>(encoded.kind);
+    switch (output.kind) {
+        case OutputKind::ChildOrder: return decode_output_message(encoded.payload, output.child_order);
+        case OutputKind::ChildCancel: return decode_output_message(encoded.payload, output.child_cancel);
+        case OutputKind::ParentState: return decode_output_message(encoded.payload, output.parent_state);
+        case OutputKind::Progress: return decode_output_message(encoded.payload, output.progress);
+        case OutputKind::CtrlAck: return decode_output_message(encoded.payload, output.ctrl_ack);
+        case OutputKind::ReservationRequest:
+            return decode_output_message(encoded.payload, output.reservation_request);
+    }
+    return false;
 }
 
 class ExecutorBase : public IExecutor {
@@ -215,6 +262,14 @@ public:
         return result;
     }
 
+    void requeue(std::vector<Output> outputs) override
+    {
+        if (outputs.empty()) return;
+        outputs.insert(outputs.end(), std::make_move_iterator(outputs_.begin()),
+                       std::make_move_iterator(outputs_.end()));
+        outputs_.swap(outputs);
+    }
+
     Snapshot snapshot() const override
     {
         Snapshot result;
@@ -226,6 +281,35 @@ public:
         result.outstanding_qty = outstanding_qty();
         result.next_client_order_seq = next_client_order_seq_;
         return result;
+    }
+
+    void requeue_pending_orders() override
+    {
+        for (const auto& item : pending_) {
+            Output output;
+            if (status_ == ParentStatus::Running) {
+                lumin::wire::ChildOrderMsg order{};
+                order.parent_id = config_.parent_id;
+                order.client_order_id = item.first;
+                order.acct_id = config_.acct_id;
+                order.prod_id = config_.prod_id;
+                std::strncpy(order.symbol, symbol_of(config_), sizeof(order.symbol) - 1);
+                order.biz = static_cast<uint8_t>(lumin::wire::Biz::kSpot);
+                order.side = config_.side;
+                order.type = static_cast<uint8_t>(lumin::wire::OrdType::kLimit);
+                order.source = source();
+                order.price = protected_price();
+                order.qty = item.second;
+                output.kind = OutputKind::ChildOrder;
+                output.child_order = order;
+            } else {
+                output.kind = OutputKind::ChildCancel;
+                output.child_cancel.parent_id = config_.parent_id;
+                output.child_cancel.client_order_id = item.first;
+                output.child_cancel.reason = status_ == ParentStatus::Paused ? 2 : 3;
+            }
+            outputs_.push_back(output);
+        }
     }
 
     StrategySnapshot durable_snapshot() const override
@@ -250,6 +334,8 @@ public:
         for (const auto& item : pending_) result.pending.push_back({item.first, item.second});
         result.processed_reports.reserve(processed_reports_.size());
         for (const uint64_t sequence : processed_reports_) result.processed_reports.push_back(sequence);
+        result.outbox.reserve(outputs_.size());
+        for (const auto& output : outputs_) result.outbox.push_back(encode_output(output));
         snapshot_strategy_fields(result);
         return result;
     }
@@ -272,6 +358,13 @@ public:
         for (const uint64_t sequence : snapshot.processed_reports) {
             if (sequence == 0 || !reports.insert(sequence).second) return false;
         }
+        std::vector<Output> outputs;
+        outputs.reserve(snapshot.outbox.size());
+        for (const auto& encoded : snapshot.outbox) {
+            Output output;
+            if (!decode_output(encoded, output)) return false;
+            outputs.push_back(output);
+        }
         config_ = snapshot.config;
         status_ = snapshot.status;
         market_ = snapshot.market;
@@ -292,7 +385,7 @@ public:
                                                               std::memory_order_relaxed)) {}
         pending_ = std::move(pending);
         processed_reports_ = std::move(reports);
-        outputs_.clear();
+        outputs_ = std::move(outputs);
         restore_strategy_fields(snapshot);
         return true;
     }

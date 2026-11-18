@@ -297,6 +297,14 @@ void test_strategy_snapshot_round_trip()
     snapshot.next_client_order_seq = 8;
     snapshot.pending.push_back({101, 50});
     snapshot.processed_reports = {4, 5, 6};
+    lumin::wire::ChildOrderMsg outbox_order{};
+    outbox_order.parent_id = snapshot.config.parent_id;
+    outbox_order.client_order_id = 101;
+    outbox_order.qty = 50;
+    outbox_order.price = 1'234'000;
+    snapshot.outbox.push_back(
+        {static_cast<uint8_t>(OutputKind::ChildOrder),
+         std::string(reinterpret_cast<const char*>(&outbox_order), sizeof(outbox_order))});
 
     const std::string encoded = encode_strategy_snapshot(snapshot);
     assert(!encoded.empty());
@@ -314,6 +322,8 @@ void test_strategy_snapshot_round_trip()
     assert(decoded.release_request_id == snapshot.release_request_id);
     assert(decoded.pending.size() == 1 && decoded.pending[0].client_order_id == 101);
     assert(decoded.processed_reports.size() == 3);
+    assert(decoded.outbox.size() == 1 && decoded.outbox[0].kind == static_cast<uint8_t>(OutputKind::ChildOrder));
+    assert(decoded.outbox[0].payload.size() == sizeof(lumin::wire::ChildOrderMsg));
 
     MemoryStrategyStateStore store;
     assert(store.commit(snapshot));
@@ -394,6 +404,29 @@ void test_strategy_process_restart_restores_executor()
     assert(filled == 5);
     assert(restored.submit(Input{InputKind::ExecutionReport, {}, {}, fill}));
     assert(restored.find(50)->snapshot().filled_qty == filled);
+}
+
+void test_strategy_process_requeues_pending_outbox()
+{
+    auto store = std::make_shared<MemoryStrategyStateStore>();
+    {
+        StrategyProcess process(nullptr, store);
+        assert(process.submit(Input{InputKind::EntityControl, control(53, AlgoKind::Twap, Action::Create), {}, {}}));
+        assert(process.submit(Input{InputKind::EntityControl, control(53, AlgoKind::Twap, Action::Start), {}, {}}));
+        assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(53, 1)}));
+        assert(process.submit(Input{InputKind::Market, {}, market(1, 1000), {}}));
+        process.run_once(1);
+        StrategySnapshot snapshot;
+        assert(store->load(53, snapshot));
+        assert(!snapshot.pending.empty());
+    }
+    auto transport = std::make_unique<Transport>();
+    auto* output = transport.get();
+    StrategyProcess restored(std::move(transport), store);
+    restored.run_once(2);
+    bool retried = false;
+    for (const auto& item : output->outputs) retried |= item.kind == OutputKind::ChildOrder;
+    assert(retried);
 }
 
 void test_memory_strategy_store_missing_parent_is_empty()
@@ -493,6 +526,7 @@ int main() {
     test_strategy_snapshot_round_trip();
     test_strategy_snapshot_rejects_duplicate_keys_and_preserves_output();
     test_strategy_process_restart_restores_executor();
+    test_strategy_process_requeues_pending_outbox();
     test_memory_strategy_store_missing_parent_is_empty();
     test_strategy_process_restores_pending_children();
     test_strategy_process_commit_failure_is_fail_closed();

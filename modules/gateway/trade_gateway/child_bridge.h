@@ -35,14 +35,26 @@ class ChildOrderBridge final {
              child.side != static_cast<uint8_t>(wire::Side::kSell))) {
             return comm::kErrInvalidSubscription;
         }
-        // The engine may retry a child frame after a transport timeout. The
-        // business core is idempotent, but do not emit a second wire report
-        // for an already bound child reference.
+        // The engine may retry a child frame after a transport timeout or a
+        // gateway restart. Resolve the durable core idempotency record before
+        // touching the reservation ledger: consuming the reservation first
+        // would reject a legitimate retry after the original order was
+        // already committed.
+        const std::string idempotency_key = "engine:" + std::to_string(child.parent_id) + ":" +
+                                            std::to_string(child.client_order_id);
         if (child_to_gateway_.find(child.client_order_id) != child_to_gateway_.end()) return 0;
+        const uint64_t existing_gateway_id = core_.idempotent_result(child.acct_id, idempotency_key);
+        if (existing_gateway_id != 0) {
+            const auto* existing_order = core_.find(existing_gateway_id);
+            if (existing_order == nullptr) return comm::kErrChannelUnavailable;
+            bindings_[existing_gateway_id] = Binding{child.parent_id, child.client_order_id, child.prod_id,
+                                                     static_cast<uint8_t>(child.biz), static_cast<uint8_t>(child.side)};
+            child_to_gateway_[child.client_order_id] = existing_gateway_id;
+            return 0;
+        }
         lumin::trade_gateway::OrderRequest request;
         request.request_id = child.client_order_id;
-        request.idempotency_key = "engine:" + std::to_string(child.parent_id) + ":" +
-                                  std::to_string(child.client_order_id);
+        request.idempotency_key = idempotency_key;
         request.account_id = child.acct_id;
         request.symbol.assign(child.symbol, strnlen(child.symbol, sizeof(child.symbol)));
         request.side = child.side == static_cast<uint8_t>(wire::Side::kSell)

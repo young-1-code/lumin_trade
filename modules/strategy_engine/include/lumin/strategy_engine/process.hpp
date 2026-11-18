@@ -63,7 +63,7 @@ private:
     void handle_report(const lumin::wire::ExecutionReport& report);
     void handle_reservation(const lumin::wire::ResvEvent& event);
     void handle_resync(const lumin::wire::ResyncMark& mark, bool begin);
-    void publish_outputs(IExecutor& executor);
+    bool publish_outputs(IExecutor& executor);
     static Config decode_config(const lumin::wire::EntityCtrl& control);
     static MarketData decode_market(const lumin::wire::MdL1Snapshot& market);
     static Fill decode_fill(const lumin::wire::ExecutionReport& report);

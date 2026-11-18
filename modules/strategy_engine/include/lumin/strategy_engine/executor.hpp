@@ -21,7 +21,14 @@ public:
     virtual void on_reservation(const lumin::wire::ResvEvent& event) = 0;
     virtual void on_timer(int64_t now_ns) = 0;
     virtual std::vector<Output> drain() = 0;
+    // Put an undelivered batch back at the front of the executor outbox after
+    // a transport publish failure.
+    virtual void requeue(std::vector<Output> outputs) = 0;
     virtual Snapshot snapshot() const = 0;
+    // Requeue outstanding child orders after restoring a durable image or
+    // completing a gateway RESYNC. Gateway-side idempotency makes retries
+    // safe when the previous publish crossed the crash boundary.
+    virtual void requeue_pending_orders() = 0;
     // Durable image used by StrategyProcess for restart recovery.  The
     // lightweight Snapshot above remains the projection used by callers that
     // only need progress counters.

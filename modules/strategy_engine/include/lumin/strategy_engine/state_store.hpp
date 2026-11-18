@@ -16,7 +16,7 @@ namespace lumin::strategy {
 // projections only; recovery needs the configuration, pending child orders
 // and report de-duplication set as well.
 struct StrategySnapshot {
-    static constexpr uint32_t kVersion = 1;
+    static constexpr uint32_t kVersion = 2;
 
     uint32_t version{kVersion};
     Config config{};
@@ -41,6 +41,16 @@ struct StrategySnapshot {
     // volume interval twice.
     int64_t pov_last_volume{0};
     bool pov_has_volume{false};
+
+    // Outputs are committed together with the executor image before they are
+    // published to byte_channel. A restart can therefore replay an output
+    // that crossed the process boundary while its acknowledgement was lost.
+    // payload stores the exact fixed-size wire body for the output kind.
+    struct PendingOutput {
+        uint8_t kind{0};
+        std::string payload;
+    };
+    std::vector<PendingOutput> outbox;
 
     struct PendingChild {
         uint64_t client_order_id{0};

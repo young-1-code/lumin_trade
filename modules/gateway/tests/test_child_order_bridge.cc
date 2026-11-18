@@ -286,6 +286,35 @@ void test_cancel_rejected_keeps_consumed_reservation()
     assert(exhausted.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kRiskRejected));
 }
 
+void test_retry_after_bridge_restart_is_idempotent()
+{
+    lumin::gw::ReservationLedger ledger;
+    ledger.set_limits(88, 1, {10'000'000, 0});
+    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
+    Harness harness(adapter, std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
+    lumin::wire::ResvRequest request{};
+    request.parent_id = 88;
+    request.request_id = 1;
+    request.kind = 1;
+    request.op = 1;
+    request.amount = 10'000'000;
+    lumin::wire::ResvEvent event{};
+    assert(ledger.apply(request, event) == 0 && event.err_code == 0);
+
+    const auto first = harness.send(order(411));
+    assert(first.size() == 1 && first.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kAck));
+
+    // A process restart recreates the bridge maps, while GatewayCore keeps its
+    // committed idempotency index. Retrying must not consume the reservation
+    // a second time or emit a duplicate report.
+    harness.bridge = std::make_unique<lumin::gw::ChildOrderBridge>(harness.app, *harness.core, &ledger);
+    harness.app.set_child_order_handler([&harness](const lumin::wire::ChildOrderMsg& child) {
+        return harness.bridge->on_child_order(child);
+    });
+    const auto retry = harness.send(order(411));
+    assert(retry.empty());
+}
+
 }  // namespace
 
 int main()
@@ -297,5 +326,6 @@ int main()
     test_child_order_requires_reservation_when_enabled();
     test_reservation_rolls_back_after_adapter_reject();
     test_cancel_rejected_keeps_consumed_reservation();
+    test_retry_after_bridge_restart_is_idempotent();
     return 0;
 }

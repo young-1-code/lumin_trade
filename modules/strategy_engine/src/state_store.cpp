@@ -11,7 +11,9 @@ namespace {
 constexpr uint32_t kMagic = 0x4c535331;  // LSS1
 constexpr uint32_t kMaxEntries = 1'000'000;
 constexpr uint32_t kMaxPending = 1'000'000;
+constexpr uint32_t kMaxOutbox = 1'000'000;
 constexpr uint32_t kMaxString = 4096;
+constexpr uint32_t kMaxOutputPayload = 64 * 1024;
 
 class Writer {
  public:
@@ -150,6 +152,25 @@ bool valid_status(uint8_t value)
     return value <= static_cast<uint8_t>(ParentStatus::Rejected);
 }
 
+bool valid_output(const StrategySnapshot::PendingOutput& output)
+{
+    if (output.kind > static_cast<uint8_t>(OutputKind::ReservationRequest) ||
+        output.payload.size() > kMaxOutputPayload)
+        return false;
+    const auto expected_size = [kind = static_cast<OutputKind>(output.kind)]() -> size_t {
+        switch (kind) {
+            case OutputKind::ChildOrder: return sizeof(lumin::wire::ChildOrderMsg);
+            case OutputKind::ChildCancel: return sizeof(lumin::wire::ChildCancelMsg);
+            case OutputKind::ParentState: return sizeof(lumin::wire::ParentStateMsg);
+            case OutputKind::Progress: return sizeof(lumin::wire::ProgressSnapshotMsg);
+            case OutputKind::CtrlAck: return sizeof(lumin::wire::CtrlAck);
+            case OutputKind::ReservationRequest: return sizeof(lumin::wire::ResvRequest);
+        }
+        return 0;
+    }();
+    return output.payload.size() == expected_size;
+}
+
 bool valid_snapshot_header(const StrategySnapshot& snapshot)
 {
     return snapshot.version == StrategySnapshot::kVersion && snapshot.config.parent_id != 0 &&
@@ -164,8 +185,12 @@ bool valid_snapshot_header(const StrategySnapshot& snapshot)
 std::string encode_strategy_snapshot(const StrategySnapshot& snapshot)
 {
     if (!valid_snapshot_header(snapshot) || snapshot.pending.size() > kMaxPending ||
-        snapshot.processed_reports.size() > kMaxEntries || !valid_status(static_cast<uint8_t>(snapshot.status)))
+        snapshot.processed_reports.size() > kMaxEntries || snapshot.outbox.size() > kMaxOutbox ||
+        !valid_status(static_cast<uint8_t>(snapshot.status)))
         return {};
+    for (const auto& output : snapshot.outbox) {
+        if (!valid_output(output)) return {};
+    }
     std::unordered_set<uint64_t> pending_ids;
     pending_ids.reserve(snapshot.pending.size());
     for (const auto& pending : snapshot.pending) {
@@ -205,6 +230,13 @@ std::string encode_strategy_snapshot(const StrategySnapshot& snapshot)
     }
     writer.u32(static_cast<uint32_t>(snapshot.processed_reports.size()));
     for (const uint64_t report_seq : snapshot.processed_reports) writer.u64(report_seq);
+    // Keep the outbox at the end so snapshots written by version 1 (before
+    // the outbox field existed) remain readable as an empty outbox.
+    writer.u32(static_cast<uint32_t>(snapshot.outbox.size()));
+    for (const auto& output : snapshot.outbox) {
+        writer.u8(output.kind);
+        writer.string(output.payload);
+    }
     return std::move(writer).finish();
 }
 
@@ -260,6 +292,16 @@ bool decode_strategy_snapshot(std::string_view encoded, StrategySnapshot& snapsh
         uint64_t report_seq = 0;
         if (!reader.u64(report_seq) || report_seq == 0 || !report_ids.insert(report_seq).second) return false;
         decoded.processed_reports.push_back(report_seq);
+    }
+    decoded.outbox.clear();
+    if (!reader.done()) {
+        if (!reader.u32(count) || count > kMaxOutbox) return false;
+        decoded.outbox.reserve(count);
+        for (uint32_t i = 0; i != count; ++i) {
+            StrategySnapshot::PendingOutput output{};
+            if (!reader.u8(output.kind) || !reader.string(output.payload) || !valid_output(output)) return false;
+            decoded.outbox.push_back(std::move(output));
+        }
     }
     if (!reader.done()) return false;
     snapshot = std::move(decoded);

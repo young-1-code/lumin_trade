@@ -104,6 +104,14 @@ bool StrategyProcess::submit(const Input& input)
 size_t StrategyProcess::run_once(int64_t now_ns)
 {
     size_t polled = 0;
+    // Flush the committed outbox before consuming new inputs. This preserves
+    // output ordering after a restart: an already committed child intent is
+    // retried before a later market tick can create another slice.
+    if (!resyncing_) {
+        for (auto& entry : executors_) {
+            if (!publish_outputs(*entry.second)) return polled;
+        }
+    }
     if (transport_) {
         Input input;
         while (polled < 1024 && transport_->poll(input)) {
@@ -124,7 +132,7 @@ size_t StrategyProcess::run_once(int64_t now_ns)
             (void)entry.second->drain();
             break;
         }
-        publish_outputs(*entry.second);
+        if (!publish_outputs(*entry.second)) break;
     }
     return polled;
 }
@@ -292,22 +300,49 @@ void StrategyProcess::handle_resync(const lumin::wire::ResyncMark& mark, bool be
     resyncing_ = false;
     resync_boot_id_ = 0;
     resync_records_ = 0;
+    // Pending child orders form the durable outbox. Retry them after replay;
+    // the gateway bridge deduplicates by client_order_id.
+    for (auto& entry : executors_) {
+        entry.second->requeue_pending_orders();
+        publish_outputs(*entry.second);
+    }
 }
 
-void StrategyProcess::publish_outputs(IExecutor& executor)
+bool StrategyProcess::publish_outputs(IExecutor& executor)
 {
     if (resyncing_) {
-        // Replay inputs can update an executor and enqueue compensating
-        // actions. Those actions describe the pre-recovery view and must not
-        // be sent after RESYNC_END as duplicate child orders. The authoritative
-        // state is already applied to the executor; discard only the queued
-        // side effects and let the first post-resync timer derive fresh work.
-        (void)executor.drain();
-        return;
+        // Replay inputs can enqueue compensating actions. Keep those actions
+        // in the durable outbox until RESYNC_END; dropping them would turn a
+        // crash between commit and publish into a silently lost child order.
+        return true;
     }
-    for (const Output& output : executor.drain()) {
-        if (transport_ && transport_->publish(output)) ++published_outputs_;
+    std::vector<Output> outputs = executor.drain();
+    if (outputs.empty()) return true;
+    if (!transport_) {
+        executor.requeue(std::move(outputs));
+        return true;
     }
+    for (size_t index = 0; index < outputs.size(); ++index) {
+        if (!transport_->publish(outputs[index])) {
+            std::vector<Output> remaining;
+            remaining.reserve(outputs.size() - index);
+            for (size_t i = index; i < outputs.size(); ++i) remaining.push_back(std::move(outputs[i]));
+            executor.requeue(std::move(remaining));
+            durable_failure_ = true;
+            stopping_.store(true);
+            return false;
+        }
+        ++published_outputs_;
+    }
+    // The pre-publish commit remains the retry record until this commit clears
+    // the delivered batch. If it fails, fail closed; restart will replay the
+    // old committed outbox and the gateway's idempotency key absorbs a retry.
+    if (!persist_executor(executor)) {
+        durable_failure_ = true;
+        stopping_.store(true);
+        return false;
+    }
+    return true;
 }
 
 bool StrategyProcess::persist_executor(IExecutor& executor)
@@ -326,6 +361,7 @@ bool StrategyProcess::restore_all()
             return false;
         auto executor = make_executor(snapshot.config);
         if (!executor->restore(snapshot)) return false;
+        executor->requeue_pending_orders();
         executors_.emplace(snapshot.config.parent_id, std::move(executor));
     }
     return true;
