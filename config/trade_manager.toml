@@ -1,6 +1,11 @@
 mode = "shared"
 topic_suffix = ""
 grpc_addr = ""
+# 本地开发默认使用内存仓储；生产环境应改为 mysql 并设置
+# require_persistent_storage=true，防止命令和投影在重启后丢失。
+storage_mode = "memory"
+env_file = "config/env.toml"
+require_persistent_storage = false
 
 [timing]
 heartbeat_ms = 1000

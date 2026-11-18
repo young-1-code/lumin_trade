@@ -53,8 +53,19 @@ public:
     size_t poll(TradeProjector& projector, size_t max_frames);
     uint64_t engine_holes() const { return engine_subscriber_.holes(); }
     uint64_t gateway_holes() const { return gateway_subscriber_.holes(); }
+    uint64_t engine_boot_id() const { return engine_subscriber_.boot_id(); }
+    uint64_t gateway_boot_id() const { return gateway_subscriber_.boot_id(); }
+    bool stale() const { return stale_; }
+    uint64_t resubscribe_count() const { return resubscribe_count_; }
 
 private:
+    bool recover_if_needed(uint64_t now_mono_ns);
+    bool resubscribe_engine();
+    bool resubscribe_gateway();
+    bool save_checkpoint(const char* stream_name,
+                         const gw::Frame& frame,
+                         const gw::FrameSubscriber<Subscriber>& subscriber,
+                         TradeProjector& projector);
     bool consume_engine_frame(const gw::Frame& frame, TradeProjector& projector);
     bool consume_gateway_frame(const gw::Frame& frame, TradeProjector& projector);
 
@@ -62,6 +73,12 @@ private:
     gw::FrameSubscriber<Subscriber> gateway_subscriber_;
     bool initialized_ = false;
     bool engine_first_ = true;
+    std::string engine_topic_;
+    std::string gateway_topic_;
+    IpcConfig config_{};
+    uint64_t last_recovery_mono_ns_ = 0;
+    uint64_t resubscribe_count_ = 0;
+    bool stale_ = false;
 };
 
 }  // namespace lumin::trade_manager

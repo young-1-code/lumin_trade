@@ -36,7 +36,9 @@ uint8_t order_type(const std::string& value)
 
 uint8_t action_type(uint32_t action)
 {
-    return action <= 6 ? static_cast<uint8_t>(action) : 0;
+    // Entity action 1 is CreateParent and must not be accepted by the
+    // ParentAction RPC.  The remaining values are Start..Amend (2..6).
+    return action >= 2 && action <= 6 ? static_cast<uint8_t>(action) : 0;
 }
 
 }  // namespace
@@ -106,7 +108,7 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
         request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
         request->symbol().empty() || request->target_qty() <= 0 || request->time_end_ns() <= request->time_start_ns() ||
-        !valid_side(request->side())) {
+        !valid_side(request->side()) || (request->algo() != 1 && request->algo() != 2)) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid parent order");
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -122,6 +124,8 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
                                                                         : static_cast<uint8_t>(wire::Side::kBuy);
     command.control.algo = static_cast<uint8_t>(request->algo());
     command.control.total_qty = request->target_qty();
+    command.control.price_lo = request->price_limit_e4();
+    command.control.price_hi = request->price_limit_e4();
     command.control.time_start_ns = request->time_start_ns();
     command.control.time_end_ns = request->time_end_ns();
     std::strncpy(command.control.symbol, request->symbol().c_str(), sizeof(command.control.symbol) - 1);
@@ -186,6 +190,80 @@ grpc::Status TradeManagerGrpcService::fill_response(const CommandAck& ack,
 bool TradeManagerGrpcService::valid_side(lumin::trading::v1::Side side)
 {
     return side == lumin::trading::v1::BUY || side == lumin::trading::v1::SELL;
+}
+
+TradeHistoryGrpcService::TradeHistoryGrpcService(std::shared_ptr<TradeRepository> repository)
+    : repository_(std::move(repository))
+{
+}
+
+grpc::Status TradeHistoryGrpcService::GetOrders(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeOrderQuery* request,
+    grpc::ServerWriter<lumin::trading::v1::TradeOrderRow>* writer)
+{
+    if (context == nullptr || request == nullptr || writer == nullptr || repository_ == nullptr) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid order query");
+    }
+    if (request->limit() > 1000) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "order query limit exceeds 1000");
+    }
+    std::vector<TradeOrder> orders;
+    const int result = repository_->list_orders(request->account_id(), request->parent_id(), request->limit(), orders);
+    if (result != 0) return grpc::Status(grpc::StatusCode::INTERNAL, "trade history repository failed");
+    for (const TradeOrder& order : orders) {
+        if (context->IsCancelled()) return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
+        lumin::trading::v1::TradeOrderRow row;
+        row.set_order_id(order.order_id);
+        row.set_parent_id(order.parent_id);
+        row.set_client_order_id(order.client_order_id);
+        row.set_cl_ord_id(order.cl_ord_id);
+        row.set_account_id(order.acct_id);
+        row.set_symbol(order.symbol);
+        row.set_order_kind(static_cast<uint32_t>(order.kind));
+        row.set_state(static_cast<uint32_t>(order.state));
+        row.set_price_e4(order.price);
+        row.set_quantity(order.qty);
+        row.set_filled_quantity(order.filled_qty);
+        row.set_average_fill_price_e4(order.avg_fill_price);
+        row.set_version(order.version);
+        row.set_updated_at_ns(order.updated_ts_ns);
+        if (!writer->Write(row)) break;
+    }
+    return grpc::Status::OK;
+}
+
+grpc::Status TradeHistoryGrpcService::GetFills(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeFillQuery* request,
+    grpc::ServerWriter<lumin::trading::v1::TradeFillRow>* writer)
+{
+    if (context == nullptr || request == nullptr || writer == nullptr || repository_ == nullptr) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid fill query");
+    }
+    if (request->limit() > 1000) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "fill query limit exceeds 1000");
+    }
+    std::vector<TradeFill> fills;
+    const int result = repository_->list_fills(request->account_id(), request->order_id(), request->limit(), fills);
+    if (result != 0) return grpc::Status(grpc::StatusCode::INTERNAL, "trade history repository failed");
+    for (const TradeFill& fill : fills) {
+        if (context->IsCancelled()) return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
+        lumin::trading::v1::TradeFillRow row;
+        row.set_fill_id(fill.fill_id);
+        row.set_event_id(fill.event_id);
+        row.set_order_id(fill.order_id);
+        row.set_cl_ord_id(fill.cl_ord_id);
+        row.set_fill_no(fill.fill_no);
+        row.set_account_id(fill.acct_id);
+        row.set_symbol(fill.symbol);
+        row.set_price_e4(fill.price);
+        row.set_quantity(fill.qty);
+        row.set_fee_e4(fill.fee);
+        row.set_ts_ns(fill.ts_ns);
+        if (!writer->Write(row)) break;
+    }
+    return grpc::Status::OK;
 }
 
 }  // namespace lumin::trade_manager

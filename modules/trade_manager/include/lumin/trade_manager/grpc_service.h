@@ -44,4 +44,19 @@ private:
     std::mutex mutex_;
 };
 
+class TradeHistoryGrpcService final : public lumin::trading::v1::TradeHistoryService::Service {
+public:
+    explicit TradeHistoryGrpcService(std::shared_ptr<TradeRepository> repository);
+
+    grpc::Status GetOrders(grpc::ServerContext* context,
+                           const lumin::trading::v1::TradeOrderQuery* request,
+                           grpc::ServerWriter<lumin::trading::v1::TradeOrderRow>* writer) override;
+    grpc::Status GetFills(grpc::ServerContext* context,
+                          const lumin::trading::v1::TradeFillQuery* request,
+                          grpc::ServerWriter<lumin::trading::v1::TradeFillRow>* writer) override;
+
+private:
+    std::shared_ptr<TradeRepository> repository_;
+};
+
 }  // namespace lumin::trade_manager

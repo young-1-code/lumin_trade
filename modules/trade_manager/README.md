@@ -4,13 +4,14 @@
 
 ## 实现边界
 
-- 北向：C++20 gRPC `TradeCommandService`；`TradeHistoryService` 先冻结 proto，查询适配器后续接入；
+- 北向：C++20 gRPC `TradeCommandService` 和流式 `TradeHistoryService`；
 - 南向：`lumin.tm.gateway.cmd`、`lumin.tm.strategy.cmd` SPSC 命令通道；
 - 旁路消费：通用多订阅 `lumin.eng.evt`、`lumin.gw.reports`；
+- 恢复：按来源/通道把 boot、seq 和空洞计数写入 `trade_manager_checkpoint`，检测到 boot 变化或通道静默时重订阅；
 - 持久化：MySQL command/outbox、订单/成交/记账/结算/对账/绩效；
 - 禁止：写 Redis 运行态、连接柜台、执行实时风控、再次转发策略子单。
 
-当前第一阶段已提供可独立构建的核心实现：内存 repository、command/outbox 幂等、订单/成交/预占投影、Shared byte_channel/SPSC 接线、可选 gRPC 服务适配器和 MySQL migration。MemoryTradeRepository 只用于测试与本地自检，生产环境需要实现 TradeRepository 的 MySQL 事务适配。
+当前第一阶段已提供可独立构建的核心实现：内存 repository、可选 MySQL repository、command/outbox 幂等、订单/成交/预占投影、历史订单/成交查询、Shared byte_channel/SPSC 接线、gRPC 服务适配器和 MySQL migration。没有 mysqlclient 的开发机仍可使用 memory 模式；生产配置使用 `storage_mode=mysql` 时不会静默回退。
 
 构建和测试：
 
@@ -22,6 +23,7 @@ ctest --test-dir /tmp/lumin_trade_manager_build --output-on-failure
 ~~~
 
 有 gRPC C++ 依赖时会生成 trading.proto 绑定，并额外提供
-`lumin::trade_manager::TradeManagerGrpcService`；监听地址配置在
+`lumin::trade_manager::TradeManagerGrpcService` 与
+`lumin::trade_manager::TradeHistoryGrpcService`；监听地址和存储模式配置在
 `config/trade_manager.toml`，使用 `bash scripts/start_trade_manager.sh` 启动。
 未安装 gRPC 时核心、IPC 和 self-check 仍可构建。

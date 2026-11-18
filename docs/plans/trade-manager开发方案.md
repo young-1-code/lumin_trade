@@ -28,6 +28,11 @@ modules/trade_manager/
 
 ## 3. 分阶段任务
 
+当前代码已落地阶段一和阶段二的可回归骨架：`TradeRepository` 同时有
+`MemoryTradeRepository` 与可选 `MysqlTradeRepository`，命令/订单/outbox 使用事务边界，
+`TradeHistoryService` 已提供订单和成交流式查询。未安装 mysqlclient 时构建仍可运行
+memory self-check；生产配置需显式选择 `storage_mode=mysql`。
+
 ### 阶段一：契约和数据库
 
 - 冻结 `lumin.tm.gateway.cmd`、`lumin.tm.strategy.cmd` 的命令体和 `command_id` 语义；

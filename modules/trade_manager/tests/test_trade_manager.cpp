@@ -10,6 +10,7 @@ using lumin::trade_manager::CommandAck;
 using lumin::trade_manager::MemoryTradeRepository;
 using lumin::trade_manager::OutboxRecord;
 using lumin::trade_manager::OutboxTransport;
+using lumin::trade_manager::TradeProjector;
 using lumin::trade_manager::TradeManagerCore;
 
 class Transport final : public OutboxTransport {
@@ -183,6 +184,118 @@ void test_entity_action_reuses_parent()
     assert(repository->outbox_count() == 2);
 }
 
+void test_parent_id_does_not_desynchronize_order_ids()
+{
+    auto repository = std::make_shared<MemoryTradeRepository>();
+    TradeManagerCore manager(repository);
+
+    lumin::wire::TradeEntityCommand parent{};
+    parent.request_id = 1;
+    parent.idempotency_hash = 2;
+    parent.control.acct_id = 7;
+    parent.control.entity = 1;
+    parent.control.action = 1;
+    parent.control.total_qty = 100;
+    parent.control.time_start_ns = 1;
+    parent.control.time_end_ns = 2;
+    std::strncpy(parent.control.symbol, "600519", sizeof(parent.control.symbol) - 1);
+    CommandAck parent_ack{};
+    assert(manager.submit_entity(parent, parent_ack) == 0);
+
+    auto order = make_order();
+    order.command_id = 0;
+    order.order_id = 0;
+    order.client_order_id = 0;
+    order.request_id = 3;
+    order.idempotency_hash = 4;
+    CommandAck order_ack{};
+    assert(manager.submit_order(order, order_ack) == 0);
+    assert(order_ack.order_id == order_ack.command_id);
+    lumin::trade_manager::TradeOrder stored{};
+    assert(repository->get_order(order_ack.order_id, stored));
+    assert(stored.client_order_id == stored.order_id);
+}
+
+void test_history_queries()
+{
+    auto repository = std::make_shared<MemoryTradeRepository>();
+    TradeManagerCore manager(repository);
+    auto command = make_order();
+    CommandAck ack{};
+    assert(manager.submit_order(command, ack) == 0);
+    TradeProjector projector(repository);
+
+    lumin::wire::ExecutionReport report{};
+    report.client_order_id = command.client_order_id;
+    report.cl_ord_id = command.order_id;
+    report.acct_id = command.acct_id;
+    report.prod_id = command.prod_id;
+    std::strncpy(report.symbol, "600519", sizeof(report.symbol) - 1);
+    report.side = command.side;
+    report.report_seq = 1;
+    report.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    report.price = command.price;
+    report.qty = 25;
+    report.filled_qty = 25;
+    report.fill_no = 9001;
+    report.ts_ns = 123;
+    bool applied = false;
+    assert(projector.apply_execution_report(report, 7001, applied) == 0);
+
+    std::vector<lumin::trade_manager::TradeOrder> orders;
+    assert(repository->list_orders(command.acct_id, 0, 10, orders) == 0);
+    assert(orders.size() == 1);
+    assert(orders.front().filled_qty == 25);
+    assert(orders.front().state == lumin::trade_manager::OrderState::kPartFilled);
+
+    std::vector<lumin::trade_manager::TradeFill> fills;
+    assert(repository->list_fills(command.acct_id, command.order_id, 10, fills) == 0);
+    assert(fills.size() == 1);
+    assert(fills.front().fill_no == 9001);
+    assert(fills.front().symbol == "600519");
+
+    // report.qty is the per-fill increment; the order remains partial until
+    // cumulative filled_qty reaches the original command quantity.
+    auto partial = report;
+    partial.report_seq = 2;
+    partial.fill_no = 9002;
+    partial.qty = 25;
+    partial.filled_qty = 50;
+    assert(projector.apply_execution_report(partial, 7002, applied) == 0);
+    assert(repository->get_order(command.order_id, orders.front()));
+    assert(orders.front().qty == command.qty);
+    assert(orders.front().state == lumin::trade_manager::OrderState::kPartFilled);
+
+    auto cancel_rejected = partial;
+    cancel_rejected.report_seq = 3;
+    cancel_rejected.fill_no = 0;
+    cancel_rejected.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kCancelRejected);
+    assert(projector.apply_execution_report(cancel_rejected, 7003, applied) == 0);
+    assert(repository->get_order(command.order_id, orders.front()));
+    assert(orders.front().state == lumin::trade_manager::OrderState::kPartFilled);
+
+    auto final_fill = partial;
+    final_fill.report_seq = 4;
+    final_fill.fill_no = 9004;
+    final_fill.qty = 50;
+    final_fill.filled_qty = 100;
+    assert(projector.apply_execution_report(final_fill, 7004, applied) == 0);
+    assert(repository->get_order(command.order_id, orders.front()));
+    assert(orders.front().state == lumin::trade_manager::OrderState::kFilled);
+
+    lumin::trade_manager::StreamCheckpoint checkpoint{};
+    checkpoint.stream_name = "lumin.gw.reports";
+    checkpoint.source_id = 0;  // trade_gateway 的固定 source_id
+    checkpoint.boot_id = 11;
+    checkpoint.last_seq = 99;
+    checkpoint.holes = 3;
+    checkpoint.updated_ts_ns = 1234;
+    assert(repository->save_checkpoint(checkpoint) == 0);
+    lumin::trade_manager::StreamCheckpoint restored{};
+    assert(repository->load_checkpoint(checkpoint.stream_name, checkpoint.source_id, restored) == 0);
+    assert(restored.boot_id == 11 && restored.last_seq == 99 && restored.holes == 3);
+}
+
 }  // namespace
 
 int main()
@@ -191,5 +304,7 @@ int main()
     test_projection_idempotency_and_versions();
     test_wire_frame_roundtrip();
     test_entity_action_reuses_parent();
+    test_parent_id_does_not_desynchronize_order_ids();
+    test_history_queries();
     return 0;
 }

@@ -15,9 +15,16 @@ if(NOT TARGET lumin::tomlplusplus)
                      ${CMAKE_CURRENT_BINARY_DIR}/lumin_tomlplusplus)
 endif()
 
+set(FLUX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(FLUX_BUILD_BENCH OFF CACHE BOOL "" FORCE)
+set(FLUX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log
+                 ${CMAKE_CURRENT_BINARY_DIR}/lumin_flux_log)
+
 add_library(lumin_trade_manager_core STATIC
     src/manager.cpp
     src/memory_repository.cpp
+    src/mysql_repository.cpp
     src/projector.cpp
     src/ipc.cpp
 )
@@ -32,9 +39,23 @@ target_include_directories(lumin_trade_manager_core
 target_link_libraries(lumin_trade_manager_core PUBLIC lumin::comm)
 target_compile_options(lumin_trade_manager_core PRIVATE -Wall -Wextra -Wpedantic)
 
+# MySQL is a production-only adapter. Keep the core build usable on developer
+# machines without mysqlclient, while making storage_mode=mysql fail clearly
+# at runtime instead of silently falling back to MemoryTradeRepository.
+find_path(LUMIN_TRADE_MANAGER_MYSQL_INCLUDE_DIR NAMES mysql.h PATH_SUFFIXES mysql mariadb)
+find_library(LUMIN_TRADE_MANAGER_MYSQL_LIBRARY NAMES mysqlclient mariadb)
+if(LUMIN_TRADE_MANAGER_MYSQL_INCLUDE_DIR AND LUMIN_TRADE_MANAGER_MYSQL_LIBRARY)
+    target_compile_definitions(lumin_trade_manager_core PRIVATE LUMIN_TRADE_MANAGER_HAS_MYSQL=1)
+    target_include_directories(lumin_trade_manager_core PRIVATE ${LUMIN_TRADE_MANAGER_MYSQL_INCLUDE_DIR})
+    target_link_libraries(lumin_trade_manager_core PUBLIC ${LUMIN_TRADE_MANAGER_MYSQL_LIBRARY})
+    message(STATUS "trade-manager MySQL repository enabled")
+else()
+    message(STATUS "mysqlclient not found; trade-manager MySQL repository disabled")
+endif()
+
 add_executable(lumin-trade-manager src/main.cpp)
 target_compile_options(lumin-trade-manager PRIVATE -Wall -Wextra -Wpedantic)
-target_link_libraries(lumin-trade-manager PRIVATE lumin::tomlplusplus)
+target_link_libraries(lumin-trade-manager PRIVATE lumin::tomlplusplus flux)
 
 option(LUMIN_TRADE_MANAGER_BUILD_TESTS "Build trade-manager tests" ON)
 if(LUMIN_TRADE_MANAGER_BUILD_TESTS)

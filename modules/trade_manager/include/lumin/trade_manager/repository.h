@@ -9,10 +9,37 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "lumin/trade_manager/command.h"
 
 namespace lumin::trade_manager {
+
+struct TradeFill {
+    uint64_t fill_id = 0;
+    uint64_t event_id = 0;
+    uint64_t order_id = 0;
+    uint64_t cl_ord_id = 0;
+    uint64_t fill_no = 0;
+    uint32_t acct_id = 0;
+    uint32_t prod_id = 0;
+    std::string symbol;
+    uint8_t side = 0;
+    int64_t price = 0;
+    int64_t qty = 0;
+    int64_t fee = 0;
+    int64_t ts_ns = 0;
+};
+
+struct StreamCheckpoint {
+    std::string stream_name;
+    uint32_t source_id = 0;
+    uint64_t boot_id = 0;
+    uint64_t last_seq = 0;
+    uint64_t holes = 0;
+    int64_t updated_ts_ns = 0;
+};
 
 class TradeRepository {
 public:
@@ -39,6 +66,21 @@ public:
                                         uint64_t event_id,
                                         bool& applied) = 0;
     virtual int record_reservation_event(const wire::ResvEvent& event, uint64_t event_id, bool& applied) = 0;
+
+    // 历史查询只读当前投影和成交事实；查询结果按 updated/ts 升序返回，
+    // limit=0 由实现使用安全默认值。API 层不得把该查询用于实时行情热路径。
+    virtual int list_orders(uint64_t account_id,
+                            uint64_t parent_id,
+                            uint32_t limit,
+                            std::vector<TradeOrder>& orders) const = 0;
+    virtual int list_fills(uint64_t account_id,
+                           uint64_t order_id,
+                           uint32_t limit,
+                           std::vector<TradeFill>& fills) const = 0;
+    virtual int load_checkpoint(const std::string& stream_name,
+                                uint32_t source_id,
+                                StreamCheckpoint& checkpoint) const = 0;
+    virtual int save_checkpoint(const StreamCheckpoint& checkpoint) = 0;
 
     virtual size_t command_count() const = 0;
     virtual size_t outbox_count() const = 0;
@@ -78,6 +120,18 @@ public:
     size_t ledger_count() const override;
     bool get_order(uint64_t order_id, TradeOrder& order) const override;
     bool get_command_ack(uint64_t command_id, CommandAck& ack) const override;
+    int list_orders(uint64_t account_id,
+                    uint64_t parent_id,
+                    uint32_t limit,
+                    std::vector<TradeOrder>& orders) const override;
+    int list_fills(uint64_t account_id,
+                   uint64_t order_id,
+                   uint32_t limit,
+                   std::vector<TradeFill>& fills) const override;
+    int load_checkpoint(const std::string& stream_name,
+                        uint32_t source_id,
+                        StreamCheckpoint& checkpoint) const override;
+    int save_checkpoint(const StreamCheckpoint& checkpoint) override;
 
 private:
     struct Impl;

@@ -157,6 +157,13 @@ int TradeManagerCore::submit_entity(wire::TradeEntityCommand command, CommandAck
     command.command_id = choose_id(command.command_id, next_command_id_);
     command.request_id = command.request_id == 0 ? command.command_id : command.request_id;
     if (command.control.entity_id == 0) command.control.entity_id = choose_id(0, next_order_id_);
+    // Parent rows share the repository's order-id key space, so advance the
+    // client-order allocator past an auto/generated parent id as well. This
+    // keeps ordinary order_id and client_order_id aligned for the gateway
+    // report lookup even when a parent is created before the next order.
+    if (command.control.action == 1) {
+        next_client_order_id_ = std::max(next_client_order_id_, command.control.entity_id + 1);
+    }
     if (command.control.ctrl_id == 0) command.control.ctrl_id = command.command_id;
 
     TradeCommand metadata{};

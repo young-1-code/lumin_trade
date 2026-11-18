@@ -61,6 +61,23 @@ void test_parent_and_action()
     lumin::trading::v1::TradeCommandAck action_response;
     assert(service.ParentAction(nullptr, &action, &action_response).ok());
     assert(action_response.parent_id() == create_response.parent_id());
+
+    lumin::trading::v1::TradeParentActionReq create_action;
+    create_action.set_request_id("action-create");
+    create_action.set_idempotency_key("action-create-idem");
+    create_action.set_parent_id(create_response.parent_id());
+    create_action.set_action(1);  // Create is not a parent action.
+    lumin::trading::v1::TradeCommandAck create_action_response;
+    assert(service.ParentAction(nullptr, &create_action, &create_action_response).error_code() ==
+           grpc::StatusCode::INVALID_ARGUMENT);
+
+    lumin::trading::v1::TradeCreateParentReq invalid_algo = create;
+    invalid_algo.set_request_id("parent-invalid-algo");
+    invalid_algo.set_idempotency_key("parent-invalid-algo-idem");
+    invalid_algo.set_algo(99);
+    lumin::trading::v1::TradeCommandAck invalid_algo_response;
+    assert(service.CreateParent(nullptr, &invalid_algo, &invalid_algo_response).error_code() ==
+           grpc::StatusCode::INVALID_ARGUMENT);
 }
 
 }  // namespace

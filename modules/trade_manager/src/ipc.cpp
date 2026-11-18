@@ -1,5 +1,7 @@
 #include "lumin/trade_manager/ipc.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
 
 #include "comm/id_registry.h"
@@ -59,21 +61,28 @@ IpcEventConsumer::~IpcEventConsumer() = default;
 int IpcEventConsumer::init(const IpcConfig& config)
 {
     if (initialized_) return kTmErrConflict;
-    const std::string engine_topic = std::string(gw::kTopicEngEvt) + config.topic_suffix;
-    const std::string gateway_topic = std::string(gw::kTopicGwReports) + config.topic_suffix;
-    if (engine_subscriber_.subscribe_retry(engine_topic, gw::PopMode::kCopy, config.timing) != 0) {
+    config_ = config;
+    engine_topic_ = std::string(gw::kTopicEngEvt) + config.topic_suffix;
+    gateway_topic_ = std::string(gw::kTopicGwReports) + config.topic_suffix;
+    if (engine_subscriber_.subscribe_retry(engine_topic_, gw::PopMode::kCopy, config.timing) != 0) {
         return kTmErrRepository;
     }
-    if (gateway_subscriber_.subscribe_retry(gateway_topic, gw::PopMode::kCopy, config.timing) != 0) {
+    if (gateway_subscriber_.subscribe_retry(gateway_topic_, gw::PopMode::kCopy, config.timing) != 0) {
         return kTmErrRepository;
     }
     initialized_ = true;
+    stale_ = false;
+    last_recovery_mono_ns_ = 0;
     return 0;
 }
 
 size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
 {
     if (!initialized_ || max_frames == 0) return 0;
+    const uint64_t now_mono_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                                             std::chrono::steady_clock::now().time_since_epoch())
+                                                             .count());
+    if (!recover_if_needed(now_mono_ns)) return 0;
     size_t consumed = 0;
     while (consumed < max_frames) {
         gw::Frame frame{};
@@ -89,8 +98,10 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
                 if (other_result == 0) {
                     frame = other;
                     if (engine_turn) {
-                        if (!consume_gateway_frame(frame, projector)) return consumed;
-                    } else if (!consume_engine_frame(frame, projector)) {
+                        if (!consume_gateway_frame(frame, projector) ||
+                            !save_checkpoint("lumin.gw.reports", frame, gateway_subscriber_, projector)) return consumed;
+                    } else if (!consume_engine_frame(frame, projector) ||
+                               !save_checkpoint("lumin.eng.evt", frame, engine_subscriber_, projector)) {
                         return consumed;
                     }
                     ++consumed;
@@ -102,11 +113,70 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
         if (result != 0) break;
         const bool accepted = engine_turn ? consume_engine_frame(frame, projector)
                                           : consume_gateway_frame(frame, projector);
+        const bool checkpointed = accepted &&
+                                  (engine_turn ? save_checkpoint("lumin.eng.evt", frame, engine_subscriber_, projector)
+                                               : save_checkpoint("lumin.gw.reports", frame, gateway_subscriber_, projector));
+        if (engine_turn && engine_subscriber_.take_boot_changed()) {
+            if (!resubscribe_engine()) return consumed;
+        } else if (!engine_turn && gateway_subscriber_.take_boot_changed()) {
+            if (!resubscribe_gateway()) return consumed;
+        }
         engine_first_ = !engine_first_;
         ++consumed;
-        if (!accepted) continue;
+        if (!accepted || !checkpointed) continue;
     }
+    stale_ = engine_subscriber_.silent(now_mono_ns) || gateway_subscriber_.silent(now_mono_ns);
     return consumed;
+}
+
+bool IpcEventConsumer::recover_if_needed(uint64_t now_mono_ns)
+{
+    const uint64_t interval = static_cast<uint64_t>(std::max<int64_t>(config_.timing.silence_ms, 1)) * 1'000'000ULL;
+    const bool silent = engine_subscriber_.silent(now_mono_ns) || gateway_subscriber_.silent(now_mono_ns);
+    const bool boot_changed = engine_subscriber_.take_boot_changed() || gateway_subscriber_.take_boot_changed();
+    if (!silent && !boot_changed) {
+        stale_ = false;
+        return true;
+    }
+    stale_ = true;
+    if (last_recovery_mono_ns_ != 0 && now_mono_ns - last_recovery_mono_ns_ < interval) return true;
+    if (boot_changed || silent) {
+        if (!resubscribe_engine() || !resubscribe_gateway()) return false;
+        last_recovery_mono_ns_ = now_mono_ns;
+        ++resubscribe_count_;
+        stale_ = false;
+    }
+    return true;
+}
+
+bool IpcEventConsumer::resubscribe_engine()
+{
+    return engine_subscriber_.resubscribe(engine_topic_, config_.timing) == 0;
+}
+
+bool IpcEventConsumer::resubscribe_gateway()
+{
+    return gateway_subscriber_.resubscribe(gateway_topic_, config_.timing) == 0;
+}
+
+bool IpcEventConsumer::save_checkpoint(const char* stream_name,
+                                        const gw::Frame& frame,
+                                        const gw::FrameSubscriber<Subscriber>& subscriber,
+                                        TradeProjector& projector)
+{
+    if (stream_name == nullptr) return false;
+    const auto repository = projector.repository();
+    if (repository == nullptr) return false;
+    StreamCheckpoint checkpoint{};
+    checkpoint.stream_name = stream_name;
+    checkpoint.source_id = frame.hdr.src_id;
+    checkpoint.boot_id = subscriber.boot_id();
+    checkpoint.last_seq = frame.hdr.seq;
+    checkpoint.holes = subscriber.holes();
+    checkpoint.updated_ts_ns = frame.hdr.ts_ns;
+    const int result = repository->save_checkpoint(checkpoint);
+    if (result != 0) stale_ = true;
+    return result == 0;
 }
 
 bool IpcEventConsumer::consume_engine_frame(const gw::Frame& frame, TradeProjector& projector)

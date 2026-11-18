@@ -1,4 +1,5 @@
 #include "lumin/trade_manager/ipc.h"
+#include "lumin/trade_manager/mysql_repository.h"
 #include "lumin/config/env.hpp"
 
 #include <cstring>
@@ -9,6 +10,9 @@
 #include <csignal>
 #include <string>
 #include <thread>
+
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
 
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
 #include <grpcpp/grpcpp.h>
@@ -23,8 +27,16 @@ using lumin::trade_manager::MemoryTradeRepository;
 using lumin::trade_manager::OutboxRecord;
 using lumin::trade_manager::OutboxTransport;
 using lumin::trade_manager::TradeManagerCore;
+using lumin::trade_manager::TradeRepository;
 
 std::atomic<bool> g_stop{false};
+
+void init_logging()
+{
+    flux::Config config;
+    config.sinks = {flux::make_stdout_sink(stderr)};
+    flux::init(std::move(config));
+}
 
 void handle_signal(int) { g_stop.store(true, std::memory_order_release); }
 
@@ -93,22 +105,28 @@ int self_check()
 }
 
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
-int serve_grpc(const std::string& address, const lumin::trade_manager::IpcConfig& config)
+int serve_grpc(const std::string& address,
+               const lumin::trade_manager::IpcConfig& config,
+               lumin::trade_manager::IpcTransport& transport,
+               std::shared_ptr<TradeRepository> repository)
 {
-    auto repository = std::make_shared<MemoryTradeRepository>();
     TradeManagerCore manager(repository);
-    lumin::trade_manager::IpcTransport transport;
-    if (transport.init(config) != 0) return 1;
     lumin::trade_manager::IpcEventConsumer event_consumer;
     if (event_consumer.init(config) != 0) return 1;
     lumin::trade_manager::TradeProjector projector(repository);
 
     lumin::trade_manager::TradeManagerGrpcService service(manager);
+    lumin::trade_manager::TradeHistoryGrpcService history_service(repository);
     grpc::ServerBuilder builder;
     builder.AddListeningPort(address, grpc::InsecureServerCredentials());
     builder.RegisterService(&service);
+    builder.RegisterService(&history_service);
     std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
-    if (server == nullptr) return 1;
+    if (server == nullptr) {
+        FLUX_ERROR(flux::get("trade-manager"), "gRPC server failed to bind at {}", address);
+        return 1;
+    }
+    FLUX_INFO(flux::get("trade-manager"), "gRPC command/history services ready at {}", address);
     std::atomic<bool> stop{false};
     std::thread dispatcher([&]() {
         while (!stop.load(std::memory_order_acquire)) {
@@ -136,9 +154,9 @@ int serve_grpc(const std::string& address, const lumin::trade_manager::IpcConfig
 #endif
 
 int run_worker(const lumin::trade_manager::IpcConfig& config,
-               lumin::trade_manager::IpcTransport& transport)
+               lumin::trade_manager::IpcTransport& transport,
+               std::shared_ptr<TradeRepository> repository)
 {
-    auto repository = std::make_shared<MemoryTradeRepository>();
     TradeManagerCore manager(repository);
     lumin::trade_manager::IpcEventConsumer event_consumer;
     if (event_consumer.init(config) != 0) return 1;
@@ -155,8 +173,15 @@ int run_worker(const lumin::trade_manager::IpcConfig& config,
     return 0;
 }
 
-bool load_config(const std::string& path, lumin::trade_manager::IpcConfig& config,
-                std::string& grpc_addr, std::string& error)
+struct RuntimeConfig {
+    lumin::trade_manager::IpcConfig ipc;
+    std::string grpc_addr;
+    std::string storage_mode = "memory";
+    std::string env_file = "config/env.toml";
+    bool require_persistent_storage = false;
+};
+
+bool load_config(const std::string& path, RuntimeConfig& runtime, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
     if (!document) return false;
@@ -164,16 +189,44 @@ bool load_config(const std::string& path, lumin::trade_manager::IpcConfig& confi
         error = "trade_manager mode must be shared";
         return false;
     }
-    config.topic_suffix = lumin::config::string_value(*document, "topic_suffix");
-    grpc_addr = lumin::config::string_value(*document, "grpc_addr");
+    runtime.ipc.topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    runtime.grpc_addr = lumin::config::string_value(*document, "grpc_addr");
+    runtime.storage_mode = lumin::config::string_value(*document, "storage_mode", "memory");
+    runtime.env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
+    runtime.require_persistent_storage = lumin::config::boolean_value(*document, "require_persistent_storage", false);
+    if (runtime.storage_mode != "memory" && runtime.storage_mode != "mysql") {
+        error = "storage_mode must be memory or mysql";
+        return false;
+    }
     if (const auto* table = lumin::config::table_value(*document, "timing")) {
-        config.timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", config.timing.heartbeat_ms);
-        config.timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", config.timing.silence_ms);
-        config.timing.push_timeout_ms = lumin::config::integer_value(*table, "push_timeout_ms", config.timing.push_timeout_ms);
-        config.timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", config.timing.retry_ms);
-        config.timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", config.timing.probe_silence_ms);
+        runtime.ipc.timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", runtime.ipc.timing.heartbeat_ms);
+        runtime.ipc.timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", runtime.ipc.timing.silence_ms);
+        runtime.ipc.timing.push_timeout_ms = lumin::config::integer_value(*table, "push_timeout_ms", runtime.ipc.timing.push_timeout_ms);
+        runtime.ipc.timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", runtime.ipc.timing.retry_ms);
+        runtime.ipc.timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", runtime.ipc.timing.probe_silence_ms);
     }
     return true;
+}
+
+std::shared_ptr<TradeRepository> open_repository(const RuntimeConfig& runtime, std::string& error)
+{
+    if (runtime.storage_mode == "memory") {
+        if (runtime.require_persistent_storage) {
+            error = "require_persistent_storage=true cannot use storage_mode=memory";
+            return {};
+        }
+        return std::make_shared<MemoryTradeRepository>();
+    }
+    const auto env = lumin::config::load_env(runtime.env_file);
+    if (!env || env->data_base.empty()) {
+        error = "storage_mode=mysql requires a valid env_file data_base URL: " + runtime.env_file;
+        return {};
+    }
+    lumin::trade_manager::MysqlTradeRepository::Config mysql;
+    mysql.url = env->data_base;
+    auto repository = lumin::trade_manager::MysqlTradeRepository::open(mysql, error);
+    if (!repository) return {};
+    return repository;
 }
 
 }  // namespace
@@ -191,22 +244,41 @@ int main(int argc, char** argv)
         std::cerr << "usage: lumin-trade-manager --config FILE\n";
         return 2;
     }
-    lumin::trade_manager::IpcConfig config;
-    std::string grpc_addr;
+    RuntimeConfig runtime;
     std::string error;
-    if (!load_config(config_file, config, grpc_addr, error)) {
-        std::cerr << "invalid trade-manager config " << config_file << ": " << error << '\n';
+    if (!load_config(config_file, runtime, error)) {
+        init_logging();
+        FLUX_ERROR(flux::get("trade-manager"), "invalid config {}: {}", config_file, error);
+        flux::shutdown();
         return 2;
     }
+    auto repository = open_repository(runtime, error);
+    if (!repository) {
+        init_logging();
+        FLUX_ERROR(flux::get("trade-manager"), "storage initialization failed: {}", error);
+        flux::shutdown();
+        return 2;
+    }
+    init_logging();
+    FLUX_INFO(flux::get("trade-manager"), "starting with config {} storage_mode={}", config_file, runtime.storage_mode);
     lumin::trade_manager::IpcTransport transport;
-    if (transport.init(config) != 0) {
-        std::cerr << "trade-manager IPC init failed\n";
+    if (transport.init(runtime.ipc) != 0) {
+        FLUX_ERROR(flux::get("trade-manager"), "IPC initialization failed");
+        flux::shutdown();
         return 1;
     }
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
-    if (!grpc_addr.empty()) return serve_grpc(grpc_addr, config);
+    if (!runtime.grpc_addr.empty()) {
+        const int result = serve_grpc(runtime.grpc_addr, runtime.ipc, transport, repository);
+        flux::shutdown();
+        return result;
+    }
 #endif
-    return run_worker(config, transport);
+    FLUX_INFO(flux::get("trade-manager"), "worker ready; gRPC command service disabled");
+    const int result = run_worker(runtime.ipc, transport, repository);
+    FLUX_INFO(flux::get("trade-manager"), "worker stopped");
+    flux::shutdown();
+    return result;
 }

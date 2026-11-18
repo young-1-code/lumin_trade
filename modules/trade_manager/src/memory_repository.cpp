@@ -8,13 +8,15 @@
 namespace lumin::trade_manager {
 namespace {
 
-OrderState order_state_from_report(uint8_t report_type)
+OrderState order_state_from_report(const wire::ExecutionReport& report, int64_t order_qty)
 {
-    switch (static_cast<wire::RptType>(report_type)) {
+    switch (static_cast<wire::RptType>(report.rpt_type)) {
         case wire::RptType::kAck:
             return OrderState::kAcked;
         case wire::RptType::kFill:
-            return OrderState::kPartFilled;
+            return order_qty > 0 && report.filled_qty >= order_qty
+                       ? OrderState::kFilled
+                       : OrderState::kPartFilled;
         case wire::RptType::kCancelled:
         case wire::RptType::kCancelRejected:
             return OrderState::kCancelled;
@@ -37,11 +39,12 @@ struct MemoryTradeRepository::Impl {
     std::map<uint64_t, uint64_t> idempotency_to_command;
     std::map<uint64_t, OutboxRecord> outbox;
     std::map<uint64_t, TradeOrder> orders;
+    std::map<uint64_t, TradeFill> fill_rows;
+    std::map<std::pair<std::string, uint32_t>, StreamCheckpoint> checkpoints;
     std::set<uint64_t> event_ids;
     std::set<uint64_t> fill_ids;
     std::set<uint64_t> ledger_event_ids;
     size_t order_events = 0;
-    size_t fills = 0;
     size_t ledger_entries = 0;
 };
 
@@ -262,9 +265,21 @@ int MemoryTradeRepository::record_execution_report(const wire::ExecutionReport& 
         order.parent_id = report.parent_id != 0 ? report.parent_id : order.parent_id;
         order.client_order_id = report.client_order_id != 0 ? report.client_order_id : order.client_order_id;
         order.cl_ord_id = report.cl_ord_id != 0 ? report.cl_ord_id : order.cl_ord_id;
-        order.state = order_state_from_report(report.rpt_type);
+        // A fill's qty is the increment for this execution report, while the
+        // current order quantity is the original requested quantity. Preserve
+        // the latter so a partial fill cannot be mistaken for a full fill.
+        const int64_t original_qty = order.qty != 0 ? order.qty : report.qty;
+        if (report.rpt_type == static_cast<uint8_t>(wire::RptType::kCancelRejected)) {
+            // A rejected cancel leaves the live order in its previous state.
+            // There is no separate cancel-rejected value in the projection
+            // enum, so keep the last authoritative state.
+        } else {
+            order.state = order_state_from_report(report, original_qty);
+        }
         order.price = report.price;
-        order.qty = report.qty;
+        if (order.qty == 0 || report.rpt_type == static_cast<uint8_t>(wire::RptType::kAck)) {
+            order.qty = report.qty;
+        }
         order.filled_qty = report.filled_qty;
         order.avg_fill_price = report.avg_fill_price;
         order.version = version;
@@ -272,7 +287,22 @@ int MemoryTradeRepository::record_execution_report(const wire::ExecutionReport& 
     }
     if (report.rpt_type == static_cast<uint8_t>(wire::RptType::kFill)) {
         const uint64_t fill_id = report.fill_no != 0 ? report.fill_no : event_id;
-        if (impl_->fill_ids.insert(fill_id).second) ++impl_->fills;
+        if (impl_->fill_ids.insert(fill_id).second) {
+            TradeFill fill{};
+            fill.fill_id = fill_id;
+            fill.event_id = event_id;
+            fill.order_id = order_id;
+            fill.cl_ord_id = report.cl_ord_id;
+            fill.fill_no = report.fill_no;
+            fill.acct_id = report.acct_id;
+            fill.prod_id = report.prod_id;
+            fill.symbol = read_symbol(report.symbol, sizeof(report.symbol));
+            fill.side = report.side;
+            fill.price = report.price;
+            fill.qty = report.qty;
+            fill.ts_ns = report.ts_ns;
+            impl_->fill_rows.emplace(fill_id, std::move(fill));
+        }
     }
     return 0;
 }
@@ -323,7 +353,7 @@ size_t MemoryTradeRepository::order_event_count() const
 size_t MemoryTradeRepository::fill_count() const
 {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->fills;
+    return impl_->fill_rows.size();
 }
 
 size_t MemoryTradeRepository::ledger_count() const
@@ -348,6 +378,61 @@ bool MemoryTradeRepository::get_command_ack(uint64_t command_id, CommandAck& ack
     if (it == impl_->command_acks.end()) return false;
     ack = it->second;
     return true;
+}
+
+int MemoryTradeRepository::list_orders(uint64_t account_id,
+                                        uint64_t parent_id,
+                                        uint32_t limit,
+                                        std::vector<TradeOrder>& orders) const
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    orders.clear();
+    const size_t max_rows = limit == 0 ? 100 : std::min<size_t>(limit, 1000);
+    for (const auto& item : impl_->orders) {
+        const TradeOrder& order = item.second;
+        if (account_id != 0 && order.acct_id != account_id) continue;
+        if (parent_id != 0 && order.parent_id != parent_id && order.order_id != parent_id) continue;
+        orders.push_back(order);
+        if (orders.size() >= max_rows) break;
+    }
+    return 0;
+}
+
+int MemoryTradeRepository::list_fills(uint64_t account_id,
+                                       uint64_t order_id,
+                                       uint32_t limit,
+                                       std::vector<TradeFill>& fills) const
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    fills.clear();
+    const size_t max_rows = limit == 0 ? 100 : std::min<size_t>(limit, 1000);
+    for (const auto& item : impl_->fill_rows) {
+        const TradeFill& fill = item.second;
+        if (account_id != 0 && fill.acct_id != account_id) continue;
+        if (order_id != 0 && fill.order_id != order_id) continue;
+        fills.push_back(fill);
+        if (fills.size() >= max_rows) break;
+    }
+    return 0;
+}
+
+int MemoryTradeRepository::load_checkpoint(const std::string& stream_name,
+                                           uint32_t source_id,
+                                           StreamCheckpoint& checkpoint) const
+{
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto it = impl_->checkpoints.find({stream_name, source_id});
+    if (it == impl_->checkpoints.end()) return kTmErrNotFound;
+    checkpoint = it->second;
+    return 0;
+}
+
+int MemoryTradeRepository::save_checkpoint(const StreamCheckpoint& checkpoint)
+{
+    if (checkpoint.stream_name.empty()) return kTmErrInvalidArgument;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->checkpoints[{checkpoint.stream_name, checkpoint.source_id}] = checkpoint;
+    return 0;
 }
 
 }  // namespace lumin::trade_manager

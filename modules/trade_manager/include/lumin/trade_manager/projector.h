@@ -23,6 +23,8 @@ public:
     int apply_parent_state(const wire::ParentStateMsg& state, uint64_t event_id, bool& applied);
     int apply_progress(const wire::ProgressSnapshotMsg& progress, uint64_t event_id, bool& applied);
 
+    std::shared_ptr<TradeRepository> repository() const { return repository_; }
+
 private:
     std::shared_ptr<TradeRepository> repository_;
 };
