@@ -47,7 +47,15 @@ void emit_ack(IProcessTransport* transport, const lumin::wire::EntityCtrl& contr
 
 }  // namespace
 
-StrategyProcess::StrategyProcess(std::unique_ptr<IProcessTransport> transport) : transport_(std::move(transport)) {}
+StrategyProcess::StrategyProcess(std::unique_ptr<IProcessTransport> transport,
+                                 std::shared_ptr<IStrategyStateStore> state_store)
+    : transport_(std::move(transport)), state_store_(std::move(state_store))
+{
+    if (state_store_ && !restore_all()) {
+        durable_failure_ = true;
+        stopping_.store(true);
+    }
+}
 
 IExecutor* StrategyProcess::find(uint64_t parent_id)
 {
@@ -57,18 +65,19 @@ IExecutor* StrategyProcess::find(uint64_t parent_id)
 
 bool StrategyProcess::submit(const Input& input)
 {
+    if (durable_failure_) return false;
     switch (input.kind) {
         case InputKind::EntityControl:
             return handle_control(input.entity_control);
         case InputKind::Market:
             handle_market(input.market);
-            return true;
+            return !durable_failure_;
         case InputKind::ExecutionReport:
             handle_report(input.report);
-            return true;
+            return !durable_failure_;
         case InputKind::ReservationEvent:
             handle_reservation(input.reservation);
-            return true;
+            return !durable_failure_;
         case InputKind::ResyncBegin:
             handle_resync(input.resync, true);
             return true;
@@ -85,15 +94,23 @@ size_t StrategyProcess::run_once(int64_t now_ns)
     if (transport_) {
         Input input;
         while (polled < 1024 && transport_->poll(input)) {
-            submit(input);
+            const bool accepted = submit(input);
             input = Input{};
             ++polled;
+            if (!accepted) break;
         }
         if (transport_->closed()) stopping_.store(true);
     }
+    if (durable_failure_) return polled;
     if (resyncing_) return polled;
     for (auto& entry : executors_) {
         entry.second->on_timer(now_ns);
+        if (!persist_executor(*entry.second)) {
+            durable_failure_ = true;
+            stopping_.store(true);
+            (void)entry.second->drain();
+            break;
+        }
         publish_outputs(*entry.second);
     }
     return polled;
@@ -131,13 +148,38 @@ bool StrategyProcess::handle_control(const lumin::wire::EntityCtrl& control)
             return false;
         }
         auto executor = make_executor(config);
+        bool restored_existing = false;
+        if (state_store_) {
+            StrategySnapshot snapshot;
+            if (!state_store_->load(config.parent_id, snapshot)) {
+                durable_failure_ = true;
+                stopping_.store(true);
+                return false;
+            }
+            if (snapshot.config.parent_id != 0 && !executor->restore(snapshot)) {
+                durable_failure_ = true;
+                stopping_.store(true);
+                return false;
+            }
+            restored_existing = snapshot.config.parent_id != 0;
+        }
         executors_.emplace(config.parent_id, std::move(executor));
+        if (!persist_executor(*executors_.at(config.parent_id))) {
+            executors_.erase(config.parent_id);
+            durable_failure_ = true;
+            stopping_.store(true);
+            return false;
+        }
         emit_ack(transport_.get(), control, true, 0);
         if (transport_) {
+            const Snapshot projection = executors_.at(config.parent_id)->snapshot();
             Output state;
             state.kind = OutputKind::ParentState;
             state.parent_state.parent_id = config.parent_id;
-            state.parent_state.state = static_cast<uint8_t>(ParentStatus::Pending);
+            state.parent_state.state = static_cast<uint8_t>(
+                restored_existing ? projection.status : ParentStatus::Pending);
+            state.parent_state.filled_qty = restored_existing ? projection.filled_qty : 0;
+            state.parent_state.avg_fill_price = restored_existing ? projection.avg_fill_price_e4 : 0;
             state.parent_state.ts_ns = config.time_start_ns;
             transport_->publish(state);
         }
@@ -155,16 +197,33 @@ bool StrategyProcess::handle_control(const lumin::wire::EntityCtrl& control)
     command.action = action;
     if (action == Action::Amend) command.amendment = decode_config(control);
     const bool accepted = executor->command(command);
-    emit_ack(transport_.get(), control, accepted, accepted ? 0 : kErrInvalidTransition);
+    if (!accepted) {
+        emit_ack(transport_.get(), control, false, kErrInvalidTransition);
+        return false;
+    }
+    if (!persist_executor(*executor)) {
+        durable_failure_ = true;
+        stopping_.store(true);
+        (void)executor->drain();
+        return false;
+    }
+    emit_ack(transport_.get(), control, true, 0);
     publish_outputs(*executor);
-    return accepted;
+    return true;
 }
 
 void StrategyProcess::handle_market(const lumin::wire::MdL1Snapshot& market)
 {
     const MarketData decoded = decode_market(market);
     for (auto& entry : executors_) {
-        if (entry.second->config().symbol == decoded.symbol) entry.second->on_market(decoded);
+        if (entry.second->config().symbol == decoded.symbol) {
+            entry.second->on_market(decoded);
+            if (!persist_executor(*entry.second)) {
+                durable_failure_ = true;
+                stopping_.store(true);
+                break;
+            }
+        }
     }
 }
 
@@ -173,6 +232,12 @@ void StrategyProcess::handle_report(const lumin::wire::ExecutionReport& report)
     IExecutor* executor = find(report.parent_id);
     if (executor == nullptr) return;
     executor->on_fill(decode_fill(report));
+    if (!persist_executor(*executor)) {
+        durable_failure_ = true;
+        stopping_.store(true);
+        (void)executor->drain();
+        return;
+    }
     publish_outputs(*executor);
 }
 
@@ -181,6 +246,12 @@ void StrategyProcess::handle_reservation(const lumin::wire::ResvEvent& event)
     IExecutor* executor = find(event.parent_id);
     if (executor == nullptr) return;
     executor->on_reservation(event);
+    if (!persist_executor(*executor)) {
+        durable_failure_ = true;
+        stopping_.store(true);
+        (void)executor->drain();
+        return;
+    }
     publish_outputs(*executor);
 }
 
@@ -206,6 +277,27 @@ void StrategyProcess::publish_outputs(IExecutor& executor)
     for (const Output& output : executor.drain()) {
         if (transport_ && transport_->publish(output)) ++published_outputs_;
     }
+}
+
+bool StrategyProcess::persist_executor(IExecutor& executor)
+{
+    if (!state_store_) return true;
+    return state_store_->commit(executor.durable_snapshot());
+}
+
+bool StrategyProcess::restore_all()
+{
+    std::vector<StrategySnapshot> snapshots;
+    if (!state_store_->load_all(snapshots)) return false;
+    for (const auto& snapshot : snapshots) {
+        if (snapshot.config.parent_id == 0 ||
+            executors_.find(snapshot.config.parent_id) != executors_.end())
+            return false;
+        auto executor = make_executor(snapshot.config);
+        if (!executor->restore(snapshot)) return false;
+        executors_.emplace(snapshot.config.parent_id, std::move(executor));
+    }
+    return true;
 }
 
 Config StrategyProcess::decode_config(const lumin::wire::EntityCtrl& control)

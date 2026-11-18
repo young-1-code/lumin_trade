@@ -2,6 +2,8 @@
 #include "lumin/config/env.hpp"
 
 #include <csignal>
+#include <cstdlib>
+#include <fstream>
 #include <cstring>
 #include <iostream>
 #include <memory>
@@ -13,6 +15,11 @@
 #include <flux/macros.hpp>
 
 #include "lumin/strategy_engine/shared_transport.hpp"
+#include "lumin/strategy_engine/state_store.hpp"
+#ifdef LUMIN_STRATEGY_HAS_REDIS
+#include "lumin/redis/hiredis_client.hpp"
+#include "lumin/redis/redis_cache.hpp"
+#endif
 
 namespace {
 lumin::strategy::StrategyProcess* g_process = nullptr;
@@ -324,7 +331,53 @@ int main(int argc, char** argv) {
         transport = std::make_unique<StdinTransport>();
     }
 
-    lumin::strategy::StrategyProcess process(std::move(transport));
+    // Strategy snapshots use the same deployment env.toml as the gateway.
+    // When hiredis is not compiled in, the process remains usable with the
+    // in-memory store for local smoke tests.
+    std::shared_ptr<lumin::strategy::IStrategyStateStore> state_store =
+        std::make_shared<lumin::strategy::MemoryStrategyStateStore>();
+#ifdef LUMIN_STRATEGY_HAS_REDIS
+    std::unique_ptr<lumin::redis::HiredisClient> redis_client;
+    std::unique_ptr<lumin::redis::RedisCache> redis_cache;
+    const char* env_override = std::getenv("LUMIN_ENV_FILE");
+    const std::string env_file = env_override != nullptr && *env_override != '\0'
+                                     ? std::string(env_override)
+                                     : "config/env.toml";
+    if (std::ifstream env_probe(env_file); env_probe.good()) {
+        const auto env = lumin::config::load_env(env_file);
+        if (!env) {
+            FLUX_ERROR(flux::get("strategy-engine"), "invalid Redis env config: {}", env_file);
+            flux::shutdown();
+            return 2;
+        }
+        lumin::redis::HiredisConfig redis_config;
+        redis_config.host = env->redis.host;
+        redis_config.port = env->redis.port;
+        redis_config.password = env->redis.password;
+        redis_config.database = env->redis.database;
+        redis_client = std::make_unique<lumin::redis::HiredisClient>(std::move(redis_config));
+        if (!redis_client->ping()) {
+            FLUX_ERROR(flux::get("strategy-engine"), "Redis connection failed; refusing stateful startup");
+            flux::shutdown();
+            return 1;
+        }
+        redis_cache = std::make_unique<lumin::redis::RedisCache>(*redis_client, "lumin:strategy:");
+        state_store = std::make_shared<lumin::strategy::RedisStrategyStateStore>(*redis_cache, "snapshot:");
+        FLUX_INFO(flux::get("strategy-engine"), "strategy snapshot Redis backend ready at {}:{}",
+                  env->redis.host, env->redis.port);
+    }
+#else
+    if (std::getenv("LUMIN_ENV_FILE") != nullptr || std::ifstream("config/env.toml").good()) {
+        FLUX_INFO(flux::get("strategy-engine"), "hiredis unavailable; using memory strategy snapshots");
+    }
+#endif
+
+    lumin::strategy::StrategyProcess process(std::move(transport), std::move(state_store));
+    if (process.durable_failure()) {
+        FLUX_ERROR(flux::get("strategy-engine"), "strategy snapshot recovery failed; refusing requests");
+        flux::shutdown();
+        return 1;
+    }
     g_process = &process;
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);

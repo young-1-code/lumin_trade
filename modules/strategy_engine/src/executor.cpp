@@ -228,9 +228,80 @@ public:
         return result;
     }
 
+    StrategySnapshot durable_snapshot() const override
+    {
+        StrategySnapshot result;
+        result.config = config_;
+        result.status = status_;
+        result.market = market_;
+        result.has_market = has_market_;
+        result.start_requested = start_requested_;
+        result.reservation_pending = reservation_pending_;
+        result.reservation_held = reservation_held_;
+        result.reservation_request_id = reservation_request_id_;
+        result.reserve_request_id = reserve_request_id_;
+        result.release_request_id = release_request_id_;
+        result.filled_qty = filled_qty_;
+        result.avg_fill_price_e4 = avg_fill_price_e4_;
+        result.next_slice_ns = next_slice_ns_;
+        result.next_client_order_seq = next_client_order_seq_;
+        result.next_client_order_id = g_next_client_order_id.load(std::memory_order_relaxed);
+        result.pending.reserve(pending_.size());
+        for (const auto& item : pending_) result.pending.push_back({item.first, item.second});
+        result.processed_reports.reserve(processed_reports_.size());
+        for (const uint64_t sequence : processed_reports_) result.processed_reports.push_back(sequence);
+        snapshot_strategy_fields(result);
+        return result;
+    }
+
+    bool restore(const StrategySnapshot& snapshot) override
+    {
+        if (snapshot.version != StrategySnapshot::kVersion || snapshot.config.parent_id != config_.parent_id ||
+            snapshot.config.algo != config_.algo || snapshot.next_client_order_seq == 0 ||
+            snapshot.next_client_order_id == 0 || snapshot.filled_qty < 0 ||
+            snapshot.filled_qty > snapshot.config.total_qty ||
+            static_cast<uint8_t>(snapshot.status) > static_cast<uint8_t>(ParentStatus::Rejected)) return false;
+        std::unordered_map<uint64_t, int64_t> pending;
+        pending.reserve(snapshot.pending.size());
+        for (const auto& item : snapshot.pending) {
+            if (item.client_order_id == 0 || item.quantity <= 0 ||
+                !pending.emplace(item.client_order_id, item.quantity).second) return false;
+        }
+        std::unordered_set<uint64_t> reports;
+        reports.reserve(snapshot.processed_reports.size());
+        for (const uint64_t sequence : snapshot.processed_reports) {
+            if (sequence == 0 || !reports.insert(sequence).second) return false;
+        }
+        config_ = snapshot.config;
+        status_ = snapshot.status;
+        market_ = snapshot.market;
+        has_market_ = snapshot.has_market;
+        start_requested_ = snapshot.start_requested;
+        reservation_pending_ = snapshot.reservation_pending;
+        reservation_held_ = snapshot.reservation_held;
+        reservation_request_id_ = snapshot.reservation_request_id;
+        reserve_request_id_ = snapshot.reserve_request_id;
+        release_request_id_ = snapshot.release_request_id;
+        filled_qty_ = snapshot.filled_qty;
+        avg_fill_price_e4_ = snapshot.avg_fill_price_e4;
+        next_slice_ns_ = snapshot.next_slice_ns;
+        next_client_order_seq_ = snapshot.next_client_order_seq;
+        uint64_t observed = g_next_client_order_id.load(std::memory_order_relaxed);
+        while (observed < snapshot.next_client_order_id &&
+               !g_next_client_order_id.compare_exchange_weak(observed, snapshot.next_client_order_id,
+                                                              std::memory_order_relaxed)) {}
+        pending_ = std::move(pending);
+        processed_reports_ = std::move(reports);
+        outputs_.clear();
+        restore_strategy_fields(snapshot);
+        return true;
+    }
+
 protected:
     virtual int64_t plan_slice(int64_t now_ns, int64_t remaining) = 0;
     virtual uint8_t source() const = 0;
+    virtual void snapshot_strategy_fields(StrategySnapshot&) const {}
+    virtual void restore_strategy_fields(const StrategySnapshot&) {}
 
     int64_t remaining_qty() const { return std::max<int64_t>(0, config_.total_qty - filled_qty_ - outstanding_qty()); }
     int64_t outstanding_qty() const
@@ -433,6 +504,18 @@ public:
     explicit PovExecutor(Config config) : ExecutorBase(std::move(config)) {}
 
 protected:
+    void snapshot_strategy_fields(StrategySnapshot& snapshot) const override
+    {
+        snapshot.pov_last_volume = last_volume_;
+        snapshot.pov_has_volume = has_volume_;
+    }
+
+    void restore_strategy_fields(const StrategySnapshot& snapshot) override
+    {
+        last_volume_ = snapshot.pov_last_volume;
+        has_volume_ = snapshot.pov_has_volume;
+    }
+
     int64_t plan_slice(int64_t, int64_t remaining) override
     {
         if (!has_volume_) {

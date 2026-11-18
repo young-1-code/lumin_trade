@@ -5,6 +5,8 @@
 #include <memory>
 #include <vector>
 
+#include "lumin/strategy_engine/state_store.hpp"
+
 using namespace lumin::strategy;
 
 namespace {
@@ -17,6 +19,16 @@ public:
         outputs.push_back(output);
         return true;
     }
+};
+
+class FailingStateStore final : public IStrategyStateStore {
+public:
+    bool load(uint64_t, StrategySnapshot& snapshot) override
+    {
+        snapshot = StrategySnapshot{};
+        return true;
+    }
+    bool commit(const StrategySnapshot&) override { return false; }
 };
 
 lumin::wire::EntityCtrl control(uint64_t id, AlgoKind algo, Action action, int64_t qty = 100) {
@@ -225,6 +237,224 @@ void test_resync_pauses_timer_outputs()
     assert(emitted_order);
 }
 
+void test_strategy_snapshot_round_trip()
+{
+    StrategySnapshot snapshot;
+    snapshot.config.parent_id = 48;
+    snapshot.config.acct_id = 7;
+    snapshot.config.prod_id = 1;
+    snapshot.config.symbol = "600519";
+    snapshot.config.side = static_cast<uint8_t>(lumin::wire::Side::kBuy);
+    snapshot.config.algo = AlgoKind::Pov;
+    snapshot.config.total_qty = 1000;
+    snapshot.config.time_start_ns = 10;
+    snapshot.config.time_end_ns = 20;
+    snapshot.config.slice_interval_ns = 7;
+    snapshot.config.price_lo = 1'230'000;
+    snapshot.config.price_hi = 1'250'000;
+    snapshot.config.price_protect_ppm = 20'000;
+    snapshot.config.max_orders_per_slice = 3;
+    snapshot.config.jitter_ppm = 15'000;
+    snapshot.config.participation_ppm = 250'000;
+    snapshot.config.depth_cap_ppm = 400'000;
+    snapshot.status = ParentStatus::Running;
+    snapshot.market = MarketData{"600519", 11, 1234000, 900, 100, 120};
+    snapshot.has_market = true;
+    snapshot.start_requested = true;
+    snapshot.reservation_pending = true;
+    snapshot.reservation_held = true;
+    snapshot.reservation_request_id = 3;
+    snapshot.reserve_request_id = 2;
+    snapshot.release_request_id = 4;
+    snapshot.filled_qty = 250;
+    snapshot.avg_fill_price_e4 = 1233000;
+    snapshot.next_slice_ns = 15;
+    snapshot.next_client_order_seq = 8;
+    snapshot.pending.push_back({101, 50});
+    snapshot.processed_reports = {4, 5, 6};
+
+    const std::string encoded = encode_strategy_snapshot(snapshot);
+    assert(!encoded.empty());
+    StrategySnapshot decoded;
+    assert(decode_strategy_snapshot(encoded, decoded));
+    assert(decoded.config.parent_id == snapshot.config.parent_id);
+    assert(decoded.config.symbol == snapshot.config.symbol);
+    assert(decoded.status == snapshot.status);
+    assert(decoded.market.last_e4 == snapshot.market.last_e4);
+    assert(decoded.config.price_lo == snapshot.config.price_lo);
+    assert(decoded.config.price_hi == snapshot.config.price_hi);
+    assert(decoded.config.participation_ppm == snapshot.config.participation_ppm);
+    assert(decoded.reservation_pending);
+    assert(decoded.reservation_held);
+    assert(decoded.release_request_id == snapshot.release_request_id);
+    assert(decoded.pending.size() == 1 && decoded.pending[0].client_order_id == 101);
+    assert(decoded.processed_reports.size() == 3);
+
+    MemoryStrategyStateStore store;
+    assert(store.commit(snapshot));
+    StrategySnapshot restored;
+    assert(store.load(snapshot.config.parent_id, restored));
+    assert(restored.filled_qty == snapshot.filled_qty);
+    assert(restored.next_client_order_seq == snapshot.next_client_order_seq);
+    assert(!decode_strategy_snapshot("bad", restored));
+}
+
+void test_strategy_snapshot_rejects_duplicate_keys_and_preserves_output()
+{
+    StrategySnapshot duplicate_reports;
+    duplicate_reports.config.parent_id = 49;
+    duplicate_reports.config.symbol = "600519";
+    duplicate_reports.config.algo = AlgoKind::Twap;
+    duplicate_reports.config.total_qty = 100;
+    duplicate_reports.config.time_end_ns = 10;
+    duplicate_reports.next_client_order_seq = 2;
+    duplicate_reports.processed_reports = {7, 7};
+    const std::string duplicate_report_data = encode_strategy_snapshot(duplicate_reports);
+    StrategySnapshot output;
+    output.config.parent_id = 999;
+    output.config.symbol = "sentinel";
+    output.filled_qty = 77;
+    assert(!decode_strategy_snapshot(duplicate_report_data, output));
+    assert(output.config.parent_id == 999);
+    assert(output.config.symbol == "sentinel");
+    assert(output.filled_qty == 77);
+
+    StrategySnapshot duplicate_pending = duplicate_reports;
+    duplicate_pending.processed_reports.clear();
+    duplicate_pending.pending = {{101, 10}, {101, 5}};
+    const std::string duplicate_pending_data = encode_strategy_snapshot(duplicate_pending);
+    assert(!decode_strategy_snapshot(duplicate_pending_data, output));
+    assert(output.config.parent_id == 999);
+    assert(output.config.symbol == "sentinel");
+    assert(output.filled_qty == 77);
+}
+
+void test_strategy_process_restart_restores_executor()
+{
+    auto store = std::make_shared<MemoryStrategyStateStore>();
+    StrategySnapshot before;
+    {
+        StrategyProcess process(nullptr, store);
+        assert(process.submit(Input{InputKind::EntityControl, control(50, AlgoKind::Twap, Action::Create), {}, {}}));
+        assert(process.submit(Input{InputKind::EntityControl, control(50, AlgoKind::Twap, Action::Start), {}, {}}));
+        assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(50, 1)}));
+        assert(process.submit(Input{InputKind::Market, {}, market(1, 1000), {}}));
+        process.run_once(1);
+        before = process.find(50)->durable_snapshot();
+        assert(before.config.parent_id == 50);
+        assert(before.status == ParentStatus::Running);
+        assert(!before.pending.empty());
+        assert(before.next_client_order_id > 1);
+    }
+
+    StrategyProcess restored(nullptr, store);
+    assert(!restored.durable_failure());
+    assert(restored.executor_count() == 1);
+    auto* executor = restored.find(50);
+    assert(executor != nullptr);
+    const auto after = executor->durable_snapshot();
+    assert(after.pending.size() == before.pending.size());
+    assert(after.next_client_order_seq == before.next_client_order_seq);
+    assert(after.next_client_order_id == before.next_client_order_id);
+
+    lumin::wire::ExecutionReport fill{};
+    fill.parent_id = 50;
+    fill.client_order_id = before.pending.front().client_order_id;
+    fill.report_seq = 77;
+    fill.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    fill.qty = 5;
+    fill.price = 1'688'0000;
+    assert(restored.submit(Input{InputKind::ExecutionReport, {}, {}, fill}));
+    const auto filled = restored.find(50)->snapshot().filled_qty;
+    assert(filled == 5);
+    assert(restored.submit(Input{InputKind::ExecutionReport, {}, {}, fill}));
+    assert(restored.find(50)->snapshot().filled_qty == filled);
+}
+
+void test_memory_strategy_store_missing_parent_is_empty()
+{
+    MemoryStrategyStateStore store;
+    StrategySnapshot snapshot;
+    snapshot.config.parent_id = 123;
+    snapshot.filled_qty = 9;
+    assert(store.load(123, snapshot));
+    assert(snapshot.config.parent_id == 0);
+    assert(snapshot.filled_qty == 0);
+}
+
+void test_strategy_process_restores_pending_children()
+{
+    auto store = std::make_shared<MemoryStrategyStateStore>();
+    auto transport = std::make_unique<Transport>();
+    auto* first_output = transport.get();
+    StrategyProcess first(std::move(transport), store);
+    assert(first.submit(Input{InputKind::EntityControl, control(50, AlgoKind::Twap, Action::Create), {}, {}}));
+    assert(first.submit(Input{InputKind::EntityControl, control(50, AlgoKind::Twap, Action::Start), {}, {}}));
+    assert(first.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(50, 1)}));
+    assert(first.submit(Input{InputKind::Market, {}, market(1, 1000), {}}));
+    first.run_once(1);
+    uint64_t child_id = 0;
+    for (const auto& output : first_output->outputs) {
+        if (output.kind == OutputKind::ChildOrder) {
+            child_id = output.child_order.client_order_id;
+            break;
+        }
+    }
+    assert(child_id != 0);
+
+    auto restored_transport = std::make_unique<Transport>();
+    StrategyProcess restored(std::move(restored_transport), store);
+    assert(restored.find(50) != nullptr);
+    assert(restored.find(50)->snapshot().outstanding_qty > 0);
+    lumin::wire::ExecutionReport report{};
+    report.parent_id = 50;
+    report.client_order_id = child_id;
+    report.report_seq = 77;
+    report.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    report.qty = 5;
+    report.price = 1'688'0000;
+    assert(restored.submit(Input{InputKind::ExecutionReport, {}, {}, report}));
+    const int64_t filled_after_first = restored.find(50)->snapshot().filled_qty;
+    assert(filled_after_first == 5);
+    assert(restored.submit(Input{InputKind::ExecutionReport, {}, {}, report}));
+    assert(restored.find(50)->snapshot().filled_qty == filled_after_first);
+}
+
+void test_strategy_process_commit_failure_is_fail_closed()
+{
+    auto store = std::make_shared<FailingStateStore>();
+    auto transport = std::make_unique<Transport>();
+    auto* output = transport.get();
+    StrategyProcess process(std::move(transport), store);
+    assert(!process.submit(Input{InputKind::EntityControl, control(51, AlgoKind::Twap, Action::Create), {}, {}}));
+    assert(process.durable_failure());
+    assert(output->outputs.empty());
+}
+
+void test_strategy_process_restores_pov_volume_cursor()
+{
+    auto store = std::make_shared<MemoryStrategyStateStore>();
+    auto transport = std::make_unique<Transport>();
+    StrategyProcess first(std::move(transport), store);
+    assert(first.submit(Input{InputKind::EntityControl, control(52, AlgoKind::Pov, Action::Create), {}, {}}));
+    assert(first.submit(Input{InputKind::EntityControl, control(52, AlgoKind::Pov, Action::Start), {}, {}}));
+    assert(first.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(52, 1)}));
+    assert(first.submit(Input{InputKind::Market, {}, market(1, 1000), {}}));
+    first.run_once(1);
+    StrategySnapshot snapshot;
+    assert(store->load(52, snapshot));
+    assert(snapshot.pov_has_volume && snapshot.pov_last_volume == 1000);
+
+    auto restored_transport = std::make_unique<Transport>();
+    auto* output = restored_transport.get();
+    StrategyProcess restored(std::move(restored_transport), store);
+    assert(restored.submit(Input{InputKind::Market, {}, market(2, 2000), {}}));
+    restored.run_once(10'000'001LL);
+    bool emitted = false;
+    for (const auto& item : output->outputs) emitted |= item.kind == OutputKind::ChildOrder;
+    assert(emitted);
+}
+
 }  // namespace
 
 int main() {
@@ -234,5 +464,12 @@ int main() {
     test_terminal_window_releases_reservation();
     test_delayed_reservation_reply_is_released_after_stop();
     test_resync_pauses_timer_outputs();
+    test_strategy_snapshot_round_trip();
+    test_strategy_snapshot_rejects_duplicate_keys_and_preserves_output();
+    test_strategy_process_restart_restores_executor();
+    test_memory_strategy_store_missing_parent_is_empty();
+    test_strategy_process_restores_pending_children();
+    test_strategy_process_commit_failure_is_fail_closed();
+    test_strategy_process_restores_pov_volume_cursor();
     return 0;
 }

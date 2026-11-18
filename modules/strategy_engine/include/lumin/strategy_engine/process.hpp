@@ -9,6 +9,7 @@
 #include "comm/wire/engine_gateway_msgs.h"
 #include "comm/wire/md_msgs.h"
 #include "lumin/strategy_engine/executor.hpp"
+#include "lumin/strategy_engine/state_store.hpp"
 
 namespace lumin::strategy {
 
@@ -40,7 +41,8 @@ public:
 
 class StrategyProcess final {
 public:
-    explicit StrategyProcess(std::unique_ptr<IProcessTransport> transport = nullptr);
+    explicit StrategyProcess(std::unique_ptr<IProcessTransport> transport = nullptr,
+                             std::shared_ptr<IStrategyStateStore> state_store = nullptr);
 
     bool submit(const Input& input);
     size_t run_once(int64_t now_ns);
@@ -51,6 +53,9 @@ public:
     size_t executor_count() const { return executors_.size(); }
     IExecutor* find(uint64_t parent_id);
     bool resyncing() const { return resyncing_; }
+    bool durable_failure() const { return durable_failure_; }
+    bool restore_all();
+    bool persist_executor(IExecutor& executor);
 
 private:
     bool handle_control(const lumin::wire::EntityCtrl& control);
@@ -64,9 +69,11 @@ private:
     static Fill decode_fill(const lumin::wire::ExecutionReport& report);
 
     std::unique_ptr<IProcessTransport> transport_;
+    std::shared_ptr<IStrategyStateStore> state_store_;
     std::unordered_map<uint64_t, std::unique_ptr<IExecutor>> executors_;
     std::atomic<bool> stopping_{false};
     bool resyncing_{false};
+    bool durable_failure_{false};
     size_t published_outputs_{0};
 };
 

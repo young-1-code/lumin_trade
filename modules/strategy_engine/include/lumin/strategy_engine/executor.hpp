@@ -4,6 +4,7 @@
 #include <memory>
 #include <vector>
 
+#include "lumin/strategy_engine/state_store.hpp"
 #include "lumin/strategy_engine/types.hpp"
 
 namespace lumin::strategy {
@@ -21,6 +22,11 @@ public:
     virtual void on_timer(int64_t now_ns) = 0;
     virtual std::vector<Output> drain() = 0;
     virtual Snapshot snapshot() const = 0;
+    // Durable image used by StrategyProcess for restart recovery.  The
+    // lightweight Snapshot above remains the projection used by callers that
+    // only need progress counters.
+    virtual StrategySnapshot durable_snapshot() const = 0;
+    virtual bool restore(const StrategySnapshot& snapshot) = 0;
 };
 
 std::unique_ptr<IExecutor> make_executor(const Config& config);
