@@ -7,6 +7,11 @@
 
 namespace lumin::comm {
 
+// Internal account identifiers occupy the high 16 bits of order and parent
+// identifiers. The architecture reserves the range 1..4096 so bit 63 remains
+// clear and the ordinary ID space cannot overlap T0 instance IDs.
+inline constexpr uint32_t kMaxInternalAccountId = 4096;
+
 // ---------------------------------------------------------------------------
 // msg_type 分配表(Spec §2.3):帧头 16bit,按通道方向分段(0x01xx 引擎→网关 /
 // 0x02xx 网关→引擎 / 0x03xx 行情扇出),新增只在所属段顺延,跨段复用禁止。

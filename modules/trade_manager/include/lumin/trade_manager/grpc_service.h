@@ -35,6 +35,8 @@ public:
 
 private:
     static uint64_t hash_key(const std::string& value);
+    static uint64_t scoped_order_id(uint32_t account_id, const std::string& idempotency_key);
+    static uint64_t scoped_parent_id(uint32_t account_id, const std::string& idempotency_key);
     static grpc::Status fill_response(const CommandAck& ack,
                                       const std::string& request_id,
                                       const std::string& idempotency_digest,

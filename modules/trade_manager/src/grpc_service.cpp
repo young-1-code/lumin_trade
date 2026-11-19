@@ -2,9 +2,11 @@
 
 #include <cstdio>
 #include <cstring>
-#include <limits>
+#include <chrono>
 #include <string>
 #include <utility>
+
+#include "comm/id_registry.h"
 
 namespace lumin::trade_manager {
 namespace {
@@ -80,7 +82,7 @@ grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
     const uint8_t mapped_order_type = request == nullptr ? 0 : order_type(request->order_type());
     const uint8_t mapped_biz_type = request == nullptr ? 0 : biz_type(request->biz_type());
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
-        request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
+        request->account_id() == 0 || request->account_id() > lumin::comm::kMaxInternalAccountId ||
         request->symbol().empty() || request->symbol().size() >= 16 || request->quantity() <= 0 ||
         request->price_e4() <= 0 || mapped_order_type == 0 || mapped_biz_type == 0 ||
         !valid_side(request->side())) {
@@ -94,7 +96,7 @@ grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
     // Derive externally visible IDs from the scoped idempotency key so a new
     // manager instance cannot reuse command/order 1 and collide with MySQL.
     command.command_id = hash_key("order-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.order_id = hash_key("order:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.order_id = scoped_order_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key());
     command.client_order_id = command.order_id;
     command.acct_id = static_cast<uint32_t>(request->account_id());
     command.prod_id = request->product_id();
@@ -120,7 +122,7 @@ grpc::Status TradeManagerGrpcService::CancelOrder(grpc::ServerContext* context,
 {
     if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
-        request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
+        request->account_id() == 0 || request->account_id() > lumin::comm::kMaxInternalAccountId ||
         request->client_order_id() == 0) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                             "account_id, client_order_id and idempotency_key are required");
@@ -153,7 +155,7 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
 {
     if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
-        request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
+        request->account_id() == 0 || request->account_id() > lumin::comm::kMaxInternalAccountId ||
         request->symbol().empty() || request->symbol().size() >= 16 || request->target_qty() <= 0 ||
         request->price_limit_e4() < 0 || request->time_start_ns() <= 0 ||
         request->time_end_ns() <= request->time_start_ns() ||
@@ -165,7 +167,7 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
     command.command_id = hash_key("parent-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.control.entity_id = hash_key("parent:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.control.entity_id = scoped_parent_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key());
     command.control.ctrl_id = command.command_id;
     command.control.acct_id = static_cast<uint32_t>(request->account_id());
     command.control.prod_id = request->product_id();
@@ -193,7 +195,7 @@ grpc::Status TradeManagerGrpcService::ParentAction(grpc::ServerContext* context,
 {
     if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
-        request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
+        request->account_id() == 0 || request->account_id() > lumin::comm::kMaxInternalAccountId ||
         request->parent_id() == 0 || action_type(request->action()) == 0 ||
         request->remaining_qty() < 0 || request->price_limit_e4() < 0 ||
         (request->action() == 6 && request->remaining_qty() == 0)) {
@@ -234,6 +236,28 @@ uint64_t TradeManagerGrpcService::hash_key(const std::string& value)
         hash *= 1099511628211ULL;
     }
     return hash == 0 ? 1 : hash;
+}
+
+uint64_t TradeManagerGrpcService::scoped_order_id(uint32_t account_id, const std::string& idempotency_key)
+{
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+    const uint32_t sequence = static_cast<uint32_t>(hash_key("order:" + std::to_string(account_id) + ":" +
+                                                             idempotency_key));
+    return lumin::comm::make_cl_ord_id(static_cast<uint16_t>(account_id), lumin::comm::date_days_from_epoch_ns(now),
+                                sequence == 0 ? 1U : sequence);
+}
+
+uint64_t TradeManagerGrpcService::scoped_parent_id(uint32_t account_id, const std::string& idempotency_key)
+{
+    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+    const uint32_t sequence = static_cast<uint32_t>(hash_key("parent:" + std::to_string(account_id) + ":" +
+                                                             idempotency_key));
+    return lumin::comm::make_parent_id(static_cast<uint16_t>(account_id), lumin::comm::date_days_from_epoch_ns(now),
+                                sequence == 0 ? 1U : sequence);
 }
 
 grpc::Status TradeManagerGrpcService::fill_response(const CommandAck& ack,

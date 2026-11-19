@@ -3,6 +3,8 @@
 #include <cassert>
 #include <memory>
 
+#include "comm/id_registry.h"
+
 namespace {
 
 void test_place_and_duplicate()
@@ -25,6 +27,19 @@ void test_place_and_duplicate()
     assert(service.PlaceOrder(nullptr, &request, &response).ok());
     assert(response.command_id() != 0);
     assert(response.state() == "DISPATCH_PENDING");
+    const auto order_parts = lumin::comm::parse_id64(response.order_id());
+    assert(order_parts.acct_id == 7);
+    assert(order_parts.date_days != 0);
+    assert(order_parts.seq != 0);
+    assert((response.order_id() >> 63) == 0);
+
+    auto oversized_account = request;
+    oversized_account.set_request_id("req-oversized-account");
+    oversized_account.set_idempotency_key("idem-oversized-account");
+    oversized_account.set_account_id(4097);
+    lumin::trading::v1::TradeCommandAck oversized_account_response;
+    assert(service.PlaceOrder(nullptr, &oversized_account, &oversized_account_response).error_code() ==
+           grpc::StatusCode::INVALID_ARGUMENT);
 
     lumin::trading::v1::TradeCommandAck duplicate;
     assert(service.PlaceOrder(nullptr, &request, &duplicate).ok());
@@ -80,6 +95,11 @@ void test_parent_and_action()
     lumin::trading::v1::TradeCommandAck create_response;
     assert(service.CreateParent(nullptr, &create, &create_response).ok());
     assert(create_response.parent_id() != 0);
+    const auto parent_parts = lumin::comm::parse_id64(create_response.parent_id());
+    assert(parent_parts.acct_id == 7);
+    assert(parent_parts.date_days != 0);
+    assert(parent_parts.seq != 0);
+    assert((create_response.parent_id() >> 63) == 0);
 
     lumin::trading::v1::TradeParentActionReq action;
     action.set_request_id("action-1");
