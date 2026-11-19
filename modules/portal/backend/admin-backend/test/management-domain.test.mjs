@@ -1,17 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dispatch, state } from '../src/server.mjs';
+import { dispatch, state, users } from '../src/server.mjs';
 
 const adminToken = `management-test-admin-${Date.now()}`;
 const riskToken = `management-test-risk-${Date.now()}`;
 state.sessions.set(adminToken, { userId: 'admin', role: 'admin', createdAt: Date.now(), lastSeen: Date.now() });
 state.sessions.set(riskToken, { userId: 'risk', role: 'risk', createdAt: Date.now(), lastSeen: Date.now() });
 
-async function call(method, path, body = {}, token = adminToken) {
+async function call(method, path, body = {}, token = adminToken, idempotencyKey = `${method}-${path}-${Date.now()}-${Math.random()}`) {
   const request = {
     method,
     url: path,
-    headers: { authorization: `Bearer ${token}` },
+    headers: { authorization: `Bearer ${token}`, ...(method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE' ? { 'idempotency-key': idempotencyKey } : {}) },
     socket: { remoteAddress: '127.0.0.1' },
     async *[Symbol.asyncIterator]() { if (method !== 'GET') yield JSON.stringify(body); },
   };
@@ -100,4 +100,32 @@ test('root must change the initial password before using management APIs', async
   const listed = await call('GET', '/admin/management-accounts', {}, token);
   assert.equal(listed.body.code, 0);
   assert.equal(listed.body.data.items?.some((item) => item.id === 'root') || listed.body.data.some((item) => item.id === 'root'), true);
+});
+
+test('mutation idempotency replays async results and is scoped by route', async () => {
+  const suffix = Date.now();
+  const productId = `IDEMP-PRODUCT-${suffix}`;
+  const strategyId = `IDEMP-STRATEGY-${suffix}`;
+  const accountLogin = `idem-user-${suffix}`;
+  const key = `shared-idempotency-${suffix}`;
+
+  const firstProduct = await call('POST', '/admin/products', { id: productId, name: '幂等产品' }, adminToken, key);
+  const replayedProduct = await call('POST', '/admin/products', { id: `${productId}-ignored`, name: '重复产品' }, adminToken, key);
+  assert.equal(firstProduct.body.code, 0);
+  assert.deepEqual(replayedProduct.body, firstProduct.body);
+  assert.equal(state.products.filter((item) => item.id === productId).length, 1);
+  assert.equal(state.products.some((item) => item.id === `${productId}-ignored`), false);
+
+  // The same key is independent on another route.
+  const strategy = await call('POST', '/admin/strategies', { id: strategyId, name: '同键策略', productIds: [productId] }, adminToken, key);
+  assert.equal(strategy.body.code, 0);
+  assert.equal(strategy.body.data.id, strategyId);
+
+  // management-account creation is async when a durable repository is present;
+  // the in-memory path still exercises the global Promise-aware wrapper.
+  const firstAccount = await call('POST', '/admin/management-accounts', { login: accountLogin, initialPassword: 'secret123' }, adminToken, `async-${suffix}`);
+  const replayedAccount = await call('POST', '/admin/management-accounts', { login: `${accountLogin}-ignored`, initialPassword: 'secret123' }, adminToken, `async-${suffix}`);
+  assert.equal(firstAccount.body.code, 0);
+  assert.deepEqual(replayedAccount.body, firstAccount.body);
+  assert.equal(users.has(accountLogin), true);
 });

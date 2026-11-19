@@ -14,9 +14,17 @@ from ops_monitor_agent.repository import InMemoryOpsRepository
 from ops_monitor_agent.scheduler import TradingDayScheduler, WeekdayTradingCalendar
 from ops_monitor_agent.notifier import AdminBackendNotifier
 from ops_monitor_agent.llm import OpenAICompatibleDiagnosisProvider
+from ops_monitor_agent.server import create_agent_server
 
 
 class TestOpsMonitorAgent(unittest.TestCase):
+    def test_agent_server_requires_explicit_service_token(self):
+        agent = create_default_agent(scheduler_options={"schedules": []})
+        with self.assertRaises(ValueError):
+            create_agent_server(agent=agent)
+        with self.assertRaises(ValueError):
+            create_agent_server(agent=agent, token="ops-agent-local-dev")
+
     def test_incident_dedup_and_version(self):
         repo = InMemoryOpsRepository()
         manager = IncidentManager(repo)

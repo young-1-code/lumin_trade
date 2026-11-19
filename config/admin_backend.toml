@@ -2,7 +2,8 @@ host = "127.0.0.1"
 port = 19991
 role = "all"
 ops_agent_url = "http://127.0.0.1:19992"
-ops_agent_service_token = "ops-agent-local-dev"
+# Inject OPS_AGENT_SERVICE_TOKEN (or replace this value) in durable deployments.
+ops_agent_service_token = ""
 ops_agent_timeout_ms = 10000
 ops_agent_stale_ms = 60000
 env_file = "config/env.toml"

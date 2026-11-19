@@ -239,7 +239,10 @@ class AgentServer:
 
 def create_agent_server(*, agent: OpsMonitorAgent, token: str | None = None,
                         host: str | None = None, port: int | None = None) -> AgentServer:
-    return AgentServer(agent, token=token or "ops-agent-local-dev",
+    configured_token = str(token or "").strip()
+    if not configured_token or configured_token == "ops-agent-local-dev":
+        raise ValueError("OPS_AGENT_SERVICE_TOKEN must be configured")
+    return AgentServer(agent, token=configured_token,
                        host=host or "127.0.0.1", port=int(port if port is not None else 19992))
 
 
@@ -260,7 +263,9 @@ def main() -> None:
     os.environ["ANTHROPIC_AUTH_TOKEN"] = str(config.get("llm_auth_token", os.getenv("ANTHROPIC_AUTH_TOKEN", "")))
     os.environ["OPS_AGENT_LLM_TIMEOUT_SECONDS"] = str(config.get("llm_timeout_seconds", 8))
     os.environ["OPS_AGENT_LLM_MAX_TOKENS"] = str(config.get("llm_max_tokens", 300))
-    token = str(config.get("ops_agent_service_token", "ops-agent-local-dev"))
+    token = str(os.getenv("OPS_AGENT_SERVICE_TOKEN") or config.get("ops_agent_service_token", "")).strip()
+    if not token or token == "ops-agent-local-dev":
+        raise SystemExit("OPS_AGENT_SERVICE_TOKEN must be configured before starting ops-monitor-agent")
     notifier = AdminBackendNotifier(base_url=str(config.get("admin_backend_url", "http://127.0.0.1:19991")), token=token)
     diagnosis_provider = create_env_diagnosis_provider()
     agent = create_default_agent(notifier=notifier, diagnosis_provider=diagnosis_provider)

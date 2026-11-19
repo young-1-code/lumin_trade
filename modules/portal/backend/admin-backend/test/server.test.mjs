@@ -10,6 +10,7 @@ async function login(username = 'admin', password = 'admin123') { const r = awai
 
 test('login and role-protected overview', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/monitor/overview', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 200); assert.equal(r.body.code, 0); assert.equal(r.body.data.metrics.engines.running, 8); });
 test('risk endpoint rejects administrator', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/risk/thresholds', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 403); assert.equal(r.body.code, 40301); });
+test('mutation routes require scoped idempotency keys', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/products', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ name: 'missing-key' }) }); assert.equal(r.status, 422); assert.equal(r.body.code, 42203); });
 test('global stop requires another role reviewer', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login('risk', 'risk123'); const r = await request('/admin/emergency/global-stop', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'stop-1' }, body: JSON.stringify({ action: 'stop', reviewerId: 'admin', reviewerPassword: 'admin123' }) }); assert.equal(r.body.code, 0); assert.equal(r.body.data.state, 'STOPPED'); });
 
 test('audit export keeps its filter and rejects unknown export ids', async (t) => {
@@ -17,7 +18,7 @@ test('audit export keeps its filter and rejects unknown export ids', async (t) =
   const token = await login('risk', 'risk123');
   const created = await request('/admin/audit-logs/export', {
     method: 'POST',
-    headers: { authorization: `Bearer ${token}` },
+    headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'audit-export-risk-1' },
     body: JSON.stringify({ actor: 'risk' }),
   });
   assert.equal(created.status, 200);

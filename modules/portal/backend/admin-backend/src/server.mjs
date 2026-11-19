@@ -16,12 +16,15 @@ const IS_TEST = process.argv.includes('--test') || process.env.NODE_ENV === 'tes
 const VALID_ROLES = new Set(['api', 'worker', 'all']);
 const ADMIN_BACKEND_ROLE = VALID_ROLES.has(RUNTIME_CONFIG.role) ? RUNTIME_CONFIG.role : 'all';
 const CONTROL_PLANE_INTERVAL_MS = RUNTIME_CONFIG.controlPlaneIntervalMs;
+const STORAGE_MODE = String(process.env.ADMIN_BACKEND_STORAGE || (IS_TEST ? 'memory' : RUNTIME_CONFIG.storageMode)).toLowerCase();
 // Internal service authentication is deliberately separate from admin/risk user sessions.
 // Production deployments must override this with a secret delivered by the service identity layer.
 const OPS_AGENT_TOKEN = RUNTIME_CONFIG.opsAgentServiceToken;
+if (!IS_TEST && STORAGE_MODE !== 'memory' && (!OPS_AGENT_TOKEN || OPS_AGENT_TOKEN === 'ops-agent-local-dev')) {
+  throw new Error('OPS_AGENT_SERVICE_TOKEN must be configured for durable admin-backend deployments');
+}
 const OPS_AGENT_URL = RUNTIME_CONFIG.opsAgentUrl.replace(/\/$/, '');
 const OPS_AGENT_TIMEOUT_MS = RUNTIME_CONFIG.opsAgentTimeoutMs;
-const STORAGE_MODE = String(process.env.ADMIN_BACKEND_STORAGE || (IS_TEST ? 'memory' : RUNTIME_CONFIG.storageMode)).toLowerCase();
 const MYSQL_AUTO_MIGRATE = process.env.ADMIN_BACKEND_AUTO_MIGRATE === undefined ? RUNTIME_CONFIG.autoMigrate : process.env.ADMIN_BACKEND_AUTO_MIGRATE !== '0';
 if (RUNTIME_CONFIG.envFile) process.env.LUMIN_ENV_FILE = RUNTIME_CONFIG.envFile;
 
@@ -237,7 +240,7 @@ function requireReviewer(user, body, requiredRole = null) {
   if (!verify(reviewerPassword, reviewer.passwordHash)) throw error(40304, '复核认证失败');
   return reviewer;
 }
-function idempotent(req, actorUser) { const key = req.headers['idempotency-key']; if (!key) throw error(42203, '写请求必须携带 Idempotency-Key'); const k = `${actorUser.id}:${key}`; if (state.idempotency.has(k)) return state.idempotency.get(k); return { key: k }; }
+function idempotent(req, actorUser) { const key = String(req.headers['idempotency-key'] || '').trim(); if (!key) throw error(42203, '写请求必须携带 Idempotency-Key'); const path = String(req.url || '').split('?', 1)[0]; const k = `${actorUser.id}:${req.method}:${path}:${key}`; return state.idempotency.has(k) ? { key: k, data: state.idempotency.get(k) } : { key: k }; }
 function finishIdempotent(record, value) { if (record?.key) state.idempotency.set(record.key, value); }
 function agentAuthorized(req) {
   const token = String(req.headers['x-ops-agent-token'] || '').trim();
@@ -565,7 +568,7 @@ async function dispatch(req, res) {
   if (req.method === 'POST' && path === '/admin/auth/logout') { const user = await actor(req, { allowPasswordChange: true }); state.sessions.delete(user.token); audit(user, '退出登录', user.id, '成功'); await persistStorage(); return send(res, 200, ok(null, requestId)); }
   if (req.method === 'POST' && (path === '/admin/auth/change-password' || path === '/admin/auth/password')) {
     const body = await json(req); const user = await actor(req, { allowPasswordChange: true });
-    const idem = req.headers['idempotency-key'] ? idempotent(req, user) : null;
+    const idem = idempotent(req, user);
     if (idem?.data) return send(res, 200, idem.data);
     const oldPassword = String(body.oldPassword || body.currentPassword || ''); const newPassword = String(body.newPassword || body.password || '');
     if (!verify(oldPassword, user.passwordHash)) throw error(40304, '当前密码错误');
@@ -717,8 +720,19 @@ async function dispatch(req, res) {
     return;
   }
   let mutated = false;
-  const get = (pattern, fn, roles = ['admin', 'risk']) => { const p = route('GET', pattern, path); if (!p || req.method !== 'GET') return null; requireRole(user, roles); return fn(p, q); };
-  const write = (verb, pattern, fn, roles = ['admin', 'risk']) => { const p = route(verb, pattern, path); if (!p || req.method !== verb) return null; requireRole(user, roles); mutated = true; return fn(p, body, user); };
+  const get = (pattern, fn, roles = ['admin', 'risk']) => { const p = route('GET', pattern, path); if (!p || req.method !== 'GET') return null; requireRole(user, roles); return fn(p, q, user); };
+  const write = (verb, pattern, fn, roles = ['admin', 'risk']) => {
+    const p = route(verb, pattern, path);
+    if (!p || req.method !== verb) return null;
+    requireRole(user, roles);
+    mutated = true;
+    const idem = idempotent(req, user);
+    if (idem.data) return idem.data;
+    const result = fn(p, body, user);
+    if (result && typeof result.then === 'function') return result.then((value) => { finishIdempotent(idem, value); return value; });
+    finishIdempotent(idem, result);
+    return result;
+  };
   let result;
   if ((result = get('/admin/monitor/overview', () => { const agent = agentSnapshot(); return ok({ snapshotAt: now(), stale: agent.stale, metrics: state.metrics, controlPlane: controlPlaneReadiness({ role: ADMIN_BACKEND_ROLE, state }), abnormalAccounts: state.accounts.filter((a) => a.status !== 'ok'), alerts: state.alerts.slice(0, 5), recentAudits: state.audits.slice(0, 5), agent }, requestId); }))) {}
   else if ((result = get('/admin/monitor/broker-connections', () => ok(state.accounts.map(publicFundAccount), requestId)))) {}
@@ -1146,7 +1160,7 @@ async function dispatch(req, res) {
   else if ((result = get('/admin/monitor/hosts', () => ok([], requestId)))) {}
   else if ((result = get('/admin/monitor/quotes', () => ok([{ name: '主行情源', state: '在线', lagMs: 38 }, { name: '备用行情源', state: '待命', lagMs: 54 }], requestId)))) {}
   else if ((result = write('POST', '/admin/audit-logs/export', (_, b, u) => { const exportId = randomUUID(); const rows = state.audits.filter((x) => !b.actor || x.actor === b.actor).map((row) => ({ ...row })); state.auditExports.set(exportId, { actorId: u.id, createdAt: now(), rows }); audit(u, '导出 CSV', 'audit-logs', '已留痕', null, { exportId, rows: rows.length, filter: b }); return ok({ exportId, state: 'READY', rows: rows.length, downloadUrl: `/admin/audit-logs/exports/${exportId}` }, requestId); }, ['risk']))) {}
-  else if ((result = get('/admin/audit-logs/exports/:id', (p) => { const exportRecord = state.auditExports.get(p.id); if (!exportRecord) throw error(42204, '导出记录不存在'); return ok({ exportId: p.id, state: 'READY', contentType: 'text/csv', rows: exportRecord.rows }, requestId); }, ['risk']))) {}
+  else if ((result = get('/admin/audit-logs/exports/:id', (p, _, requester) => { const exportRecord = state.auditExports.get(p.id); if (!exportRecord) throw error(42204, '导出记录不存在'); if (exportRecord.actorId !== requester.id) throw error(40301, '无权访问该导出'); state.auditExports.delete(p.id); return ok({ exportId: p.id, state: 'READY', contentType: 'text/csv', rows: exportRecord.rows }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/global-stop', (_, b, u) => { const reviewer = requireReviewer(u, b); const before = state.emergency.global; state.emergency.global = b.action === 'resume' ? 'RUNNING' : 'STOPPED'; const commandId = randomUUID(); const dispatch = enqueueOutbox('GLOBAL_EMERGENCY_CONTROL', 'global', 'global', { commandId, action: b.action === 'resume' ? 'resume' : 'stop', state: state.emergency.global }, u.id); audit(u, b.action === 'resume' ? '恢复运行' : '全局紧急停止', 'global', '已复核待下发', before, state.emergency.global); return ok({ commandId, state: state.emergency.global, dispatchState: dispatch.state, reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/accounts/:id/freeze', (p, b, u) => { const a = state.accounts.find((x) => x.id === p.id); if (!a) throw error(42204, '资金账户不存在'); const reviewer = requireReviewer(u, b); const before = a.status; a.status = 'frozen'; a.lifecycleStatus = 'frozen'; a.updatedAt = now(); state.emergency.accounts.set(a.id, 'FROZEN'); addApprovalRecord({ targetType: 'fund_account', targetId: a.id, action: 'FREEZE', state: 'APPROVED', actor: u, reviewer, reason: b.reason || null }); enqueueOutbox('ACCOUNT_FROZEN', 'fund_account', a.id, { state: 'frozen' }, u.id); audit(u, '冻结账户', a.id, '已复核', before, 'frozen'); return ok({ accountId: a.id, state: 'FROZEN', reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/accounts/:id/thaw', (p, b, u) => { const a = state.accounts.find((x) => x.id === p.id); if (!a) throw error(42204, '资金账户不存在'); const reviewer = requireReviewer(u, b); const before = a.status; a.status = 'ok'; a.lifecycleStatus = 'active'; a.updatedAt = now(); state.emergency.accounts.delete(a.id); addApprovalRecord({ targetType: 'fund_account', targetId: a.id, action: 'THAW', state: 'APPROVED', actor: u, reviewer, reason: b.reason || null }); enqueueOutbox('ACCOUNT_THAWED', 'fund_account', a.id, { state: 'active' }, u.id); audit(u, '解冻账户', a.id, '已复核', before, 'ok'); return ok({ accountId: a.id, state: 'RUNNING', reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
