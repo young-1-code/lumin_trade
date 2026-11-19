@@ -70,7 +70,7 @@ void print_help()
 }
 
 bool load_runtime_config(const std::string& path, std::string& topic_suffix, bool& demo,
-                         std::string& env_file, bool& memory_state,
+                         std::string& env_file, bool& use_memory_state,
                          lumin::gw::Timing& timing, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
@@ -83,7 +83,9 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, boo
     topic_suffix = lumin::config::string_value(*document, "topic_suffix");
     demo = lumin::config::boolean_value(*document, "demo_mode", false);
     env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
-    memory_state = lumin::config::boolean_value(*document, "memory_state", true);
+    // Redis is the durable production backend. Keep the explicit memory switch
+    // for local smoke runs, but default to Redis when the option is omitted.
+    use_memory_state = lumin::config::boolean_value(*document, "memory_state", false);
     if (const auto* table = lumin::config::table_value(*document, "timing")) {
         timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
         timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", timing.silence_ms);
@@ -102,7 +104,7 @@ void init_logging()
 }
 
 int run_default(const std::string& topic_suffix, bool demo, const std::string& config_path,
-                bool force_memory, const lumin::gw::Timing& timing)
+                bool use_memory_state, const lumin::gw::Timing& timing)
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
@@ -127,7 +129,7 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& c
     std::unique_ptr<lumin::redis::RedisCache> redis_cache;
     std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_child_state;
 #endif
-    if (!force_memory) {
+    if (!use_memory_state) {
         if (std::ifstream config_probe(config_path); config_probe.good()) {
             const auto config = lumin::config::load_env(config_path);
             if (!config) {
@@ -317,10 +319,10 @@ int main(int argc, char** argv)
     std::string topic_suffix;
     bool demo = false;
     std::string env_file;
-    bool force_memory = true;
+    bool use_memory_state = false;
     lumin::gw::Timing timing;
     std::string config_error;
-    if (!load_runtime_config(config_file, topic_suffix, demo, env_file, force_memory, timing, config_error)) {
+    if (!load_runtime_config(config_file, topic_suffix, demo, env_file, use_memory_state, timing, config_error)) {
         FLUX_ERROR(flux::get("trade-gateway"), "invalid config {}: {}", config_file, config_error);
         flux::shutdown();
         return 2;
@@ -328,7 +330,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, demo, env_file, force_memory, timing);
+    const int result = run_default(topic_suffix, demo, env_file, use_memory_state, timing);
     flux::shutdown();
     return result;
 }

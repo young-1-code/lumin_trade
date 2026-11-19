@@ -48,7 +48,9 @@ bool load_runtime_config(const std::string& path, bool& shared, std::string& top
     }
     shared = mode == "shared";
     topic_suffix = lumin::config::string_value(*document, "topic_suffix");
-    memory_state = lumin::config::boolean_value(*document, "memory_state", true);
+    // Redis is the durable production backend; local smoke configs opt into
+    // memory_state explicitly so an omitted option cannot silently lose state.
+    memory_state = lumin::config::boolean_value(*document, "memory_state", false);
     env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
     if (const auto* table = lumin::config::table_value(*document, "timing")) {
         timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
@@ -306,7 +308,7 @@ int main(int argc, char** argv) {
     }
     bool shared = false;
     std::string topic_suffix;
-    bool memory_state = true;
+    bool memory_state = false;
     std::string env_file;
     lumin::gw::Timing timing;
     std::string config_error;

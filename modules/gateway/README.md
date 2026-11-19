@@ -67,8 +67,9 @@ ctest --test-dir modules/gateway/build --output-on-failure
 
 如果本机安装了 hiredis，CMake 会自动启用 Redis 状态后端。网关通过
 `lumin::config::load_env` 读取 `config/env.toml` 的 `redis_url`，也可以通过
-`LUMIN_ENV_FILE` 或 `--config PATH` 指定配置文件；`--memory-state` 仅用于没有 Redis 客户端的本地开发和测试。密码只在
-运行时使用，不写入日志。没有 hiredis 时仍可编译，但会明确记录并使用内存状态。
+`LUMIN_ENV_FILE` 或 `--config PATH` 指定配置文件；配置项 `memory_state = true`
+仅用于隔离的本地开发和测试，默认值为 `false`，生产环境使用 Redis 持久化状态。
+密码只在运行时使用，不写入日志。没有 hiredis 时仍可编译，但会明确记录并使用内存状态。
 
 `--self-check` 自建带 pid 后缀的模拟生产者,跑几轮 `step` 后退出,作为
 进程接线的冒烟用例(已注册进 ctest)。

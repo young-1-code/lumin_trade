@@ -78,6 +78,7 @@ EOF
 cat >"$CONFIG_DIR/strategy_engine.toml" <<EOF
 mode = "shared"
 topic_suffix = "$SUFFIX"
+memory_state = true
 EOF
 cat >"$CONFIG_DIR/trade_gateway.toml" <<EOF
 mode = "shared"

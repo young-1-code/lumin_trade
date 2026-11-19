@@ -2,7 +2,8 @@
 mode = "shared"
 topic_suffix = ""
 demo_mode = false
-memory_state = true
+# Durable production state. Set true only for an isolated local smoke run.
+memory_state = false
 env_file = "config/env.toml"
 
 [timing]
