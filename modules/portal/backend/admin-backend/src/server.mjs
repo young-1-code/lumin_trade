@@ -44,7 +44,7 @@ const users = new Map([
 ]);
 
 const state = {
-  sessions: new Map(), idempotency: new Map(), audits: [], approvalRecords: [], outbox: [], alerts: [],
+  sessions: new Map(), idempotency: new Map(), auditExports: new Map(), audits: [], approvalRecords: [], outbox: [], alerts: [],
   storage: { mode: STORAGE_MODE, state: STORAGE_MODE === 'memory' ? 'MEMORY' : 'STARTING', config: redactDatabaseConfig(loadDatabaseConfig(RUNTIME_CONFIG.envFile)), lastError: null, hydratedAt: null, persistedAt: null },
   products: [{ id: 'P001', name: '星辰1号', type: '股票多头', nav: '1.0000', status: 'active', strategyIds: ['STRAT-001'], createdAt: now(), updatedAt: now() }],
   strategies: [{ id: 'STRAT-001', name: '星辰增强', productIds: ['P001'], status: 'active', createdAt: now(), updatedAt: now() }],
@@ -565,13 +565,23 @@ async function dispatch(req, res) {
   if (req.method === 'POST' && path === '/admin/auth/logout') { const user = await actor(req, { allowPasswordChange: true }); state.sessions.delete(user.token); audit(user, '退出登录', user.id, '成功'); await persistStorage(); return send(res, 200, ok(null, requestId)); }
   if (req.method === 'POST' && (path === '/admin/auth/change-password' || path === '/admin/auth/password')) {
     const body = await json(req); const user = await actor(req, { allowPasswordChange: true });
+    const idem = req.headers['idempotency-key'] ? idempotent(req, user) : null;
+    if (idem?.data) return send(res, 200, idem.data);
     const oldPassword = String(body.oldPassword || body.currentPassword || ''); const newPassword = String(body.newPassword || body.password || '');
     if (!verify(oldPassword, user.passwordHash)) throw error(40304, '当前密码错误');
     if (newPassword.length < 8) throw error(42201, '新密码至少 8 位');
     if (verify(newPassword, user.passwordHash)) throw error(42201, '新密码不能与当前密码相同');
     user.passwordHash = hash(newPassword); user.passwordChangeRequired = false; user.updatedAt = now(); users.set(user.id, user);
+    // A password change invalidates every other bearer session for this user.
+    // Keep the session used for the change alive so the caller can continue
+    // after first-login enforcement; all previously issued tokens are revoked.
+    for (const [token, session] of state.sessions) {
+      if (session.userId === user.id && token !== user.token) state.sessions.delete(token);
+    }
     audit(user, '修改登录密码', user.id, '已生效'); await persistStorage();
-    return send(res, 200, ok({ id: user.id, mustChangePassword: false }, requestId));
+    const response = ok({ id: user.id, mustChangePassword: false }, requestId);
+    finishIdempotent(idem, response);
+    return send(res, 200, response);
   }
 
   // Service-to-service surface for ops-monitor-agent. It is intentionally separate
@@ -1135,8 +1145,8 @@ async function dispatch(req, res) {
   else if ((result = get('/admin/monitor/services', () => ok([{ name: 'admin-backend', role: ADMIN_BACKEND_ROLE, state: controlPlaneReadiness({ role: ADMIN_BACKEND_ROLE, state }).ready ? '运行' : '未就绪', worker: state.controlPlane.worker }], requestId)))) {}
   else if ((result = get('/admin/monitor/hosts', () => ok([], requestId)))) {}
   else if ((result = get('/admin/monitor/quotes', () => ok([{ name: '主行情源', state: '在线', lagMs: 38 }, { name: '备用行情源', state: '待命', lagMs: 54 }], requestId)))) {}
-  else if ((result = write('POST', '/admin/audit-logs/export', (_, b, u) => { const exportId = randomUUID(); const rows = state.audits.filter((x) => !b.actor || x.actor === b.actor); audit(u, '导出 CSV', 'audit-logs', '已留痕', null, { exportId, rows: rows.length, filter: b }); return ok({ exportId, state: 'READY', rows: rows.length, downloadUrl: `/admin/audit-logs/exports/${exportId}` }, requestId); }, ['risk']))) {}
-  else if ((result = get('/admin/audit-logs/exports/:id', (p) => ok({ exportId: p.id, state: 'READY', contentType: 'text/csv', rows: state.audits }, requestId), ['risk']))) {}
+  else if ((result = write('POST', '/admin/audit-logs/export', (_, b, u) => { const exportId = randomUUID(); const rows = state.audits.filter((x) => !b.actor || x.actor === b.actor).map((row) => ({ ...row })); state.auditExports.set(exportId, { actorId: u.id, createdAt: now(), rows }); audit(u, '导出 CSV', 'audit-logs', '已留痕', null, { exportId, rows: rows.length, filter: b }); return ok({ exportId, state: 'READY', rows: rows.length, downloadUrl: `/admin/audit-logs/exports/${exportId}` }, requestId); }, ['risk']))) {}
+  else if ((result = get('/admin/audit-logs/exports/:id', (p) => { const exportRecord = state.auditExports.get(p.id); if (!exportRecord) throw error(42204, '导出记录不存在'); return ok({ exportId: p.id, state: 'READY', contentType: 'text/csv', rows: exportRecord.rows }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/global-stop', (_, b, u) => { const reviewer = requireReviewer(u, b); const before = state.emergency.global; state.emergency.global = b.action === 'resume' ? 'RUNNING' : 'STOPPED'; const commandId = randomUUID(); const dispatch = enqueueOutbox('GLOBAL_EMERGENCY_CONTROL', 'global', 'global', { commandId, action: b.action === 'resume' ? 'resume' : 'stop', state: state.emergency.global }, u.id); audit(u, b.action === 'resume' ? '恢复运行' : '全局紧急停止', 'global', '已复核待下发', before, state.emergency.global); return ok({ commandId, state: state.emergency.global, dispatchState: dispatch.state, reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/accounts/:id/freeze', (p, b, u) => { const a = state.accounts.find((x) => x.id === p.id); if (!a) throw error(42204, '资金账户不存在'); const reviewer = requireReviewer(u, b); const before = a.status; a.status = 'frozen'; a.lifecycleStatus = 'frozen'; a.updatedAt = now(); state.emergency.accounts.set(a.id, 'FROZEN'); addApprovalRecord({ targetType: 'fund_account', targetId: a.id, action: 'FREEZE', state: 'APPROVED', actor: u, reviewer, reason: b.reason || null }); enqueueOutbox('ACCOUNT_FROZEN', 'fund_account', a.id, { state: 'frozen' }, u.id); audit(u, '冻结账户', a.id, '已复核', before, 'frozen'); return ok({ accountId: a.id, state: 'FROZEN', reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/accounts/:id/thaw', (p, b, u) => { const a = state.accounts.find((x) => x.id === p.id); if (!a) throw error(42204, '资金账户不存在'); const reviewer = requireReviewer(u, b); const before = a.status; a.status = 'ok'; a.lifecycleStatus = 'active'; a.updatedAt = now(); state.emergency.accounts.delete(a.id); addApprovalRecord({ targetType: 'fund_account', targetId: a.id, action: 'THAW', state: 'APPROVED', actor: u, reviewer, reason: b.reason || null }); enqueueOutbox('ACCOUNT_THAWED', 'fund_account', a.id, { state: 'active' }, u.id); audit(u, '解冻账户', a.id, '已复核', before, 'ok'); return ok({ accountId: a.id, state: 'RUNNING', reviewerId: reviewer.id }, requestId); }, ['risk']))) {}

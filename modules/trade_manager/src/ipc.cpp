@@ -104,55 +104,39 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
     size_t consumed = 0;
     while (consumed < max_frames) {
         gw::Frame frame{};
-        const bool engine_turn = engine_first_;
-        const int result = engine_turn ? engine_subscriber_.pop_frame(frame) : gateway_subscriber_.pop_frame(frame);
-        if (result == channel_status::kWouldBlock) {
-            engine_first_ = !engine_first_;
-            if (consumed == 0) {
-                gw::Frame other{};
-                const int other_result = engine_turn ? gateway_subscriber_.pop_frame(other)
-                                                    : engine_subscriber_.pop_frame(other);
-                if (other_result != 0 && other_result != channel_status::kWouldBlock) return consumed;
-                if (other_result == 0) {
-                    frame = other;
-                    if (engine_turn) {
-                        if (!consume_gateway_frame(frame, projector) ||
-                            !save_checkpoint("lumin.gw.reports", frame, gateway_subscriber_, projector)) return consumed;
-                    } else if (!consume_engine_frame(frame, projector) ||
-                               !save_checkpoint("lumin.eng.evt", frame, engine_subscriber_, projector)) {
-                        return consumed;
-                    }
-                    ++consumed;
-                    continue;
-                }
-                gw::Frame t0{};
-                const int t0_result = t0_enabled_ ? t0_subscriber_.pop_frame(t0) : channel_status::kWouldBlock;
-                if (t0_result != 0 && t0_result != channel_status::kWouldBlock) return consumed;
-                if (t0_result == 0) {
-                    frame = t0;
-                    if (!consume_engine_frame(frame, projector) ||
-                        !save_checkpoint("lumin.t0.evt", frame, t0_subscriber_, projector)) {
-                        return consumed;
-                    }
-                    if (t0_subscriber_.take_boot_changed() && !resubscribe_t0()) return consumed;
-                    ++consumed;
-                    continue;
-                }
+        int selected = -1;
+        const uint8_t start = next_stream_ % 3;
+        for (uint8_t offset = 0; offset < 3; ++offset) {
+            const uint8_t stream = static_cast<uint8_t>((start + offset) % 3);
+            if (stream == 1 && !t0_enabled_) continue;
+            int result = channel_status::kWouldBlock;
+            if (stream == 0) result = engine_subscriber_.pop_frame(frame);
+            else if (stream == 1) result = t0_subscriber_.pop_frame(frame);
+            else result = gateway_subscriber_.pop_frame(frame);
+            if (result == 0) {
+                selected = stream;
+                break;
             }
-            break;
+            if (result != channel_status::kWouldBlock) return consumed;
         }
-        if (result != 0) break;
-        const bool accepted = engine_turn ? consume_engine_frame(frame, projector)
-                                          : consume_gateway_frame(frame, projector);
-        const bool checkpointed = accepted &&
-                                  (engine_turn ? save_checkpoint("lumin.eng.evt", frame, engine_subscriber_, projector)
-                                               : save_checkpoint("lumin.gw.reports", frame, gateway_subscriber_, projector));
-        if (engine_turn && engine_subscriber_.take_boot_changed()) {
-            if (!resubscribe_engine()) return consumed;
-        } else if (!engine_turn && gateway_subscriber_.take_boot_changed()) {
-            if (!resubscribe_gateway()) return consumed;
+        if (selected < 0) break;
+
+        bool accepted = false;
+        bool checkpointed = false;
+        if (selected == 0) {
+            accepted = consume_engine_frame(frame, projector);
+            checkpointed = accepted && save_checkpoint("lumin.eng.evt", frame, engine_subscriber_, projector);
+            if (engine_subscriber_.take_boot_changed() && !resubscribe_engine()) return consumed;
+        } else if (selected == 1) {
+            accepted = consume_engine_frame(frame, projector);
+            checkpointed = accepted && save_checkpoint("lumin.t0.evt", frame, t0_subscriber_, projector);
+            if (t0_subscriber_.take_boot_changed() && !resubscribe_t0()) return consumed;
+        } else {
+            accepted = consume_gateway_frame(frame, projector);
+            checkpointed = accepted && save_checkpoint("lumin.gw.reports", frame, gateway_subscriber_, projector);
+            if (gateway_subscriber_.take_boot_changed() && !resubscribe_gateway()) return consumed;
         }
-        engine_first_ = !engine_first_;
+        next_stream_ = static_cast<uint8_t>((selected + 1) % 3);
         ++consumed;
         if (!accepted || !checkpointed) continue;
     }
@@ -166,9 +150,12 @@ bool IpcEventConsumer::recover_if_needed(uint64_t now_mono_ns)
     const uint64_t interval = static_cast<uint64_t>(std::max<int64_t>(config_.timing.silence_ms, 1)) * 1'000'000ULL;
     const bool silent = engine_subscriber_.silent(now_mono_ns) ||
                         (t0_enabled_ && t0_subscriber_.silent(now_mono_ns)) || gateway_subscriber_.silent(now_mono_ns);
-    const bool boot_changed = engine_subscriber_.take_boot_changed() ||
-                              (t0_enabled_ && t0_subscriber_.take_boot_changed()) ||
-                              gateway_subscriber_.take_boot_changed();
+    // Do not combine these with short-circuiting ||: every subscriber must
+    // consume its boot-change flag or a simultaneous restart can be missed.
+    const bool engine_boot_changed = engine_subscriber_.take_boot_changed();
+    const bool t0_boot_changed = t0_enabled_ && t0_subscriber_.take_boot_changed();
+    const bool gateway_boot_changed = gateway_subscriber_.take_boot_changed();
+    const bool boot_changed = engine_boot_changed || t0_boot_changed || gateway_boot_changed;
     if (!silent && !boot_changed) {
         stale_ = false;
         return true;

@@ -85,8 +85,10 @@ ctest --test-dir modules/gateway/build --output-on-failure
 | topic | 生产者 | 消费者 | 容量 | 语义 |
 |---|---|---|---|---|
 | `lumin.tm.gateway.cmd` | trade-manager | trade_gateway | 1<<20 | 普通委托、撤单、网关控制 |
-| `lumin.tm.strategy.cmd` | trade-manager | 策略引擎 | 1<<20 | 母单/T0/策略控制 |
-| `lumin.eng.evt` | 引擎 | trade_gateway + trade-manager | 1<<21 | 通用多订阅：子单/撤单/预占/状态/进度/T0 事件 |
+| `lumin.tm.strategy.cmd` | trade-manager | strategy_engine | 1<<20 | 母单/算法策略控制 |
+| `lumin.tm.t0.cmd` | trade-manager（可选） | t0_strategy | 1<<20 | T0 实例控制 |
+| `lumin.eng.evt` | strategy_engine | trade_gateway + trade-manager | 1<<21 | 通用多订阅：算法子单/撤单/预占/状态/进度 |
+| `lumin.t0.evt` | t0_strategy（可选） | trade_gateway + trade-manager | 1<<21 | 通用多订阅：T0 子单/撤单/预占/控制回执 |
 | `lumin.gw.reports` | trade_gateway | 引擎 + trade-manager | 1<<21 | 通用多订阅：回报、控制回执、RESYNC 标记 |
 | `lumin.gw.fanout` | trade_gateway | query_gateway | 1<<21 | 0x0105–0x0107 线级投影 + 网关自产 RESYNC/心跳 |
 | `lumin.md.snapshot` | 行情网关 (`lumin-market-data`) | trade_gateway / 策略引擎 | 1<<22 | 行情快照(pop-lock 消费) |

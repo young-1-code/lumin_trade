@@ -359,7 +359,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 3. **错误码映射**：柜台原始错误文本透传展示（hover 详情），同时映射到产品文档 11.3 四分类（柜台拒绝/前置校验/风控拦截/系统异常）驱动 UI 呈现；
 4. **会话与 WS token 分离**：REST 会话 token 与 WS token 独立签发，WS token 短时效（10min）且单连接有效，重连时 refresh 换新——防 token 复用开多条连接；
 5. **横向扩展预留**：V1 单实例（推送网关有连接亲和），V2 按账户一致性哈希分片，协议不变；
-6. **命令与查询分层**（《通信数据结构设计》§5.2）——BFF 持有 `trade-manager`、`query_gateway` 两类 gRPC 端点：交易动作（`PlaceOrder/CancelOrder/CancelBatch/CreateParent/ParentAction/T0Action`）→ **trade-manager**；历史订单、成交、对账、绩效查询 → **trade-manager**；当前状态查询与 `ReportStream` → **query_gateway**（数据源为其 `lumin.gw.fanout` 只读副本，事件格式不变）。`Idempotency-Key` 由 BFF 透传，trade-manager 生成 `command_id` 并通过 outbox/byte_channel 路由到实时组件，ClOrdID 由 trade_gateway 最终分配。
+6. **命令与查询分层**（《通信数据结构设计》§5.2）——BFF 持有 `trade-manager`、`query_gateway` 两类 gRPC 端点：当前交易动作（`PlaceOrder/CancelOrder/CreateParent/ParentAction`）→ **trade-manager**；批量撤单由 BFF 展开为多个 `CancelOrder`；独立 T0 实例动作待 `T0Action` RPC 纳入 proto 后再开放，当前生产 manager 已连接时 BFF 明确拒绝 T0 写入；当前已实现的历史订单、成交查询 → **trade-manager**，对账/绩效 RPC 待后续 proto 扩展；当前状态查询、成交点查询与 `ReportStream` → **query_gateway**（数据源为其 `lumin.gw.fanout` 只读副本，事件格式不变）。`Idempotency-Key` 由 BFF 放入命令请求，trade-manager 生成 `command_id` 和业务 `order_id/parent_id` 并通过 outbox/byte_channel 路由；最终柜台 `ClOrdID` 由 trade_gateway 分配并保持幂等。
 
 ---
 
@@ -369,7 +369,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 
 - 前缀 `/api/v1`，JSON，统一响应信封 `{code, message, data}`；
 - 错误码分段：`1xxxx` 参数/前置校验、`2xxxx` 柜台拒绝、`3xxxx` 风控拦截、`4xxxx` 权限、`5xxxx` 系统异常；`3xxxx` 内部按风控道次细分（《风控设计规则》§8.1）：`31xxx` 资金闸、`32xxx` 价格闸、`33xxx` 数量闸、`34xxx` 频率闸、`35xxx` 名单闸、`36xxx` 级联闸、`37xxx` 盘中监控（M1–M10）、`38xxx` 预占额度、`39xxx` 急停/禁开仓；`5xxxx` 内部 `51xxx` 为通信层（51001 通道不可用、51002 通道超时、51003 帧校验失败、51004 版本不兼容、51005 序列空洞、51006 订阅非法，《通信数据结构设计》§8）；
-- 变更类接口带 `Idempotency-Key` 头（防连点重复下单；BFF 透传 gRPC metadata，trade-manager 先按命令作用域去重，下游再按 `command_id` 幂等，《通信数据结构设计》§5.2）；
+- 变更类接口带 `Idempotency-Key` 头（防连点重复下单；BFF 将其写入对应 gRPC 请求字段，trade-manager 先按命令作用域去重，下游再按 `command_id`/业务键幂等，《通信数据结构设计》§5.2）；
 - **数值编码**：金额/价格等定点数值（int64 万分之一、比例 ppm）JSON 序列化一律**字符串**（proto int64 的默认 JSON 行为，规避 JS 2^53 精度上限）；前端 `shared/` 提供定点↔展示换算（《通信数据结构设计》§7.2）。
 
 ### 7.2 接口清单

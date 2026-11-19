@@ -81,7 +81,10 @@ private:
     gw::FrameSubscriber<Subscriber> gateway_subscriber_;
     bool t0_enabled_ = false;
     bool initialized_ = false;
-    bool engine_first_ = true;
+    // Round-robin cursor across engine, optional T0, and gateway streams.
+    // Without a cursor T0 events could be delayed indefinitely by a busy
+    // engine or gateway stream.
+    uint8_t next_stream_ = 0;
     std::string engine_topic_;
     std::string t0_topic_;
     std::string gateway_topic_;

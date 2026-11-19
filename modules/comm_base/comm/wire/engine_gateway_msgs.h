@@ -83,7 +83,7 @@ struct ChildCancelMsg {  // 24B  (0x0102)
 LUMIN_POD_CHECK(ChildCancelMsg, 24);
 
 struct CtrlAck {       // 24B  (0x0103, 引擎→网关) 对 ENTITY_CTRL 的受理回执
-    uint64_t ctrl_id;  // 与 EntityCtrl.ctrl_id 配对, 网关经 gRPC 流回 BFF
+    uint64_t ctrl_id;  // 与 EntityCtrl.ctrl_id 配对, 经 query_gateway ReportStream 回 BFF
     uint64_t entity_id;
     uint8_t accepted;
     uint32_t err_code;  // 1xxxx 参数 / 40003 非法迁移(web终端§7.2)
@@ -180,7 +180,7 @@ struct ExecutionReport {       // 124B (0x0201)
     int64_t ts_ns;           // 网关收到回报时刻
     int64_t exch_ts_ns;      // 柜台/交易所时间(无则 0)
     uint32_t reserved;
-    // 柜台原始错误文本不上热路径: 原文由网关随 gRPC 推送流发 BFF, 引擎侧只认错误码
+    // 柜台原始错误文本不上热路径: 原文由 query_gateway ReportStream 发 BFF, 引擎侧只认错误码
 };
 LUMIN_POD_CHECK(ExecutionReport, 124);
 
@@ -230,8 +230,8 @@ struct ParamSlot {  // 12B  算法/策略参数槽
 LUMIN_POD_CHECK(ParamSlot, 12);
 
 struct EntityCtrl {      // 200B (0x0204)
-    uint64_t ctrl_id;    // gRPC 请求关联 ID(回执配对)
-    uint64_t entity_id;  // create: 网关已分配的新 ID; 其余: 目标实体
+    uint64_t ctrl_id;    // trade-manager 命令/请求关联 ID(回执配对)
+    uint64_t entity_id;  // create: trade-manager 已分配的新 ID; 其余: 目标实体
     uint32_t acct_id;
     uint32_t prod_id;
     char symbol[16];

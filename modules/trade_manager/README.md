@@ -6,7 +6,7 @@
 
 - 北向：C++20 gRPC `TradeCommandService` 和流式 `TradeHistoryService`；
 - 南向：`lumin.tm.gateway.cmd`、`lumin.tm.strategy.cmd`，以及启用 T0 时的 `lumin.tm.t0.cmd` SPSC 命令通道；
-- 旁路消费：通用多订阅 `lumin.eng.evt`、`lumin.gw.reports`；
+- 旁路消费：通用多订阅 `lumin.eng.evt`、可选 `lumin.t0.evt`、`lumin.gw.reports`；
 - 恢复：按来源/通道把 boot、seq 和空洞计数写入 `trade_manager_checkpoint`，检测到 boot 变化或通道静默时重订阅；
 - 持久化：MySQL command/outbox、订单/成交/记账/结算/对账/绩效；
 - 禁止：写 Redis 运行态、连接柜台、执行实时风控、再次转发策略子单。

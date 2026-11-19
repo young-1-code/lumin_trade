@@ -12,6 +12,28 @@ test('login and role-protected overview', async (t) => { if (!httpAvailable) ret
 test('risk endpoint rejects administrator', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/risk/thresholds', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 403); assert.equal(r.body.code, 40301); });
 test('global stop requires another role reviewer', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login('risk', 'risk123'); const r = await request('/admin/emergency/global-stop', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'idempotency-key': 'stop-1' }, body: JSON.stringify({ action: 'stop', reviewerId: 'admin', reviewerPassword: 'admin123' }) }); assert.equal(r.body.code, 0); assert.equal(r.body.data.state, 'STOPPED'); });
 
+test('audit export keeps its filter and rejects unknown export ids', async (t) => {
+  if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners');
+  const token = await login('risk', 'risk123');
+  const created = await request('/admin/audit-logs/export', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: JSON.stringify({ actor: 'risk' }),
+  });
+  assert.equal(created.status, 200);
+  assert.equal(created.body.code, 0);
+  assert.equal(created.body.data.state, 'READY');
+  const exported = await request(created.body.data.downloadUrl, { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(exported.status, 200);
+  assert.equal(exported.body.code, 0);
+  assert.equal(exported.body.data.exportId, created.body.data.exportId);
+  assert.ok(exported.body.data.rows.length > 0);
+  assert.equal(exported.body.data.rows.every((row) => row.actor === 'risk'), true);
+  const missing = await request('/admin/audit-logs/exports/does-not-exist', { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(missing.status, 422);
+  assert.equal(missing.body.code, 42204);
+});
+
 test('ops agent projection is visible through admin APIs and remains service-authenticated', async (t) => {
   if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners');
   const internal = { 'x-ops-agent-token': 'ops-agent-local-dev' };

@@ -209,9 +209,9 @@ export const adminApi = {
     window.localStorage.setItem('lumin-admin-user', JSON.stringify(currentUser));
     return data.user;
   },
-  async logout() { if (accessToken) await request<null>('/admin/auth/logout', { method: 'POST' }); this.clearLocalSession(); },
+  async logout() { if (accessToken) await request<null>('/admin/auth/logout', { method: 'POST', headers: { 'idempotency-key': `admin-web-${Date.now()}-${Math.random().toString(36).slice(2)}` } }); this.clearLocalSession(); },
   async changePassword(oldPassword: string, newPassword: string) {
-    const data = await request<{ id: string; mustChangePassword: boolean }>('/admin/auth/change-password', { method: 'POST', body: JSON.stringify({ oldPassword, newPassword }) });
+    const data = await request<{ id: string; mustChangePassword: boolean }>('/admin/auth/change-password', { method: 'POST', headers: { 'idempotency-key': `admin-web-${Date.now()}-${Math.random().toString(36).slice(2)}` }, body: JSON.stringify({ oldPassword, newPassword }) });
     if (currentUser) { currentUser = { ...currentUser, mustChangePassword: data.mustChangePassword }; window.localStorage.setItem('lumin-admin-user', JSON.stringify(currentUser)); }
     return data;
   },

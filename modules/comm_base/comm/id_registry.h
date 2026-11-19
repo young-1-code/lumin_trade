@@ -25,7 +25,7 @@ enum class MsgType : uint16_t {
     kResvRequest = 0x0104,       // lumin.eng.evt,预占请求
     kParentState = 0x0105,       // lumin.eng.evt,母单状态变更
     kProgressSnapshot = 0x0106,  // lumin.eng.evt,执行器 1s 进度快照
-    kT0Event = 0x0107,           // lumin.eng.evt,T0 实例事件
+    kT0Event = 0x0107,           // strategy/t0 event stream,T0 实例事件
     kExecReport = 0x0201,        // lumin.gw.reports,柜台执行回报
     kResvEvent = 0x0202,         // lumin.gw.reports,预占权威记账事件
     kTerminalCmd = 0x0203,       // lumin.gw.reports,终端指令(急停等)
@@ -87,7 +87,7 @@ struct IdParts {
     uint32_t seq;        // [31:00] 账户×日 委托序号
 };
 
-// ClOrdID 组包:[63:48]acct | [47:32]date | [31:0]seq(网关分配)
+// ClOrdID 组包:[63:48]acct | [47:32]date | [31:0]seq；序号由调用方的持久化分配器提供（最终柜台 ClOrdID 由 trade_gateway 分配）
 constexpr uint64_t make_cl_ord_id(uint16_t acct_id, uint16_t date_days, uint32_t seq)
 {
     return (static_cast<uint64_t>(acct_id) << 48) | (static_cast<uint64_t>(date_days) << 32) |

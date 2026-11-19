@@ -58,8 +58,10 @@
 | topic | 方向 | 作用 |
 |---|---|---|
 | `lumin.tm.gateway.cmd` | trade-manager → trade_gateway | 普通委托、撤单和网关控制命令 |
-| `lumin.tm.strategy.cmd` | trade-manager → 策略引擎 | 母单、T0 和策略控制命令 |
-| `lumin.eng.evt` | 策略引擎 → trade_gateway + trade-manager | 子单、撤单、预占、母单状态/进度、T0；通用多订阅 |
+| `lumin.tm.strategy.cmd` | trade-manager → strategy_engine | 母单和算法策略控制命令 |
+| `lumin.tm.t0.cmd` | trade-manager → t0_strategy（可选） | T0 实例控制命令 |
+| `lumin.eng.evt` | strategy_engine → trade_gateway + trade-manager | 算法子单、撤单、预占、母单状态/进度；通用多订阅 |
+| `lumin.t0.evt` | t0_strategy → trade_gateway + trade-manager（可选） | T0 子单、撤单、预占和控制回执；通用多订阅 |
 | `lumin.gw.reports` | trade_gateway → 策略引擎 + trade-manager | 回报、控制回执、RESYNC；通用多订阅 |
 | `lumin.gw.fanout` | trade_gateway → query_gateway | 线级投影，供只读副本与页面推送 |
 | `lumin.md.snapshot` / `lumin.md.signal` | 行情网关扇出 | L1 快照与 AI 信号 |
