@@ -130,13 +130,17 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& c
     std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_child_state;
 #endif
     if (!use_memory_state) {
-        if (std::ifstream config_probe(config_path); config_probe.good()) {
-            const auto config = lumin::config::load_env(config_path);
-            if (!config) {
-                log_line("trade-gateway", "invalid config: " + config_path);
-                return 2;
-            }
-            const auto& settings = config->redis;
+        std::ifstream config_probe(config_path);
+        if (!config_probe.good()) {
+            log_line("trade-gateway", "Redis state requested but env file is unavailable: " + config_path);
+            return 2;
+        }
+        const auto config = lumin::config::load_env(config_path);
+        if (!config) {
+            log_line("trade-gateway", "invalid config: " + config_path);
+            return 2;
+        }
+        const auto& settings = config->redis;
 #ifdef LUMIN_GATEWAY_HAS_REDIS
             lumin::redis::HiredisConfig redis_config;
             redis_config.host = settings.host;
@@ -159,9 +163,9 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& c
                                       std::to_string(settings.port));
 #else
             (void)settings;
-            log_line("trade-gateway", "Redis config found but hiredis is unavailable; using memory state");
+            log_line("trade-gateway", "Redis state requested but hiredis is unavailable");
+            return 2;
 #endif
-        }
     }
     auto child_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
     if (demo) child_adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kFill);
