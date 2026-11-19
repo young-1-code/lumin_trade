@@ -110,7 +110,7 @@ lumin_trade/
 | 行情与信号网关 | `modules/market_data` | C++20 + `flux-log` 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
 | 算法拆单引擎 | `modules/strategy_engine` | C++20 + `flux-log` 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
-| T0 策略 | `modules/t0_strategy` | 独立 Shared byte_channel 进程；通过 `lumin.tm.t0.cmd` 接收 trade-manager 控制，通过 `lumin.t0.evt` 向 trade_gateway 发布子单/撤单/预占和回执；目标现场写入 Redis 主，现有顺序文本 Journal 尚未替换 |
+| T0 策略 | `modules/t0_strategy` | 独立 Shared byte_channel 进程；通过 `lumin.tm.t0.cmd` 接收 trade-manager 控制，通过 `lumin.t0.evt` 向 trade_gateway 发布子单/撤单/预占和回执；当前运行态由进程内实例维护并以顺序文本 Journal 验证，Redis 主恢复/WAL 尚未接入 |
 | AI 信号 | `modules/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `modules/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
 | 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`；订单命令目标为 `trade-manager`，实时回报由 `query_gateway` 提供，未配置时使用内存账本 |
