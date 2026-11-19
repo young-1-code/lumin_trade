@@ -64,13 +64,21 @@ bool replay_text(std::string_view text, const std::function<void(uint64_t, const
     size_t start = 0;
     while (start < text.size()) {
         const size_t end = text.find('\n', start);
-        if (end == std::string_view::npos) break;  // torn final WAL record
-        const std::string line(text.substr(start, end - start));
-        start = end + 1;
+        const bool final_fragment = end == std::string_view::npos;
+        const std::string line(text.substr(start, final_fragment ? text.size() - start : end - start));
+        start = final_fragment ? text.size() : end + 1;
         if (line.empty()) continue;
         std::istringstream stream(line);
-        uint64_t id = 0; int64_t ts = 0; std::string event;
-        if (!(stream >> id >> ts >> event)) return false;
+        uint64_t id = 0;
+        int64_t ts = 0;
+        std::string event;
+        if (!(stream >> id >> ts >> event)) {
+            // A Redis SET can be interrupted between the payload and its
+            // trailing newline. It is safe to drop only that final fragment;
+            // malformed complete records in the middle remain fatal.
+            if (final_fragment) return true;
+            return false;
+        }
         handler(id, event, ts);
     }
     return true;
@@ -88,6 +96,7 @@ bool encode_event(const Event& event, std::string& encoded) {
         case EventType::Market: output << "M|" << hex_encode(event.market.symbol.data(), event.market.symbol.size()) << '|' << event.market.md_seq << '|' << event.market.ts_ns << '|' << event.market.recv_ts_ns << '|' << event.market.last_e4; break;
         case EventType::Signal: output << "S|" << hex_encode(event.signal.symbol.data(), event.signal.symbol.size()) << '|' << event.signal.ts_ns << '|' << event.signal.direction << '|' << event.signal.confidence_ppm << '|' << std::bit_cast<uint32_t>(event.signal.score) << '|' << hex_encode(event.signal.model_version.data(), event.signal.model_version.size()) << '|' << hex_encode(event.signal.signal_id.data(), event.signal.signal_id.size()); break;
         case EventType::Timer: output << "T|"; break;
+        default: return false;
     }
     encoded = output.str();
     return true;
@@ -235,7 +244,13 @@ bool Journal::replay(const std::function<void(uint64_t, const std::string&, int6
         uint64_t id = 0;
         int64_t ts = 0;
         std::string event;
-        if (!(stream >> id >> ts >> event)) return false;
+        if (!(stream >> id >> ts >> event)) {
+            // append() always writes a newline, so an unterminated final line
+            // is a torn record. Ignore that tail while rejecting corruption
+            // in any complete record.
+            if (input.eof()) break;
+            return false;
+        }
         handler(id, event, ts);
     }
     return true;
