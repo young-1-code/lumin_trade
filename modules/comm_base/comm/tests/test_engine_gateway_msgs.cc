@@ -92,6 +92,10 @@ void check_roundtrip()
     assert(static_cast<uint8_t>(lumin::wire::OrdType::kMarketBest5RemainLimit) == 5);
     assert(static_cast<uint8_t>(lumin::wire::Biz::kFuture) == 8);
     assert(static_cast<uint8_t>(lumin::wire::IntentSource::kManual) == 5);
+    assert(static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoTwap) == 6);
+    assert(static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoPov) == 7);
+    assert(static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoVwap) == 8);
+    assert(static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoSmart) == 9);
     assert(static_cast<uint8_t>(lumin::wire::RptType::kAck) == 1);
     assert(static_cast<uint8_t>(lumin::wire::RptType::kExpired) == 7);
 }
