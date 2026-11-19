@@ -1,7 +1,8 @@
 mode = "shared"
 topic_suffix = ""
-# Durable production snapshots. Set true only for an isolated local smoke run.
-memory_state = false
+# This checked-in config is for local development. Production deployments
+# must set this to false and provide a hiredis-enabled build.
+memory_state = true
 env_file = "config/env.toml"
 
 [timing]
