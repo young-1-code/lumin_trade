@@ -156,7 +156,10 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
     return {
       orderId: `GW-${orderId}`,
       clientOrderId: `GW-${id(bigint(fields, 3)) || orderId}`,
-      ...(parentId ? { parentId: `GW-${parentId}` } : {}),
+      // BFF parent identifiers use the same P-<numeric> shape returned by
+      // the command client. Gateway events remain numeric on the wire and
+      // are normalized by Ledger's parentIdKey matcher.
+      ...(parentId ? { parentId: `P-${parentId}` } : {}),
       acctId: accountNames.get(id(bigint(fields, 5))) ?? id(bigint(fields, 5)),
       bizType: bizType(bigint(fields, 16)),
       code: string(fields, 6),
@@ -176,12 +179,13 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
   private parent(fields: Decoded, accountNames: Map<string, string>): ParentOrder | null {
     if (Number(bigint(fields, 7)) !== 2) return null;
     const numericId = id(bigint(fields, 1));
+    if (!numericId) return null;
     const stamp = nsToMs(signed(fields, 14));
     const quantity = Number(signed(fields, 10));
     const filledQty = Number(signed(fields, 11));
     const price = id(signed(fields, 9)) || '0';
     return {
-      parentId: numericId,
+      parentId: `P-${numericId}`,
       name: `历史母单 ${string(fields, 6)}`,
       acctId: accountNames.get(id(bigint(fields, 5))) ?? id(bigint(fields, 5)),
       bizType: bizType(bigint(fields, 16)),
