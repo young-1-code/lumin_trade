@@ -71,6 +71,11 @@ public:
                         uint32_t source_id,
                         StreamCheckpoint& checkpoint) const override;
     int save_checkpoint(const StreamCheckpoint& checkpoint) override;
+    int allocate_scoped_sequence(uint32_t account_id,
+                                 uint16_t date_days,
+                                 uint8_t id_namespace,
+                                 const std::string& idempotency_key,
+                                 uint32_t& sequence) override;
 
 private:
     struct Impl;

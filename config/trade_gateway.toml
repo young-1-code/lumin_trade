@@ -2,6 +2,8 @@
 mode = "shared"
 topic_suffix = ""
 demo_mode = false
+# T0 is a separate optional process; set true only when its Shared channel is live.
+t0_enabled = false
 # Durable production state. Set true only for an isolated local smoke run.
 memory_state = false
 env_file = "config/env.toml"

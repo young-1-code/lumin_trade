@@ -104,11 +104,11 @@ lumin_trade/
 | 通信契约 | `modules/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；hiredis 客户端可选启用 |
 | 交易/查询网关 | `modules/gateway` | C++20 + `flux-log` 双进程 Shared 通道；trade_gateway 只消费 byte_channel 交易命令，query_gateway 提供 ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
-| 交易管理 `trade-manager` | 第一阶段核心已实现 | 北向 gRPC 适配器（可选生成绑定）、MySQL repository 边界与迁移、内存命令/outbox/订单/成交投影、自检和南向 byte_channel；不写 Redis |
+| 交易管理 `trade-manager` | 第一阶段核心已实现 | 北向 gRPC 适配器（可选生成绑定）、MySQL repository 边界与迁移、内存命令/outbox/订单/成交投影、自检和南向 byte_channel（普通单、算法母单、可选 T0）；不写 Redis |
 | 行情与信号网关 | `modules/market_data` | C++20 + `flux-log` 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
 | 算法拆单引擎 | `modules/strategy_engine` | C++20 + `flux-log` 独立 `lumin-strategy-engine` 进程；TWAP/POV 切片、母单状态机、子单/撤单/成交处理和进度上报；传输层保留 byte_channel 接入边界 |
-| T0 策略 | `modules/t0_strategy` | 实例、网格、意图护栏、预占/撤单请求和进程入口。目标现场写入 Redis 主；现有顺序文本 Journal 尚未替换。byte_channel 传输由集成层接入 |
+| T0 策略 | `modules/t0_strategy` | 独立 Shared byte_channel 进程；通过 `lumin.tm.t0.cmd` 接收 trade-manager 控制，通过 `lumin.t0.evt` 向 trade_gateway 发布子单/撤单/预占和回执；目标现场写入 Redis 主，现有顺序文本 Journal 尚未替换 |
 | AI 信号 | `modules/ai_signal` | 两套互相隔离的推理骨架，只依赖 Python 标准库。LightGBM/TCN 训练、gRPC 上下游属于后续阶段 |
 | 交易终端 | `modules/portal/frontend/trade-web` | React 终端，默认内存 Mock；可切到 trade-backend |
 | 交易 BFF | `modules/portal/backend/trade-backend` | Fastify，`/api/v1` + `/ws`；订单命令目标为 `trade-manager`，实时回报由 `query_gateway` 提供，未配置时使用内存账本 |

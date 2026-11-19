@@ -96,7 +96,10 @@ grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
     // Derive externally visible IDs from the scoped idempotency key so a new
     // manager instance cannot reuse command/order 1 and collide with MySQL.
     command.command_id = hash_key("order-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.order_id = scoped_order_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key());
+    command.order_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key(), false);
+    if (command.order_id == 0) {
+        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable order id");
+    }
     command.client_order_id = command.order_id;
     command.acct_id = static_cast<uint32_t>(request->account_id());
     command.prod_id = request->product_id();
@@ -167,7 +170,10 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
     command.command_id = hash_key("parent-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.control.entity_id = scoped_parent_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key());
+    command.control.entity_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key(), true);
+    if (command.control.entity_id == 0) {
+        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable parent id");
+    }
     command.control.ctrl_id = command.command_id;
     command.control.acct_id = static_cast<uint32_t>(request->account_id());
     command.control.prod_id = request->product_id();
@@ -238,26 +244,25 @@ uint64_t TradeManagerGrpcService::hash_key(const std::string& value)
     return hash == 0 ? 1 : hash;
 }
 
-uint64_t TradeManagerGrpcService::scoped_order_id(uint32_t account_id, const std::string& idempotency_key)
+uint64_t TradeManagerGrpcService::allocate_scoped_id(uint32_t account_id,
+                                                      const std::string& idempotency_key,
+                                                      bool parent) const
 {
     const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
-    const uint32_t sequence = static_cast<uint32_t>(hash_key("order:" + std::to_string(account_id) + ":" +
-                                                             idempotency_key));
-    return lumin::comm::make_cl_ord_id(static_cast<uint16_t>(account_id), lumin::comm::date_days_from_epoch_ns(now),
-                                sequence == 0 ? 1U : sequence);
-}
-
-uint64_t TradeManagerGrpcService::scoped_parent_id(uint32_t account_id, const std::string& idempotency_key)
-{
-    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count();
-    const uint32_t sequence = static_cast<uint32_t>(hash_key("parent:" + std::to_string(account_id) + ":" +
-                                                             idempotency_key));
-    return lumin::comm::make_parent_id(static_cast<uint16_t>(account_id), lumin::comm::date_days_from_epoch_ns(now),
-                                sequence == 0 ? 1U : sequence);
+    const uint16_t date_days = lumin::comm::date_days_from_epoch_ns(now);
+    const auto repository = core_.repository();
+    if (!repository) return 0;
+    uint32_t sequence = 0;
+    // Ordinary and parent IDs intentionally share namespace 1 because both
+    // are stored in trade_order.order_id and use the same wire layout.
+    const std::string scoped_key = (parent ? "parent:" : "order:") + idempotency_key;
+    if (repository->allocate_scoped_sequence(account_id, date_days, 1, scoped_key, sequence) != 0 || sequence == 0) {
+        return 0;
+    }
+    return parent ? lumin::comm::make_parent_id(static_cast<uint16_t>(account_id), date_days, sequence)
+                  : lumin::comm::make_cl_ord_id(static_cast<uint16_t>(account_id), date_days, sequence);
 }
 
 grpc::Status TradeManagerGrpcService::fill_response(const CommandAck& ack,

@@ -203,6 +203,7 @@ bool load_config(const std::string& path, RuntimeConfig& runtime, std::string& e
         return false;
     }
     runtime.ipc.topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    runtime.ipc.enable_t0 = lumin::config::boolean_value(*document, "t0_enabled", false);
     runtime.grpc_addr = lumin::config::string_value(*document, "grpc_addr");
     runtime.grpc_token = lumin::config::string_value(*document, "grpc_token");
     if (const char* token = std::getenv("LUMIN_TRADE_MANAGER_GRPC_TOKEN"); token != nullptr) {

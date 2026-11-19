@@ -16,8 +16,10 @@ IpcTransport::~IpcTransport() = default;
 int IpcTransport::init(const IpcConfig& config)
 {
     if (initialized_) return kTmErrConflict;
+    t0_enabled_ = config.enable_t0;
     const std::string gateway_topic = std::string(gw::kTopicTmGatewayCmd) + config.topic_suffix;
     const std::string strategy_topic = std::string(gw::kTopicTmStrategyCmd) + config.topic_suffix;
+    const std::string t0_topic = std::string(gw::kTopicTmT0Cmd) + config.topic_suffix;
     gateway_publisher_.set_src_id(comm::kSrcTradeManager);
     strategy_publisher_.set_src_id(comm::kSrcTradeManager);
     if (gateway_publisher_.create_or_recover(gw::kCapTmGatewayCmd,
@@ -29,6 +31,11 @@ int IpcTransport::init(const IpcConfig& config)
                                                strategy_topic,
                                                MemoryType::Shared,
                                                config.timing) != 0)
+        return kTmErrRepository;
+    if (t0_enabled_ && t0_publisher_.create_or_recover(gw::kCapTmT0Cmd,
+                                                       t0_topic,
+                                                       MemoryType::Shared,
+                                                       config.timing) != 0)
         return kTmErrRepository;
     initialized_ = true;
     return 0;
@@ -51,6 +58,12 @@ int IpcTransport::send(const OutboxRecord& outbox)
                                         outbox.payload.data(),
                                         outbox.payload_size);
     }
+    if (outbox.route == TradeRoute::kT0 && t0_enabled_) {
+        return t0_publisher_.push(outbox.msg_type,
+                                  comm::kSrcTradeManager,
+                                  outbox.payload.data(),
+                                  outbox.payload_size);
+    }
     return kTmErrUnsupported;
 }
 
@@ -62,9 +75,14 @@ int IpcEventConsumer::init(const IpcConfig& config)
 {
     if (initialized_) return kTmErrConflict;
     config_ = config;
+    t0_enabled_ = config.enable_t0;
     engine_topic_ = std::string(gw::kTopicEngEvt) + config.topic_suffix;
+    t0_topic_ = std::string(gw::kTopicT0Evt) + config.topic_suffix;
     gateway_topic_ = std::string(gw::kTopicGwReports) + config.topic_suffix;
     if (engine_subscriber_.subscribe_retry(engine_topic_, gw::PopMode::kCopy, config.timing) != 0) {
+        return kTmErrRepository;
+    }
+    if (t0_enabled_ && t0_subscriber_.subscribe_retry(t0_topic_, gw::PopMode::kCopy, config.timing) != 0) {
         return kTmErrRepository;
     }
     if (gateway_subscriber_.subscribe_retry(gateway_topic_, gw::PopMode::kCopy, config.timing) != 0) {
@@ -107,6 +125,19 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
                     ++consumed;
                     continue;
                 }
+                gw::Frame t0{};
+                const int t0_result = t0_enabled_ ? t0_subscriber_.pop_frame(t0) : channel_status::kWouldBlock;
+                if (t0_result != 0 && t0_result != channel_status::kWouldBlock) return consumed;
+                if (t0_result == 0) {
+                    frame = t0;
+                    if (!consume_engine_frame(frame, projector) ||
+                        !save_checkpoint("lumin.t0.evt", frame, t0_subscriber_, projector)) {
+                        return consumed;
+                    }
+                    if (t0_subscriber_.take_boot_changed() && !resubscribe_t0()) return consumed;
+                    ++consumed;
+                    continue;
+                }
             }
             break;
         }
@@ -125,15 +156,19 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
         ++consumed;
         if (!accepted || !checkpointed) continue;
     }
-    stale_ = engine_subscriber_.silent(now_mono_ns) || gateway_subscriber_.silent(now_mono_ns);
+    stale_ = engine_subscriber_.silent(now_mono_ns) ||
+             (t0_enabled_ && t0_subscriber_.silent(now_mono_ns)) || gateway_subscriber_.silent(now_mono_ns);
     return consumed;
 }
 
 bool IpcEventConsumer::recover_if_needed(uint64_t now_mono_ns)
 {
     const uint64_t interval = static_cast<uint64_t>(std::max<int64_t>(config_.timing.silence_ms, 1)) * 1'000'000ULL;
-    const bool silent = engine_subscriber_.silent(now_mono_ns) || gateway_subscriber_.silent(now_mono_ns);
-    const bool boot_changed = engine_subscriber_.take_boot_changed() || gateway_subscriber_.take_boot_changed();
+    const bool silent = engine_subscriber_.silent(now_mono_ns) ||
+                        (t0_enabled_ && t0_subscriber_.silent(now_mono_ns)) || gateway_subscriber_.silent(now_mono_ns);
+    const bool boot_changed = engine_subscriber_.take_boot_changed() ||
+                              (t0_enabled_ && t0_subscriber_.take_boot_changed()) ||
+                              gateway_subscriber_.take_boot_changed();
     if (!silent && !boot_changed) {
         stale_ = false;
         return true;
@@ -141,7 +176,7 @@ bool IpcEventConsumer::recover_if_needed(uint64_t now_mono_ns)
     stale_ = true;
     if (last_recovery_mono_ns_ != 0 && now_mono_ns - last_recovery_mono_ns_ < interval) return true;
     if (boot_changed || silent) {
-        if (!resubscribe_engine() || !resubscribe_gateway()) return false;
+        if (!resubscribe_engine() || !resubscribe_t0() || !resubscribe_gateway()) return false;
         last_recovery_mono_ns_ = now_mono_ns;
         ++resubscribe_count_;
         stale_ = false;
@@ -152,6 +187,11 @@ bool IpcEventConsumer::recover_if_needed(uint64_t now_mono_ns)
 bool IpcEventConsumer::resubscribe_engine()
 {
     return engine_subscriber_.resubscribe(engine_topic_, config_.timing) == 0;
+}
+
+bool IpcEventConsumer::resubscribe_t0()
+{
+    return !t0_enabled_ || t0_subscriber_.resubscribe(t0_topic_, config_.timing) == 0;
 }
 
 bool IpcEventConsumer::resubscribe_gateway()

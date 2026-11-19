@@ -56,6 +56,17 @@ void test_place_and_duplicate()
     lumin::trading::v1::TradeCommandAck restarted_response;
     assert(restarted_service.PlaceOrder(nullptr, &request, &restarted_response).ok());
     assert(restarted_response.command_id() != response.command_id());
+    const auto restarted_parts = lumin::comm::parse_id64(restarted_response.order_id());
+    assert(restarted_parts.acct_id == order_parts.acct_id);
+    assert(restarted_parts.date_days == order_parts.date_days);
+    assert(restarted_parts.seq > order_parts.seq);
+
+    // A fresh service instance resolves the persisted allocator mapping rather
+    // than consuming another number when the same idempotency key is retried.
+    lumin::trading::v1::TradeCommandAck stable_retry;
+    assert(restarted_service.PlaceOrder(nullptr, &request, &stable_retry).ok());
+    assert(stable_retry.duplicate());
+    assert(stable_retry.order_id() == restarted_response.order_id());
 
     lumin::trading::v1::TradeCancelOrderReq cancel;
     cancel.set_request_id("cancel-1");

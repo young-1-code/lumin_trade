@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstring>
 #include <memory>
+#include <limits>
 
 namespace {
 
@@ -74,6 +75,31 @@ void test_idempotency_and_outbox()
     assert(repository->pending_outbox_count() == 0);
     assert(transport.last.msg_type == static_cast<uint16_t>(lumin::comm::MsgType::kTradeOrderCommand));
     assert(transport.last.payload_size == sizeof(lumin::wire::TradeOrderCommand));
+}
+
+void test_dispatch_lease_recovery()
+{
+    auto repository = std::make_shared<MemoryTradeRepository>();
+    TradeManagerCore manager(repository);
+    auto command = make_order();
+    CommandAck ack{};
+    assert(manager.submit_order(command, ack) == 0);
+
+    OutboxRecord first{};
+    assert(repository->claim_outbox(1'000, first) == 0);
+    assert(first.attempts == 1);
+
+    // A live lease prevents two workers from sending the same row at once.
+    OutboxRecord concurrent{};
+    assert(repository->claim_outbox(1'001, concurrent) == lumin::trade_manager::kTmErrNoData);
+
+    // After the lease expires, a replacement worker can reclaim the in-flight
+    // row even though the original process never called mark_*().
+    OutboxRecord recovered{};
+    assert(repository->claim_outbox(lumin::trade_manager::kTmDispatchLeaseNs + 1'000, recovered) == 0);
+    assert(recovered.outbox_id == first.outbox_id);
+    assert(recovered.attempts == 2);
+    assert(repository->mark_outbox_dispatched(recovered.outbox_id, recovered.next_attempt_ts_ns) == 0);
 }
 
 void test_projection_idempotency_and_versions()
@@ -183,6 +209,22 @@ void test_entity_action_reuses_parent()
     assert(action_ack.parent_id == 900);
     assert(repository->command_count() == 2);
     assert(repository->outbox_count() == 2);
+
+    lumin::wire::TradeEntityCommand t0 = create;
+    t0.command_id = 600;
+    t0.request_id = 601;
+    t0.idempotency_hash = 602;
+    t0.control.entity_id = 0x8000000100000001ULL;
+    t0.control.entity = 2;
+    t0.control.action = 1;
+    CommandAck t0_ack{};
+    assert(manager.submit_entity(t0, t0_ack) == 0);
+    Transport transport;
+    assert(manager.dispatch_once(1'000, 0, transport) == 0);
+    assert(manager.dispatch_once(1'001, 0, transport) == 0);
+    assert(manager.dispatch_once(1'002, 0, transport) == 0);
+    assert(transport.last.route == lumin::trade_manager::TradeRoute::kT0);
+    assert(transport.last.msg_type == static_cast<uint16_t>(lumin::comm::MsgType::kTradeEntityCommand));
 }
 
 void test_parent_id_does_not_desynchronize_order_ids()
@@ -380,6 +422,7 @@ void test_lifecycle_jobs()
 int main()
 {
     test_idempotency_and_outbox();
+    test_dispatch_lease_recovery();
     test_projection_idempotency_and_versions();
     test_wire_frame_roundtrip();
     test_entity_action_reuses_parent();

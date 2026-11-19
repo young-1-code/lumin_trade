@@ -34,6 +34,12 @@ start_component() {
 start_component trade-manager start_trade_manager.sh
 start_component market-data start_market_data.sh
 start_component strategy-engine start_strategy_engine.sh
+if grep -Eq '^[[:space:]]*t0_enabled[[:space:]]*=[[:space:]]*true([[:space:]]*#.*)?$' \
+    "$LUMIN_ROOT_DIR/config/trade_manager.toml" && \
+   grep -Eq '^[[:space:]]*t0_enabled[[:space:]]*=[[:space:]]*true([[:space:]]*#.*)?$' \
+    "$LUMIN_ROOT_DIR/config/trade_gateway.toml"; then
+  start_component t0-strategy start_t0_strategy.sh
+fi
 start_component trade-gateway start_trade_gateway.sh
 start_component query-gateway start_query_gateway.sh
 

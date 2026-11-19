@@ -8,6 +8,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 
 #include "comm/wire/engine_gateway_msgs.h"
@@ -32,6 +33,7 @@ enum class TradeCommandKind : uint8_t {
 enum class TradeRoute : uint8_t {
     kGateway = 1,
     kStrategy = 2,
+    kT0 = 3,
 };
 
 enum class CommandState : uint8_t {
@@ -145,6 +147,20 @@ struct LedgerEntry {
 // byte_channel 只传 POD。256B 上限覆盖当前三种命令体，避免 outbox dispatcher
 // 在热路径为 payload 反复分配内存。
 inline constexpr size_t kMaxOutboxPayload = 256;
+
+// A dispatcher may crash after claiming a row and before acknowledging the
+// send.  Keep the claim leased so a later worker can safely reclaim it and
+// retry the byte_channel delivery.  The transport is at-least-once and the
+// downstream consumers deduplicate by command/client id.
+inline constexpr int64_t kTmDispatchLeaseNs = 30'000'000'000LL;
+
+inline int64_t dispatch_lease_deadline(int64_t now_ns)
+{
+    if (now_ns > std::numeric_limits<int64_t>::max() - kTmDispatchLeaseNs) {
+        return std::numeric_limits<int64_t>::max();
+    }
+    return now_ns + kTmDispatchLeaseNs;
+}
 
 struct OutboxRecord {
     uint64_t outbox_id = 0;

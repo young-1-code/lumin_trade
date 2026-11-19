@@ -175,7 +175,7 @@ int TradeManagerCore::submit_entity(wire::TradeEntityCommand command, CommandAck
                       command.control.entity_id,
                       command.control.entity_id,
                       TradeCommandKind::kEntity,
-                      TradeRoute::kStrategy,
+                      command.control.entity == 2 ? TradeRoute::kT0 : TradeRoute::kStrategy,
                       lumin::codec::epoch_ns_now());
     TradeOrder order{};
     order.order_id = command.control.entity_id;

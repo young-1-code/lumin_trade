@@ -44,6 +44,7 @@ LUMIN_TM_MYSQL_UNAVAILABLE(append_order_event, (const TradeOrderEvent&, bool&))
 LUMIN_TM_MYSQL_UNAVAILABLE(record_child_order, (const wire::ChildOrderMsg&, uint64_t, bool&))
 LUMIN_TM_MYSQL_UNAVAILABLE(record_execution_report, (const wire::ExecutionReport&, uint64_t, bool&))
 LUMIN_TM_MYSQL_UNAVAILABLE(record_reservation_event, (const wire::ResvEvent&, uint64_t, bool&))
+LUMIN_TM_MYSQL_UNAVAILABLE(allocate_scoped_sequence, (uint32_t, uint16_t, uint8_t, const std::string&, uint32_t&))
 #undef LUMIN_TM_MYSQL_UNAVAILABLE
 
 size_t MysqlTradeRepository::command_count() const { return 0; }
@@ -436,7 +437,8 @@ int MysqlTradeRepository::claim_outbox(int64_t now_ns, OutboxRecord& outbox)
     const std::string sql =
         "SELECT o.outbox_id,o.command_id,o.order_id,c.request_id,o.route,o.msg_type,o.state,o.attempts,o.last_error,o.next_attempt_ts_ns,o.payload "
         "FROM trade_command_outbox o JOIN trade_command c ON c.command_id=o.command_id "
-        "WHERE o.state IN (1,4) AND o.next_attempt_ts_ns<=" + sql_i64(now_ns) +
+        "WHERE (o.state IN (1,4) OR (o.state=2 AND o.next_attempt_ts_ns<=" + sql_i64(now_ns) + ")) AND "
+        "o.next_attempt_ts_ns<=" + sql_i64(now_ns) +
         " ORDER BY outbox_id LIMIT 1 FOR UPDATE";
     if (mysql_query(db, sql.c_str()) != 0) {
         exec_sql(db, "ROLLBACK");
@@ -460,12 +462,13 @@ int MysqlTradeRepository::claim_outbox(int64_t now_ns, OutboxRecord& outbox)
     outbox.state = OutboxState::kDispatching;
     outbox.attempts = parse_u32(row[7]) + 1;
     outbox.last_error = parse_i32(row[8]);
-    outbox.next_attempt_ts_ns = parse_i64(row[9]);
+    outbox.next_attempt_ts_ns = dispatch_lease_deadline(now_ns);
     const unsigned long payload_size = lengths == nullptr ? 0 : lengths[10];
     outbox.payload_size = static_cast<uint16_t>(std::min<unsigned long>(payload_size, kMaxOutboxPayload));
     if (row[10] != nullptr && outbox.payload_size != 0) std::memcpy(outbox.payload.data(), row[10], outbox.payload_size);
     mysql_free_result(result);
     const std::string update = "UPDATE trade_command_outbox SET state=2,attempts=" + sql_u64(outbox.attempts) +
+                               ",next_attempt_ts_ns=" + sql_i64(outbox.next_attempt_ts_ns) +
                                " WHERE outbox_id=" + sql_u64(outbox.outbox_id);
     if (!exec_sql(db, update) || !exec_sql(db, "COMMIT")) {
         exec_sql(db, "ROLLBACK");
@@ -908,6 +911,73 @@ int MysqlTradeRepository::save_checkpoint(const StreamCheckpoint& checkpoint)
                             sql_u64(checkpoint.last_seq) + "," + sql_u64(checkpoint.holes) + "," + sql_i64(checkpoint.updated_ts_ns) +
                             ") ON DUPLICATE KEY UPDATE boot_id=VALUES(boot_id),last_seq=VALUES(last_seq),holes=VALUES(holes),updated_ts_ns=VALUES(updated_ts_ns)";
     return exec_sql(impl_->db, sql) ? 0 : kTmErrRepository;
+}
+
+int MysqlTradeRepository::allocate_scoped_sequence(uint32_t account_id,
+                                                   uint16_t date_days,
+                                                   uint8_t id_namespace,
+                                                   const std::string& idempotency_key,
+                                                   uint32_t& sequence)
+{
+    if (account_id == 0 || id_namespace == 0 || idempotency_key.empty() || idempotency_key.size() > 191) {
+        return kTmErrInvalidArgument;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    MYSQL* db = impl_->db;
+    if (!exec_sql(db, "START TRANSACTION")) return kTmErrRepository;
+    const auto rollback = [&]() {
+        (void)exec_sql(db, "ROLLBACK");
+        return kTmErrRepository;
+    };
+
+    // First resolve the durable key mapping.  This path is intentionally
+    // checked before touching the scope counter so retries do not consume a
+    // second sequence number.
+    const std::string key_sql =
+        "SELECT sequence FROM trade_id_allocator_key WHERE acct_id=" + sql_u64(account_id) +
+        " AND trading_day=" + sql_u64(date_days) + " AND id_namespace=" + sql_u64(id_namespace) +
+        " AND idempotency_key=" + sql_quote(db, idempotency_key) + " FOR UPDATE";
+    if (mysql_query(db, key_sql.c_str()) != 0) return rollback();
+    MYSQL_RES* key_result = mysql_store_result(db);
+    if (key_result == nullptr) return rollback();
+    MYSQL_ROW key_row = mysql_fetch_row(key_result);
+    if (key_row != nullptr) {
+        const uint64_t value = parse_u64(key_row[0]);
+        mysql_free_result(key_result);
+        if (value == 0 || value > 0xFFFFFFFFULL || !exec_sql(db, "COMMIT")) return rollback();
+        sequence = static_cast<uint32_t>(value);
+        return 0;
+    }
+    mysql_free_result(key_result);
+
+    const std::string scope_insert =
+        "INSERT IGNORE INTO trade_id_allocator_scope(acct_id,trading_day,id_namespace,next_sequence) VALUES(" +
+        sql_u64(account_id) + "," + sql_u64(date_days) + "," + sql_u64(id_namespace) + ",1)";
+    if (!exec_sql(db, scope_insert)) return rollback();
+    const std::string scope_select =
+        "SELECT next_sequence FROM trade_id_allocator_scope WHERE acct_id=" + sql_u64(account_id) +
+        " AND trading_day=" + sql_u64(date_days) + " AND id_namespace=" + sql_u64(id_namespace) + " FOR UPDATE";
+    if (mysql_query(db, scope_select.c_str()) != 0) return rollback();
+    MYSQL_RES* scope_result = mysql_store_result(db);
+    MYSQL_ROW scope_row = scope_result == nullptr ? nullptr : mysql_fetch_row(scope_result);
+    if (scope_row == nullptr) {
+        if (scope_result != nullptr) mysql_free_result(scope_result);
+        return rollback();
+    }
+    const uint64_t next = parse_u64(scope_row[0]);
+    mysql_free_result(scope_result);
+    if (next == 0 || next > 0xFFFFFFFFULL) return rollback();
+    const std::string bump =
+        "UPDATE trade_id_allocator_scope SET next_sequence=next_sequence+1 WHERE acct_id=" + sql_u64(account_id) +
+        " AND trading_day=" + sql_u64(date_days) + " AND id_namespace=" + sql_u64(id_namespace);
+    if (!exec_sql(db, bump)) return rollback();
+    const std::string mapping =
+        "INSERT INTO trade_id_allocator_key(acct_id,trading_day,id_namespace,idempotency_key,sequence) VALUES(" +
+        sql_u64(account_id) + "," + sql_u64(date_days) + "," + sql_u64(id_namespace) + "," +
+        sql_quote(db, idempotency_key) + "," + sql_u64(next) + ")";
+    if (!exec_sql(db, mapping) || !exec_sql(db, "COMMIT")) return rollback();
+    sequence = static_cast<uint32_t>(next);
+    return 0;
 }
 
 #endif

@@ -27,6 +27,10 @@ namespace lumin::trade_manager {
 struct IpcConfig {
     std::string topic_suffix;
     gw::Timing timing{};
+    // T0 is an optional process.  Keep its channel disabled by default so a
+    // normal core startup does not block waiting for a process that is not
+    // deployed on the host.
+    bool enable_t0 = false;
 };
 
 class IpcTransport final : public OutboxTransport {
@@ -41,6 +45,8 @@ public:
 private:
     gw::FramePublisher<SpscPublisher, SpscSubscriber> gateway_publisher_;
     gw::FramePublisher<SpscPublisher, SpscSubscriber> strategy_publisher_;
+    gw::FramePublisher<SpscPublisher, SpscSubscriber> t0_publisher_;
+    bool t0_enabled_ = false;
     bool initialized_ = false;
 };
 
@@ -61,6 +67,7 @@ public:
 private:
     bool recover_if_needed(uint64_t now_mono_ns);
     bool resubscribe_engine();
+    bool resubscribe_t0();
     bool resubscribe_gateway();
     bool save_checkpoint(const char* stream_name,
                          const gw::Frame& frame,
@@ -70,10 +77,13 @@ private:
     bool consume_gateway_frame(const gw::Frame& frame, TradeProjector& projector);
 
     gw::FrameSubscriber<Subscriber> engine_subscriber_;
+    gw::FrameSubscriber<Subscriber> t0_subscriber_;
     gw::FrameSubscriber<Subscriber> gateway_subscriber_;
+    bool t0_enabled_ = false;
     bool initialized_ = false;
     bool engine_first_ = true;
     std::string engine_topic_;
+    std::string t0_topic_;
     std::string gateway_topic_;
     IpcConfig config_{};
     uint64_t last_recovery_mono_ns_ = 0;
