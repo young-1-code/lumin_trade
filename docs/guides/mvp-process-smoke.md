@@ -60,4 +60,5 @@ node scripts/parent_bff_smoke.mjs
 这条链路是当前 MVP 的网关内核测试：默认验证行情回放、Shared transport、算法拆单、网关
 MockAdapter 和成交回报；开启 `LUMIN_MVP_BFF=1` 后也验证 BFF 的母单 REST/WS
 入口。生产架构的订单命令目标是 `trade-manager`；trade_gateway 只通过 byte_channel 接收
-南向命令。真实 LDP/CTP、Redis 和生产柜台仍待接入。
+南向命令。Redis 状态后端已在网关和策略引擎提供，脚本为隔离冒烟显式使用内存状态；真实
+LDP/CTP 适配器、生产柜台和完整恢复/RESYNC 实体重放仍待接入。
