@@ -1,6 +1,6 @@
 mode = "shared"
 topic_suffix = ""
-grpc_addr = ""
+grpc_addr = "127.0.0.1:55054"
 
 [timing]
 heartbeat_ms = 1000
