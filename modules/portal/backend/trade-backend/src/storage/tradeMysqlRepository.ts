@@ -149,8 +149,22 @@ export async function createTradeMysqlRepository(config = loadMysqlConfig()): Pr
     const [rows] = await pool.query(sql);
     return Array.isArray(rows) ? rows as Record<string, unknown>[] : [];
   };
-  const optionalQuery = async (sql: string): Promise<Record<string, unknown>[]> => {
-    try { return await query(sql); } catch { return []; }
+  const optionalTableQuery = async (sql: string, table: string): Promise<{ rows: Record<string, unknown>[]; missing: boolean }> => {
+    try {
+      return { rows: await query(sql), missing: false };
+    } catch (error) {
+      // Older installations may not have optional projection tables yet. Any
+      // other database failure must stop startup rather than silently
+      // widening account access or serving an incomplete snapshot.
+      const code = typeof error === 'object' && error !== null && 'code' in error
+        ? String((error as { code?: unknown }).code)
+        : '';
+      const errno = typeof error === 'object' && error !== null && 'errno' in error
+        ? Number((error as { errno?: unknown }).errno)
+        : 0;
+      if (code === 'ER_NO_SUCH_TABLE' || errno === 1146) return { rows: [], missing: true };
+      throw new Error(`failed to read optional table ${table}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
   return {
     config: redactMysqlConfig(config),
@@ -158,15 +172,17 @@ export async function createTradeMysqlRepository(config = loadMysqlConfig()): Pr
       await pool.query('SELECT 1 AS ok');
     },
     async snapshot(): Promise<TradeMysqlSnapshot> {
-      const [fundRows, userRows, codeRows, bindingRows] = await Promise.all([
+      const [fundRows, userRows, codeResult, bindingResult] = await Promise.all([
         query(`SELECT id, name, broker_type, permissions_json, status, lifecycle_status
                FROM fund_account WHERE status <> 'disabled' AND lifecycle_status <> 'disabled'
                ORDER BY id`),
         query(`SELECT id, role, password_hash, totp, status, created_at, last_login_at
                FROM admin_user WHERE status <> 'disabled' ORDER BY id`),
-        optionalQuery('SELECT code, name, market, lot_size FROM instrument ORDER BY code'),
-        optionalQuery('SELECT user_id, account_id FROM trade_user_account WHERE status = \'active\''),
+        optionalTableQuery('SELECT code, name, market, lot_size FROM instrument ORDER BY code', 'instrument'),
+        optionalTableQuery('SELECT user_id, account_id FROM trade_user_account WHERE status = \'active\'', 'trade_user_account'),
       ]);
+      const codeRows = codeResult.rows;
+      const bindingRows = bindingResult.rows;
       const accounts = fundRows.map((row) => {
         const permissionValue = jsonValue(row.permissions_json, []);
         const permissions = (Array.isArray(permissionValue) ? permissionValue : []).map(String);
@@ -192,12 +208,12 @@ export async function createTradeMysqlRepository(config = loadMysqlConfig()): Pr
       const users = userRows.map((row): AuthUser => {
         const id = String(row.id);
         const allowed = explicitBindings.get(id);
-        // Existing admin-backend installations predate the optional mapping
-        // table. Keep their real accounts usable while deployments that add
-        // trade_user_account get strict per-user filtering automatically.
-        const userAccounts = allowed
-          ? accounts.filter((account) => allowed.has(account.acctId))
-          : accounts;
+        // Only installations where the mapping table is genuinely absent use
+        // the legacy all-account fallback. An existing table with no row for
+        // this user means no accounts are authorized (fail closed).
+        const userAccounts = bindingResult.missing
+          ? accounts
+          : accounts.filter((account) => allowed?.has(account.acctId) ?? false);
         return {
           username: id,
           userId: id,
