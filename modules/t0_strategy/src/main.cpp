@@ -2,13 +2,24 @@
 #include "lumin/t0_strategy/shared_transport.hpp"
 #include "lumin/config/env.hpp"
 
+#include <flux/log.hpp>
+#include <flux/macros.hpp>
+
 #include <csignal>
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <utility>
 
 namespace {
 lumin::t0::T0Process* g_process = nullptr;
+
+void init_logging()
+{
+    flux::Config config;
+    config.sinks = {flux::make_stdout_sink(stderr)};
+    flux::init(std::move(config));
+}
 
 void handle_signal(int) {
     if (g_process != nullptr) g_process->request_stop();
@@ -21,20 +32,24 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "--self-check") return 0;
+    init_logging();
     std::string config_file = "config/t0_strategy.toml";
     if (argc == 3 && std::strcmp(argv[1], "--config") == 0) config_file = argv[2];
     else if (argc != 1) {
-        std::cerr << "usage: lumin_t0_strategy_process --config FILE\n";
+        FLUX_ERROR(flux::get("t0-strategy"), "only --config FILE is accepted");
+        flux::shutdown();
         return 2;
     }
     std::string error;
     auto document = lumin::config::load_document(config_file, &error);
     if (!document) {
-        std::cerr << "invalid T0 config " << config_file << ": " << error << '\n';
+        FLUX_ERROR(flux::get("t0-strategy"), "invalid config {}: {}", config_file, error);
+        flux::shutdown();
         return 2;
     }
     if (lumin::config::string_value(*document, "mode", "shared") != "shared") {
-        std::cerr << "T0 strategy mode must be shared\n";
+        FLUX_ERROR(flux::get("t0-strategy"), "only shared mode is supported");
+        flux::shutdown();
         return 2;
     }
     lumin::t0::SharedTransport::Config transport_config;
@@ -48,12 +63,16 @@ int main(int argc, char** argv) {
     }
     auto transport = std::make_unique<lumin::t0::SharedTransport>(transport_config);
     if (transport->init(&error) != 0) {
-        std::cerr << "T0 shared transport init failed: " << error << '\n';
+        FLUX_ERROR(flux::get("t0-strategy"), "shared transport init failed: {}", error);
+        flux::shutdown();
         return 1;
     }
     lumin::t0::T0Process process(std::move(transport));
     g_process = &process;
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
-    return process.run();
+    const int result = process.run();
+    if (result != 0) FLUX_ERROR(flux::get("t0-strategy"), "process stopped with error {}", result);
+    flux::shutdown();
+    return result;
 }

@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
 project(lumin_t0_strategy LANGUAGES CXX)
 
+# flux-log uses C++20 facilities (std::format and std::source_location).
+# Keep the standalone T0 project on the same language level as the other
+# process targets so its executable can use the shared logger directly.
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 if(NOT TARGET lumin::comm)
     set(LUMIN_COMM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm
@@ -10,6 +17,12 @@ if(NOT TARGET lumin::tomlplusplus)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus
                      ${CMAKE_CURRENT_BINARY_DIR}/lumin_tomlplusplus)
 endif()
+
+set(FLUX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(FLUX_BUILD_BENCH OFF CACHE BOOL "" FORCE)
+set(FLUX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log
+                 ${CMAKE_CURRENT_BINARY_DIR}/lumin_flux_log)
 
 add_library(lumin_t0_strategy STATIC
     src/grid.cpp
@@ -34,8 +47,8 @@ target_compile_options(lumin_t0_strategy PRIVATE -Wall -Wextra -Wpedantic -Werro
 add_executable(lumin_t0_strategy_process
     src/main.cpp
 )
-target_compile_features(lumin_t0_strategy_process PRIVATE cxx_std_17)
-target_link_libraries(lumin_t0_strategy_process PRIVATE lumin::t0_strategy lumin::tomlplusplus)
+target_compile_features(lumin_t0_strategy_process PRIVATE cxx_std_20)
+target_link_libraries(lumin_t0_strategy_process PRIVATE lumin::t0_strategy lumin::tomlplusplus flux)
 target_compile_options(lumin_t0_strategy_process PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 option(LUMIN_T0_BUILD_TESTS "Build T0 strategy tests" ON)
