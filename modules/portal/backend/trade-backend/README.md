@@ -22,6 +22,9 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
   持仓、资金及母单事实仍由 trade-manager/query_gateway 提供。数据库模式不加载本地
   seed，也不会在网关未连接时静默回退到内存写入。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
+- T0 实例的 REST 查询在生产可用；创建和动作命令尚未有 trade-manager 的北向 RPC，
+  因此只允许内存离线模式写入。生产配置会明确返回 `50303`，不会把本地 Ledger
+  的假状态当成已下发到策略引擎。
 
 ## 运行
 

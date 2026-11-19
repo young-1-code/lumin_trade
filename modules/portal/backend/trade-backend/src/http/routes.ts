@@ -79,6 +79,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       throw new ApiError(50302, '交易写入服务未连接，已禁止使用本地内存回退', 503);
     }
   };
+  // trade-manager currently exposes ordinary/parent command RPCs only. T0
+  // control has no northbound command contract yet, so never report a local
+  // Ledger mutation as a successful production operation when a real manager
+  // is configured. The in-memory path remains available for offline UI tests.
+  const requireT0WritePath = () => {
+    if (deps.tradeManager) {
+      throw new ApiError(50303, 'T0 策略命令通道尚未接入，已禁止通过 BFF 本地写入', 503);
+    }
+    requireWritePath();
+  };
 
   app.setErrorHandler((error, _request, reply) => {
     sendError(reply, error);
@@ -397,7 +407,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const session = guard(request);
       const input = request.body as { acctId?: string };
       auth.requireAccount(session, input?.acctId);
-      requireWritePath();
+      requireT0WritePath();
       const scope = operationScope(request, session.userId, input.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
@@ -416,7 +426,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const { action } = request.body as { action: T0Action };
       const current = ledger.getInstance(instanceId);
       auth.requireAccount(session, current.instance.acctId);
-      requireWritePath();
+      requireT0WritePath();
       const scope = operationScope(request, session.userId, current.instance.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;

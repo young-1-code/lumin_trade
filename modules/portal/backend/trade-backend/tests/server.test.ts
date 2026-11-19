@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { WebSocket } from 'ws';
 import { buildApp } from '../src/main.js';
 import { AuthService } from '../src/auth/authService.js';
+import type { TradeManagerClient } from '../src/gateway/tradeManagerGrpc.js';
 
 const LOGIN = { username: 'trader01', password: 'lumin-trade', totp: '123456' };
 
@@ -73,6 +74,25 @@ describe('trade-backend REST', () => {
     expect(body.data.accounts.length).toBe(3);
     expect(body.data.codes.length).toBeGreaterThan(0);
     expect(body.data.orders.length).toBeGreaterThan(0);
+  });
+
+  test('rejects T0 writes when trade-manager is configured without a T0 command RPC', async () => {
+    const manager = {} as TradeManagerClient;
+    const managerApp = await buildApp({ liveQuotes: false, tradeManager: manager });
+    await managerApp.ready();
+    const token = await login(managerApp);
+    const response = await managerApp.inject({
+      method: 'POST',
+      url: '/api/v1/t0-instances',
+      headers: { ...auth(token), 'idempotency-key': 't0-manager-not-supported' },
+      payload: {
+        acctId: 'A1001', code: '600519', bizType: 'spot',
+        gridType: 'flat', totalQty: 100, priceLower: '16000000', priceUpper: '17000000',
+      },
+    });
+    expect(response.statusCode).toBe(503);
+    expect((response.json() as Envelope).code).toBe(50303);
+    await managerApp.close();
   });
 
   test('filters private data and write operations by the session account scope', async () => {
