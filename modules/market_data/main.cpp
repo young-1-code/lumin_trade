@@ -147,13 +147,18 @@ int main(int argc, char** argv)
     std::string config_path = "config/market_data.toml";
     if (argc == 3 && std::strcmp(argv[1], "--config") == 0) config_path = argv[2];
     else if (argc != 1) { usage(); return 2; }
+    // Initialise the shared logger before parsing the deployment config so
+    // configuration failures are emitted through the same sink as runtime
+    // diagnostics.  The --help/usage paths intentionally remain plain CLI
+    // output and return before this point.
+    init_logging();
     lumin::market_data::ReplayConfig config;
     std::string error;
     if (!load_config(config_path, config, error)) {
-        std::cerr << "invalid market-data config " << config_path << ": " << error << '\n';
+        FLUX_ERROR(flux::get("market-data"), "invalid config {}: {}", config_path, error);
+        flux::shutdown();
         return 2;
     }
-    init_logging();
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
     const int result = run(config);
