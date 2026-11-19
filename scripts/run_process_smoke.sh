@@ -150,7 +150,10 @@ if [[ "$BFF_ENABLED" == "1" ]]; then
   echo "[5/6] start trade-backend BFF"
   (
     cd "$BFF_DIR"
-    LUMIN_CONFIG_FILE="$CONFIG_DIR/trade_backend.toml" \
+    # Replace the wrapper shell so cleanup can signal the actual Fastify
+    # process. Without exec, killing this background subshell leaves node
+    # listening and the smoke script blocks while waiting for its child.
+    exec env LUMIN_CONFIG_FILE="$CONFIG_DIR/trade_backend.toml" \
       node --import tsx/esm src/main.ts
   ) >"$LOG_DIR/bff.log" 2>&1 &
   pids+=("$!")
