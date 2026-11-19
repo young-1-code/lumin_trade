@@ -1,5 +1,9 @@
 # gateway 双进程通道平面骨架（modules/gateway）Implementation Plan
 
+> 状态说明（2026-11-19）：本计划描述的通道平面与双进程接线已经落地。
+> 后续实现以 `modules/gateway/README.md` 和 `docs/specs/gateway/05-实现计划与验收.md`
+> 的当前边界为准；本文保留任务分解，避免把历史施工步骤误当成未实现能力。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 建成 `modules/gateway/{trade_gateway,query_gateway}` 双进程的**通道平面骨架**：通道创建/陈旧 shm 恢复/订阅重试、统一帧收发、心跳与 3s 静默、boot_id 变化重订阅、fanout 线级投影、RESYNC 标记、query_gateway 只读副本——《通信数据结构设计》§2.5 恢复协议与《交易系统设计框架》V1.3 双网关拓扑的可运行落点。
@@ -26,7 +30,8 @@
 2. **RESYNC 骨架口径**：trade_gateway 检测到引擎 boot_id 变化 → 在 `lumin.gw.reports` 发 `RESYNC_BEGIN` + `RESYNC_END(record_count=0)` 空对（src_id=网关，body=ResyncMark{boot_id=新引擎 boot}），并同发 fanout。全量补发是账本业务（后续计划），骨架只交付协议形态与两进程行为。
 3. **心跳计数**：心跳帧参与通道 seq 递增（§2.2「生产者每 1s 一帧」+ seq 通道内单调 → 心跳也是帧）；生产者 `now - last_frame_ts >= interval` 才补心跳（业务帧刷新 last_frame_ts）。
 4. **md 订阅骨架**：trade_gateway 订阅 `lumin.md.snapshot`（pop-lock 模式，锚 §2.4），骨架只计数 + 静默标记（M5 联动是业务）；本地标的位图过滤属业务，不做。
-5. **query_gateway 无生产者**：byte_channel 平面纯消费（src_id 3 保留不分配，锚 §2.2）；其 gRPC 出口属后续计划。
+5. **query_gateway 无生产者**：byte_channel 平面纯消费（src_id 3 保留不分配，锚 §2.2）；
+   其只读 ReportStream/GetFills gRPC 出口已在独立服务中实现。
 6. **陈旧 shm 探测**（锚 §2.5）：`create` 返回 `kAlreadyExists` → 以订阅者身份 attach，`probe_silence` 内收到任何帧 → 通道存活 → 拒绝启动（双实例保护）；无帧 → unlink 共享内存路径后重建。探测超时可注入（默认 3s）。
 7. **App 可测性**：`App::init(Config)` 后暴露 `reports_shm()/fanout_shm()` 原始指针、`attach_engine(void*)/attach_md(void*)` 注入口；Shared 模式按 topic 名订阅（main 用），Thread 模式靠指针接线（测试用）。Config 携带 `topic_suffix`（默认空，Shared 测试防串台用）。
 
@@ -250,7 +255,7 @@ git commit -m "feat: add query_gateway replica store and app"
 
 **Interfaces:**
 - Consumes: Task 4/5 的 App 类；`std::atomic<bool>` + `signal(SIGINT/SIGTERM)`
-- Produces: 可执行文件 `lumin-trade-gw` / `lumin-query-gw`（运维文档命名口径）；main 流程：`--help` 打印 topic/参数并退出 0；`--self-check`：`init(Shared, topic_suffix="--pid-<pid>")` + `step` ×N + 正常退出（add_test 冒烟）；默认模式：固定 topic（锚 §2.4，无后缀）+ 无限循环 `step(get_ns_monotonic())` + `sleep_for(1ms)`，SIGINT/SIGTERM → 优雅停（日志留痕退出）；启动序列注释对齐框架 §5.3（trade 在行情网关后、query 在 trade 后——main 内不实现跨进程等待，注释说明依赖 subscribe_retry）；日志用 `std::fprintf(stderr, ...)` 带 epoch 时间戳（骨架不引日志库）
+- Produces: 可执行文件 `lumin-trade-gw` / `lumin-query-gw`（运维文档命名口径）；main 流程：`--help` 打印 topic/参数并退出 0；`--self-check`：`init(Shared, topic_suffix="--pid-<pid>")` + `step` ×N + 正常退出（add_test 冒烟）；默认模式：固定 topic（锚 §2.4，无后缀）+ 无限循环 `step(get_ns_monotonic())` + `sleep_for(1ms)`，SIGINT/SIGTERM → 优雅停（日志留痕退出）；启动脚本默认顺序为 trade-manager→行情网关→策略引擎→trade_gateway→query_gateway，main 内不实现跨进程等待，依赖 subscribe_retry；日志用 `flux-log`（骨架历史版本曾使用 `fprintf`，现实现已统一）。
 - README.md：gateway 树定位（双进程拆分，指向框架 §1.2/锚 §1.1）、目录结构、构建命令（`cmake -S modules/gateway -B modules/gateway/build && ...`）、通道接线表（哪个进程建/订哪个 topic）、骨架边界（业务钩子清单 + 后续计划指向）
 
 - [ ] **Step 1: 实现 main ×2 + CMake 目标 + README**

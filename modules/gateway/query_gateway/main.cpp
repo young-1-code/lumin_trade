@@ -3,8 +3,9 @@
 // 未启动时由 subscribe_retry 阻塞等待;SIGINT/SIGTERM 在循环边界优雅停。
 // --self-check 自建 fanout 模拟生产者,跑几轮 step 作为冒烟用例。
 //
-// 启动顺序(框架 §5.3):行情网关 → trade_gateway → query_gateway。
-// 本进程可先于 trade 启动:重试订阅会等到 fanout 通道出现。
+// 默认脚本启动顺序为 trade-manager → 行情网关 → strategy-engine →
+// trade_gateway → query_gateway；本进程可先于 trade 启动，重试订阅会等到
+// fanout 通道出现。
 
 #include <unistd.h>
 #include <atomic>

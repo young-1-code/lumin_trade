@@ -4,8 +4,9 @@
 // 边界优雅退出。--self-check 用带 pid 后缀的 topic 起一对模拟生产者,
 // 跑几轮 step 即退出,作为构建树的冒烟用例。
 //
-// 启动顺序(框架 §5.3):行情网关 → trade_gateway → query_gateway。
-// main 不实现跨进程等待,依赖 subscribe_retry(锚 §2.5「重试直至出现」)。
+// 默认脚本启动顺序为 trade-manager → 行情网关 → strategy-engine →
+// trade_gateway → query_gateway；main 不实现跨进程等待，依赖 subscribe_retry
+// (锚 §2.5「重试直至出现」)，所以顺序可按部署器调整。
 
 #include <unistd.h>
 #include <atomic>

@@ -4,8 +4,10 @@
 拆成两个进程,共用一套 byte_channel 帧平面与 comm 契约。`trade_gateway`
 承担引擎事件处理、回报与线级投影;`query_gateway` 只读消费投影并重建
 查询副本。原单进程 `trade_gateway` 的业务内核保留在
-`trade_gateway/business/`(第一阶段领域模型/状态机/Redis 状态镜像/风控),通道
-桥接由后续任务接入。
+`trade_gateway/business/`(第一阶段领域模型/状态机/Redis 状态镜像/风控)，并由
+`trade_gw_app.h` 通过 byte_channel 接入子单、撤单、预占和母单事件。`trade_gateway`
+不提供业务 gRPC；写命令统一由 trade-manager 路由，查询侧 gRPC 只在
+`query_gateway` 提供。
 
 业务内核的 `RedisStateStore` 使用工程内 `lumin::redis::RedisCache`：订单、幂等
 索引、回报去重集合和序号编码为一个版本化快照，使用同步 `put_sync` 作为
@@ -95,9 +97,10 @@ ctest --test-dir modules/gateway/build --output-on-failure
 
 ## 进程与启动顺序
 
-框架 §5.3 的顺序是行情网关 (`lumin-market-data`) → trade_gateway → trade-manager → query_gateway。`main` 不做
-跨进程等待,由 `subscribe_retry` 的无限重试承担「生产者尚未出现」
-(锚 §2.5);因此 query_gateway 可以先于 trade_gateway 启动。收到
+根目录 `scripts/start_trading_core.sh` 的默认顺序是 trade-manager → 行情网关
+(`lumin-market-data`) → strategy-engine → trade_gateway → query_gateway。`main` 不做
+跨进程等待，由 `subscribe_retry` 的无限重试承担「生产者尚未出现」
+(锚 §2.5)；因此任何消费者也可以先于生产者启动。收到
 SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
 
 ## 当前 MVP 边界
@@ -108,7 +111,7 @@ SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
   和 stop/day-end 释放均回传 `ResvEvent`。生产环境仍需将记账替换为账户/券源服务，
   `0x0105–0x0107` 按线级投影到 fanout，并通过 ReportStream 回传母单状态/进度。
 - 引擎 boot 变化时向 reports/fanout 各发一对 `RESYNC_BEGIN/END`
-  (`record_count=0`);实体快照重放属业务桥接阶段。
+  (`record_count=0`)；当前骨架只发送标记，实体快照重放和断点补偿仍属于后续可靠性增强。
 - query_gateway 的副本完全由 RESYNC 标记驱动重建;成交镜像上限 1024 条,
   权威状态在 trade_gateway 的 Redis 主快照。
 - trade_gateway 已按 `config/env.toml` 接入 RedisStateStore；子单状态使用 `state`

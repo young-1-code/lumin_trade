@@ -10,7 +10,9 @@
                          状态机 → 账本 → 回报分发
 ```
 
-第一阶段不接入真实 LDP/CTP，不实现策略子单和母单预占，不承担生产交易职责。目标是先固定领域模型、状态迁移、事件顺序和恢复语义，为后续通信层、风控规则和真实柜台适配器提供稳定内核。
+第一阶段不接入真实 LDP/CTP，也不承担生产交易职责；策略子单、基础母单预占和回报
+桥接已通过 `byte_channel` 接入 MVP。当前目标是固定领域模型、状态迁移、事件顺序和
+恢复语义，为真实柜台适配器、完整风控和生产账本提供稳定内核。
 
 ## 与双进程架构的关系
 
@@ -18,7 +20,8 @@
 
 - 代码落点：业务内核 `modules/gateway/trade_gateway/business/`；通道平面（帧收发/心跳/恢复/RESYNC 投影）`modules/gateway/common/` 与 `modules/gateway/trade_gateway/`。
 - 通道平面实现计划：`docs/plans/2026-11-09-gateway-dual-process.md`。
-- 业务内核与通道的桥接（子单入站 → `GatewayCore` → 回报出站）属后续业务接入计划，不在第一阶段。
+- 业务内核与通道的桥接（子单/撤单入站 → `GatewayCore` → 回报/fanout 出站）已由
+  `trade_gateway/child_bridge.h` 接入；实体快照重放和真实柜台协议仍属后续阶段。
 
 文档：
 

@@ -85,7 +85,8 @@ set(LUMIN_CONFIG_BUILD_TESTS OFF)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus lumin_tomlplusplus)
 
 # trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Redis 状态镜像/基础风控。
-# 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。
+# 通道平面由上层 App 接线；业务桥接已经由 trade_gateway/child_bridge.h 接入，
+# 这里仍保持业务库可独立编译和测试。
 add_subdirectory(trade_gateway/business)
 
 # Optional query-side gRPC read endpoint. The source contract lives with the
