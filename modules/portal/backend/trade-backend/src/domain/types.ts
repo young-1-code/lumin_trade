@@ -337,7 +337,7 @@ export interface CreateParentRequest {
   /** 两融母单的具体委托方向；现货母单不传。 */
   marginType?: MarginType | null;
   targetQty: number;
-  benchmark: 'TWAP' | 'VWAP';
+  benchmark: 'TWAP' | 'POV' | 'VWAP' | 'SMART';
   startTime: string;
   endTime: string;
   priceLimit: string;

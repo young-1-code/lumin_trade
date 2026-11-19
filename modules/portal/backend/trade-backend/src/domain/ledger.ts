@@ -1001,7 +1001,7 @@ export class Ledger {
     if (input.side !== 'buy' && input.side !== 'sell') {
       throw new ApiError(10001, '母单方向无效');
     }
-    if (input.benchmark !== 'TWAP' && input.benchmark !== 'VWAP') {
+    if (input.benchmark !== 'TWAP' && input.benchmark !== 'POV' && input.benchmark !== 'VWAP' && input.benchmark !== 'SMART') {
       throw new ApiError(10001, '算法类型无效');
     }
     const startSeconds = clockSeconds(input.startTime);

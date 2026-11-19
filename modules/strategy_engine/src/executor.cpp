@@ -354,7 +354,7 @@ public:
     {
         if ((snapshot.version != StrategySnapshot::kLegacyVersion && snapshot.version != StrategySnapshot::kVersion) ||
             snapshot.config.parent_id != config_.parent_id ||
-            snapshot.config.algo != config_.algo || snapshot.next_client_order_seq == 0 ||
+            snapshot.config.algo != config_.algo || !is_valid_algo(snapshot.config.algo) || snapshot.next_client_order_seq == 0 ||
             snapshot.next_client_order_id == 0 || snapshot.filled_qty < 0 ||
             snapshot.filled_qty > snapshot.config.total_qty ||
             static_cast<uint8_t>(snapshot.status) > static_cast<uint8_t>(ParentStatus::Rejected)) return false;
@@ -659,11 +659,114 @@ private:
     bool has_volume_{false};
 };
 
+// VWAP MVP follows observed cumulative market volume.  Because the frozen
+// market wire message carries cumulative volume (rather than a full profile),
+// each volume bucket produces a participation-sized slice and a time-based
+// catch-up floor prevents a thin tape from starving the parent.
+class VwapExecutor final : public ExecutorBase {
+public:
+    explicit VwapExecutor(Config config) : ExecutorBase(std::move(config)) {}
+
+protected:
+    void snapshot_strategy_fields(StrategySnapshot& snapshot) const override
+    {
+        snapshot.pov_last_volume = last_volume_;
+        snapshot.pov_has_volume = has_volume_;
+    }
+
+    void restore_strategy_fields(const StrategySnapshot& snapshot) override
+    {
+        last_volume_ = snapshot.pov_last_volume;
+        has_volume_ = snapshot.pov_has_volume;
+    }
+
+    int64_t plan_slice(int64_t now_ns, int64_t remaining) override
+    {
+        const int64_t interval = std::max<int64_t>(1, config_.slice_interval_ns);
+        const int64_t end = config_.time_end_ns > now_ns ? config_.time_end_ns : safe_add(now_ns, interval);
+        const int64_t slices_left = std::max<int64_t>(1, (end - now_ns + interval - 1) / interval);
+        if (!has_volume_) {
+            last_volume_ = std::max<int64_t>(0, market().total_volume);
+            has_volume_ = true;
+            return 0;
+        }
+        const int64_t previous = last_volume_;
+        last_volume_ = std::max(last_volume_, market().total_volume);
+        const int64_t volume_delta = std::max<int64_t>(0, market().total_volume - previous);
+        const int64_t volume_target = volume_delta * static_cast<int64_t>(config_.participation_ppm) / kPpm;
+        const int64_t time_floor = std::max<int64_t>(1, (remaining + slices_left - 1) / slices_left);
+        return std::min(remaining, std::max(volume_target, time_floor));
+    }
+
+    uint8_t source() const override { return static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoVwap); }
+
+private:
+    int64_t last_volume_{0};
+    bool has_volume_{false};
+};
+
+// Smart execution is an adaptive policy over the same safe child-order
+// surface. It follows observed volume, increases urgency when behind its
+// time curve, and uses visible opposite-side depth as a bounded multiplier.
+class SmartExecutor final : public ExecutorBase {
+public:
+    explicit SmartExecutor(Config config) : ExecutorBase(std::move(config)) {}
+
+protected:
+    void snapshot_strategy_fields(StrategySnapshot& snapshot) const override
+    {
+        snapshot.pov_last_volume = last_volume_;
+        snapshot.pov_has_volume = has_volume_;
+    }
+
+    void restore_strategy_fields(const StrategySnapshot& snapshot) override
+    {
+        last_volume_ = snapshot.pov_last_volume;
+        has_volume_ = snapshot.pov_has_volume;
+    }
+
+    int64_t plan_slice(int64_t now_ns, int64_t remaining) override
+    {
+        const int64_t interval = std::max<int64_t>(1, config_.slice_interval_ns);
+        const int64_t end = config_.time_end_ns > now_ns ? config_.time_end_ns : safe_add(now_ns, interval);
+        const int64_t slices_left = std::max<int64_t>(1, (end - now_ns + interval - 1) / interval);
+        if (!has_volume_) {
+            last_volume_ = std::max<int64_t>(0, market().total_volume);
+            has_volume_ = true;
+            return 0;
+        }
+        const int64_t previous = last_volume_;
+        last_volume_ = std::max(last_volume_, market().total_volume);
+        const int64_t volume_delta = std::max<int64_t>(0, market().total_volume - previous);
+        const int64_t visible = config_.side == static_cast<uint8_t>(lumin::wire::Side::kBuy)
+                                    ? market().ask_depth
+                                    : market().bid_depth;
+        const int64_t same_side = config_.side == static_cast<uint8_t>(lumin::wire::Side::kBuy)
+                                      ? market().bid_depth
+                                      : market().ask_depth;
+        const int64_t imbalance = visible > 0 && same_side > 0
+                                      ? std::clamp<int64_t>(visible * kPpm / same_side, 500'000, 2'000'000)
+                                      : kPpm;
+        const int64_t volume_target = volume_delta * static_cast<int64_t>(config_.participation_ppm) * imbalance /
+                                      (kPpm * kPpm);
+        const int64_t urgency = std::max<int64_t>(1, (remaining + slices_left - 1) / slices_left);
+        return std::min(remaining, std::max(volume_target, urgency));
+    }
+
+    uint8_t source() const override { return static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoSmart); }
+
+private:
+    int64_t last_volume_{0};
+    bool has_volume_{false};
+};
+
 }  // namespace
 
 std::unique_ptr<IExecutor> make_executor(const Config& config)
 {
     if (config.algo == AlgoKind::Pov) return std::make_unique<PovExecutor>(config);
+    if (config.algo == AlgoKind::Vwap) return std::make_unique<VwapExecutor>(config);
+    if (config.algo == AlgoKind::Smart) return std::make_unique<SmartExecutor>(config);
     return std::make_unique<TwapExecutor>(config);
 }
 

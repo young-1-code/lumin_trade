@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <memory>
+#include <string>
 
 #include "comm/id_registry.h"
 
@@ -111,6 +112,16 @@ void test_parent_and_action()
     assert(parent_parts.date_days != 0);
     assert(parent_parts.seq != 0);
     assert((create_response.parent_id() >> 63) == 0);
+
+    for (const uint32_t algo : {3U, 4U}) {
+        auto adaptive = create;
+        adaptive.set_request_id("parent-adaptive-" + std::to_string(algo));
+        adaptive.set_idempotency_key("parent-adaptive-idem-" + std::to_string(algo));
+        adaptive.set_algo(algo);
+        lumin::trading::v1::TradeCommandAck adaptive_response;
+        assert(service.CreateParent(nullptr, &adaptive, &adaptive_response).ok());
+        assert(adaptive_response.parent_id() != 0);
+    }
 
     lumin::trading::v1::TradeParentActionReq action;
     action.set_request_id("action-1");

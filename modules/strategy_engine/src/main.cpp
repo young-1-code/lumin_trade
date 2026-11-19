@@ -150,7 +150,10 @@ private:
             ctrl.prod_id = prod;
             ctrl.entity = 1;
             ctrl.action = static_cast<uint8_t>(lumin::strategy::Action::Create);
-            ctrl.algo = algo == "pov" ? 2 : 1;
+            ctrl.algo = algo == "pov" ? static_cast<uint8_t>(lumin::strategy::AlgoKind::Pov)
+                                      : algo == "vwap" ? static_cast<uint8_t>(lumin::strategy::AlgoKind::Vwap)
+                                      : algo == "smart" ? static_cast<uint8_t>(lumin::strategy::AlgoKind::Smart)
+                                                         : static_cast<uint8_t>(lumin::strategy::AlgoKind::Twap);
             ctrl.side = side == "sell" ? static_cast<uint8_t>(lumin::wire::Side::kSell)
                                         : static_cast<uint8_t>(lumin::wire::Side::kBuy);
             ctrl.total_qty = qty;

@@ -162,7 +162,7 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
         request->symbol().empty() || request->symbol().size() >= 16 || request->target_qty() <= 0 ||
         request->price_limit_e4() < 0 || request->time_start_ns() <= 0 ||
         request->time_end_ns() <= request->time_start_ns() ||
-        !valid_side(request->side()) || (request->algo() != 1 && request->algo() != 2)) {
+        !valid_side(request->side()) || request->algo() < 1 || request->algo() > 4) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid parent order");
     }
     std::lock_guard<std::mutex> lock(mutex_);

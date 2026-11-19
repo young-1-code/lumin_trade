@@ -303,7 +303,8 @@ export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManag
     const startNs = clockNs(input.startTime);
     const endNs = clockNs(input.endTime);
     if (endNs <= startNs) throw new ApiError(10001, '母单结束时间必须晚于开始时间');
-    const algo = input.benchmark === 'VWAP' ? 2n : 1n;
+    const algo = input.benchmark === 'VWAP' ? 3n : input.benchmark === 'SMART' ? 4n :
+      input.benchmark === 'POV' ? 2n : 1n;
     const fields = decodeMessage(await this.unary(
       '/lumin.trading.v1.TradeCommandService/CreateParent',
       Buffer.concat([

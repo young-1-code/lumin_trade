@@ -7,7 +7,13 @@
 
 namespace lumin::strategy {
 
-enum class AlgoKind : uint8_t { Twap = 1, Pov = 2 };
+enum class AlgoKind : uint8_t { Twap = 1, Pov = 2, Vwap = 3, Smart = 4 };
+
+constexpr bool is_valid_algo(AlgoKind algo)
+{
+    return algo == AlgoKind::Twap || algo == AlgoKind::Pov || algo == AlgoKind::Vwap ||
+           algo == AlgoKind::Smart;
+}
 enum class ParentStatus : uint8_t { Pending = 0, Running = 1, Paused = 2, Finished = 3, Stopped = 4, Rejected = 5 };
 enum class Action : uint8_t { Create = 1, Start = 2, Pause = 3, Resume = 4, Stop = 5, Amend = 6 };
 

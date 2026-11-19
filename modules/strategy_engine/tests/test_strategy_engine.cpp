@@ -145,6 +145,57 @@ void test_pov_and_stop() {
     (void)client_id;
 }
 
+void test_vwap_and_smart_adapt_to_volume()
+{
+    auto transport = std::make_unique<Transport>();
+    auto* out = transport.get();
+    StrategyProcess process(std::move(transport));
+    assert(process.submit(Input{InputKind::EntityControl, control(54, AlgoKind::Vwap, Action::Create, 100), {}, {}}));
+    assert(process.submit(Input{InputKind::EntityControl, control(54, AlgoKind::Vwap, Action::Start), {}, {}}));
+    assert(process.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(54, 1)}));
+    assert(process.submit(Input{InputKind::Market, {}, market(1, 1000), {}}));
+    process.run_once(1);
+    // First market point establishes the volume profile and emits no child.
+    bool first_order = false;
+    for (const auto& item : out->outputs) first_order |= item.kind == OutputKind::ChildOrder;
+    assert(!first_order);
+    assert(process.submit(Input{InputKind::Market, {}, market(2, 2000), {}}));
+    process.run_once(10'000'001LL);
+    bool vwap_order = false;
+    for (const auto& item : out->outputs) {
+        if (item.kind == OutputKind::ChildOrder) {
+            vwap_order = true;
+            assert(item.child_order.source == static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoVwap));
+        }
+    }
+    assert(vwap_order);
+
+    auto smart_transport = std::make_unique<Transport>();
+    auto* smart_out = smart_transport.get();
+    StrategyProcess smart(std::move(smart_transport));
+    assert(smart.submit(Input{InputKind::EntityControl, control(55, AlgoKind::Smart, Action::Create, 100), {}, {}}));
+    assert(smart.submit(Input{InputKind::EntityControl, control(55, AlgoKind::Smart, Action::Start), {}, {}}));
+    assert(smart.submit(Input{InputKind::ReservationEvent, {}, {}, {}, reserved(55, 1)}));
+    auto thin = market(1, 1000);
+    thin.asks[0].qty = 2000;
+    thin.bids[0].qty = 100;
+    assert(smart.submit(Input{InputKind::Market, {}, thin, {}}));
+    smart.run_once(1);
+    thin = market(2, 2000);
+    thin.asks[0].qty = 2000;
+    thin.bids[0].qty = 100;
+    assert(smart.submit(Input{InputKind::Market, {}, thin, {}}));
+    smart.run_once(10'000'001LL);
+    bool smart_order = false;
+    for (const auto& item : smart_out->outputs) {
+        if (item.kind == OutputKind::ChildOrder) {
+            smart_order = true;
+            assert(item.child_order.source == static_cast<uint8_t>(lumin::wire::IntentSource::kAlgoSmart));
+        }
+    }
+    assert(smart_order);
+}
+
 void test_reservation_rejection_blocks_orders()
 {
     auto transport = std::make_unique<Transport>();
@@ -531,6 +582,7 @@ void test_strategy_process_restores_pov_volume_cursor()
 int main() {
     test_twap();
     test_pov_and_stop();
+    test_vwap_and_smart_adapt_to_volume();
     test_reservation_rejection_blocks_orders();
     test_terminal_window_releases_reservation();
     test_delayed_reservation_reply_is_released_after_stop();

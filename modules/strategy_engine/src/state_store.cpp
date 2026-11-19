@@ -126,7 +126,7 @@ bool decode_config(Reader& reader, Config& config)
         !reader.u32(config.max_orders_per_slice) || !reader.u32(config.jitter_ppm) ||
         !reader.u32(config.participation_ppm) || !reader.u32(config.depth_cap_ppm))
         return false;
-    if (algo != static_cast<uint8_t>(AlgoKind::Twap) && algo != static_cast<uint8_t>(AlgoKind::Pov)) return false;
+    if (!is_valid_algo(static_cast<AlgoKind>(algo))) return false;
     config.algo = static_cast<AlgoKind>(algo);
     return true;
 }
@@ -175,7 +175,7 @@ bool valid_snapshot_header(const StrategySnapshot& snapshot)
 {
     return (snapshot.version == StrategySnapshot::kLegacyVersion || snapshot.version == StrategySnapshot::kVersion) &&
            snapshot.config.parent_id != 0 &&
-           (snapshot.config.algo == AlgoKind::Twap || snapshot.config.algo == AlgoKind::Pov) &&
+           is_valid_algo(snapshot.config.algo) &&
            snapshot.next_client_order_seq != 0 && snapshot.next_client_order_id != 0 &&
            snapshot.filled_qty >= 0 &&
            snapshot.pov_last_volume >= 0;

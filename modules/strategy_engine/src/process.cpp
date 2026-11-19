@@ -160,7 +160,7 @@ bool StrategyProcess::handle_control(const lumin::wire::EntityCtrl& control)
             (config.side != static_cast<uint8_t>(lumin::wire::Side::kBuy) &&
              config.side != static_cast<uint8_t>(lumin::wire::Side::kSell)) ||
             config.time_end_ns <= config.time_start_ns ||
-            (config.algo != AlgoKind::Twap && config.algo != AlgoKind::Pov)) {
+            !is_valid_algo(config.algo)) {
             emit_ack(transport_.get(), control, false, kErrInvalidControl);
             return false;
         }

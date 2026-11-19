@@ -39,7 +39,7 @@ interface CreateFormValues {
   side: Side;
   marginType?: MarginType;
   targetQty: number;
-  benchmark: 'TWAP' | 'VWAP';
+  benchmark: 'TWAP' | 'POV' | 'VWAP' | 'SMART';
   startTime: string;
   endTime: string;
   priceLimit?: string;
@@ -194,7 +194,9 @@ function CreateParentForm({ onCreated }: { onCreated(): void }) {
           <Select
             options={[
               { value: 'TWAP', label: 'TWAP 时间加权' },
+              { value: 'POV', label: 'POV 参与率' },
               { value: 'VWAP', label: 'VWAP 成交量加权' },
+              { value: 'SMART', label: '智能执行' },
             ]}
           />
         </Form.Item>

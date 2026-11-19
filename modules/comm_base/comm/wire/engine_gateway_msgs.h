@@ -45,6 +45,8 @@ enum class IntentSource : uint8_t {
     kManual = 5,
     kAlgoTwap = 6,
     kAlgoPov = 7,
+    kAlgoVwap = 8,
+    kAlgoSmart = 9,
     // 策略文档§3.4 对齐
 };
 
@@ -239,7 +241,7 @@ struct EntityCtrl {      // 200B (0x0204)
     uint8_t action;  // 1 create 2 start 3 pause 4 resume 5 stop 6 amend(T0 仅 2/3/4/5)
     uint8_t biz;
     uint8_t side;
-    uint8_t algo;  // 算法枚举(二期 TWAP/POV; T0=0)
+    uint8_t algo;  // 算法枚举(TWAP/POV/VWAP/SMART; T0=0)
     uint8_t reserved[3];
     int64_t total_qty;  // 母单总量(T0=0)
     int64_t price_lo;   // 价格约束带(T0=0)
