@@ -95,7 +95,7 @@ bool encode_event(const Event& event, std::string& encoded) {
         case EventType::Availability: output << "A|" << event.availability.t0_instance_id << '|' << event.availability.available_trade_qty << '|' << event.availability.snapshot_seq << '|' << event.availability.effective_ts_ns << '|' << event.availability.trading_day; break;
         case EventType::Market: output << "M|" << hex_encode(event.market.symbol.data(), event.market.symbol.size()) << '|' << event.market.md_seq << '|' << event.market.ts_ns << '|' << event.market.recv_ts_ns << '|' << event.market.last_e4; break;
         case EventType::Signal: output << "S|" << hex_encode(event.signal.symbol.data(), event.signal.symbol.size()) << '|' << event.signal.ts_ns << '|' << event.signal.direction << '|' << event.signal.confidence_ppm << '|' << std::bit_cast<uint32_t>(event.signal.score) << '|' << hex_encode(event.signal.model_version.data(), event.signal.model_version.size()) << '|' << hex_encode(event.signal.signal_id.data(), event.signal.signal_id.size()); break;
-        case EventType::Timer: output << "T|"; break;
+        case EventType::Timer: output << "T"; break;
         default: return false;
     }
     encoded = output.str();
@@ -127,7 +127,7 @@ bool decode_event(std::string_view encoded, Event& event) {
         if (!hex_decode(fields[2], symbol.data(), symbol.size()) || !parse_integer(fields[3], event.signal.ts_ns) || !parse_integer(fields[4], event.signal.direction) || !parse_integer(fields[5], event.signal.confidence_ppm) || !parse_integer(fields[6], score) || !hex_decode(fields[7], model.data(), model.size()) || !hex_decode(fields[8], event.signal.signal_id.data(), event.signal.signal_id.size())) return false;
         event.type = EventType::Signal; event.signal.symbol = std::move(symbol); event.signal.model_version = std::move(model); event.signal.score = std::bit_cast<float>(score); return true;
     }
-    return fields[1] == "T" && fields.size() == 2;
+    return fields[1] == "T" && (fields.size() == 2 || (fields.size() == 3 && fields[2].empty()));
 }
 
 void IntentSender::enqueue(const Intent& intent, const Config& config) {
