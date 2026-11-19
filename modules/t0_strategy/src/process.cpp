@@ -75,7 +75,7 @@ bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t n
         config.band_levels = static_cast<uint32_t>(std::max<int64_t>(1, param(control, 2005, 3)));
         config.confidence_lo_ppm = static_cast<uint32_t>(std::clamp<int64_t>(param(control, 2006, 600'000), 0, 1'000'000));
         config.confidence_hi_ppm = static_cast<uint32_t>(std::clamp<int64_t>(param(control, 2007, 750'000), 0, 1'000'000));
-        config.trading_day = param(control, 2008, 0);
+        config.trading_day = param(control, 2008, now_ns > 0 ? now_ns / 86'400'000'000'000LL : 0);
         if (config.symbol.empty() || config.acct_id == 0 || config.trading_day <= 0 ||
             config.anchor_e4 <= 0 || config.qty_per_level <= 0 || config.max_deviation_qty <= 0 ||
             config.confidence_hi_ppm < config.confidence_lo_ppm || runtime_.find(config.t0_instance_id) != nullptr) {
