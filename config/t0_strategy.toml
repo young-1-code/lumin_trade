@@ -1,5 +1,12 @@
 mode = "shared"
 topic_suffix = ""
+# The local WAL is the default durable recovery source. Production can enable
+# redis_state after building with -DLUMIN_T0_WITH_HIREDIS=ON.
+wal_path = "data/t0/t0_strategy.wal"
+recover = true
+redis_state = false
+redis_key = "wal"
+env_file = "config/env.toml"
 
 [timing]
 heartbeat_ms = 1000

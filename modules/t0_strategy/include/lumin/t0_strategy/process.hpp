@@ -3,6 +3,8 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <functional>
+#include <string>
 #include <vector>
 
 #include "lumin/t0_strategy/runtime.hpp"
@@ -34,6 +36,9 @@ public:
     // 运行一个事件循环迭代；生产入口负责连接 byte_channel、配置和信号处理。
     size_t run_once(int64_t now_ns);
     int run();
+    bool configure_wal(std::string path, bool recover, std::string* error = nullptr);
+    bool configure_redis(RedisJournal* journal, bool recover, std::string* error = nullptr);
+    bool persistence_failed() const { return persistence_failed_; }
     void set_transport(std::unique_ptr<IProcessTransport> transport) { transport_ = std::move(transport); }
     size_t pending_events() const { return runtime_.pump().size(); }
     size_t published_orders() const { return published_orders_; }
@@ -41,10 +46,17 @@ public:
 private:
     bool handle_control(const lumin::wire::EntityCtrl& control, int64_t now_ns);
     bool publish_cancels(const std::vector<lumin::wire::ChildCancelMsg>& cancels);
+    bool recover_from(const std::function<bool(const std::function<void(uint64_t, const std::string&, int64_t)>&)>& replay,
+                      std::string* error);
+    bool append_event(const Event& event);
     T0Runtime runtime_;
     std::unique_ptr<IProcessTransport> transport_;
     std::atomic<bool> stopping_{false};
     size_t published_orders_{0};
+    std::unique_ptr<Journal> wal_;
+    RedisJournal* redis_journal_{nullptr};
+    bool replaying_{false};
+    bool persistence_failed_{false};
 };
 
 }  // namespace lumin::t0

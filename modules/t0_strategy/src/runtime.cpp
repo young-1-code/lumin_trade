@@ -1,10 +1,125 @@
 #include "lumin/t0_strategy/runtime.hpp"
 
+#include <bit>
+#include <cstring>
+#include <filesystem>
 #include <sstream>
+#include <type_traits>
 
 #include "lumin/t0_strategy/wire_adapter.hpp"
 
 namespace lumin::t0 {
+
+namespace {
+std::string hex_encode(const void* data, size_t size) {
+    static constexpr char digits[] = "0123456789abcdef";
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    std::string output;
+    output.reserve(size * 2);
+    for (size_t i = 0; i < size; ++i) {
+        output.push_back(digits[bytes[i] >> 4]);
+        output.push_back(digits[bytes[i] & 0x0f]);
+    }
+    return output;
+}
+int hex_value(char value) {
+    if (value >= '0' && value <= '9') return value - '0';
+    if (value >= 'a' && value <= 'f') return value - 'a' + 10;
+    if (value >= 'A' && value <= 'F') return value - 'A' + 10;
+    return -1;
+}
+bool hex_decode(std::string_view encoded, void* output, size_t size) {
+    if (encoded.size() != size * 2) return false;
+    auto* bytes = static_cast<unsigned char*>(output);
+    for (size_t i = 0; i < size; ++i) {
+        const int high = hex_value(encoded[i * 2]);
+        const int low = hex_value(encoded[i * 2 + 1]);
+        if (high < 0 || low < 0) return false;
+        bytes[i] = static_cast<unsigned char>((high << 4) | low);
+    }
+    return true;
+}
+template <typename T>
+bool parse_integer(std::string_view value, T& output) {
+    try {
+        size_t used = 0;
+        const std::string text(value);
+        if constexpr (std::is_signed_v<T>) output = static_cast<T>(std::stoll(text, &used));
+        else output = static_cast<T>(std::stoull(text, &used));
+        return used == text.size();
+    } catch (...) { return false; }
+}
+std::vector<std::string> split(std::string_view value, char separator) {
+    std::vector<std::string> result;
+    size_t start = 0;
+    while (start <= value.size()) {
+        const size_t end = value.find(separator, start);
+        result.emplace_back(value.substr(start, end == std::string_view::npos ? value.size() - start : end - start));
+        if (end == std::string_view::npos) break;
+        start = end + 1;
+    }
+    return result;
+}
+bool replay_text(std::string_view text, const std::function<void(uint64_t, const std::string&, int64_t)>& handler) {
+    size_t start = 0;
+    while (start < text.size()) {
+        const size_t end = text.find('\n', start);
+        if (end == std::string_view::npos) break;  // torn final WAL record
+        const std::string line(text.substr(start, end - start));
+        start = end + 1;
+        if (line.empty()) continue;
+        std::istringstream stream(line);
+        uint64_t id = 0; int64_t ts = 0; std::string event;
+        if (!(stream >> id >> ts >> event)) return false;
+        handler(id, event, ts);
+    }
+    return true;
+}
+}  // namespace
+
+bool encode_event(const Event& event, std::string& encoded) {
+    std::ostringstream output;
+    output << "v1|";
+    switch (event.type) {
+        case EventType::ExecutionReport: output << "R|" << hex_encode(&event.report, sizeof(event.report)); break;
+        case EventType::ReservationEvent: output << "V|" << hex_encode(&event.reservation, sizeof(event.reservation)); break;
+        case EventType::EntityControl: output << "C|" << hex_encode(&event.control, sizeof(event.control)); break;
+        case EventType::Availability: output << "A|" << event.availability.t0_instance_id << '|' << event.availability.available_trade_qty << '|' << event.availability.snapshot_seq << '|' << event.availability.effective_ts_ns << '|' << event.availability.trading_day; break;
+        case EventType::Market: output << "M|" << hex_encode(event.market.symbol.data(), event.market.symbol.size()) << '|' << event.market.md_seq << '|' << event.market.ts_ns << '|' << event.market.recv_ts_ns << '|' << event.market.last_e4; break;
+        case EventType::Signal: output << "S|" << hex_encode(event.signal.symbol.data(), event.signal.symbol.size()) << '|' << event.signal.ts_ns << '|' << event.signal.direction << '|' << event.signal.confidence_ppm << '|' << std::bit_cast<uint32_t>(event.signal.score) << '|' << hex_encode(event.signal.model_version.data(), event.signal.model_version.size()) << '|' << hex_encode(event.signal.signal_id.data(), event.signal.signal_id.size()); break;
+        case EventType::Timer: output << "T|"; break;
+    }
+    encoded = output.str();
+    return true;
+}
+
+bool decode_event(std::string_view encoded, Event& event) {
+    const auto fields = split(encoded, '|');
+    if (fields.size() < 2 || fields[0] != "v1") return false;
+    event = Event{};
+    if (fields[1] == "R" || fields[1] == "V" || fields[1] == "C") {
+        if (fields.size() != 3) return false;
+        if (fields[1] == "R") { event.type = EventType::ExecutionReport; if (!hex_decode(fields[2], &event.report, sizeof(event.report))) return false; event.t0_instance_id = event.report.parent_id; }
+        else if (fields[1] == "V") { event.type = EventType::ReservationEvent; if (!hex_decode(fields[2], &event.reservation, sizeof(event.reservation))) return false; event.t0_instance_id = event.reservation.parent_id; }
+        else { event.type = EventType::EntityControl; if (!hex_decode(fields[2], &event.control, sizeof(event.control))) return false; event.t0_instance_id = event.control.entity_id; }
+        return event.t0_instance_id != 0;
+    }
+    if (fields[1] == "A" && fields.size() == 7) {
+        if (!parse_integer(fields[2], event.availability.t0_instance_id) || !parse_integer(fields[3], event.availability.available_trade_qty) || !parse_integer(fields[4], event.availability.snapshot_seq) || !parse_integer(fields[5], event.availability.effective_ts_ns) || !parse_integer(fields[6], event.availability.trading_day)) return false;
+        event.type = EventType::Availability; event.t0_instance_id = event.availability.t0_instance_id; return true;
+    }
+    if (fields[1] == "M" && fields.size() == 7) {
+        std::string symbol(fields[2].size() / 2, '\0');
+        if (!hex_decode(fields[2], symbol.data(), symbol.size()) || !parse_integer(fields[3], event.market.md_seq) || !parse_integer(fields[4], event.market.ts_ns) || !parse_integer(fields[5], event.market.recv_ts_ns) || !parse_integer(fields[6], event.market.last_e4)) return false;
+        event.type = EventType::Market; event.market.symbol = std::move(symbol); event.now_ns = event.market.recv_ts_ns; return true;
+    }
+    if (fields[1] == "S" && fields.size() == 9) {
+        std::string symbol(fields[2].size() / 2, '\0'); std::string model(fields[7].size() / 2, '\0'); uint32_t score = 0;
+        if (!hex_decode(fields[2], symbol.data(), symbol.size()) || !parse_integer(fields[3], event.signal.ts_ns) || !parse_integer(fields[4], event.signal.direction) || !parse_integer(fields[5], event.signal.confidence_ppm) || !parse_integer(fields[6], score) || !hex_decode(fields[7], model.data(), model.size()) || !hex_decode(fields[8], event.signal.signal_id.data(), event.signal.signal_id.size())) return false;
+        event.type = EventType::Signal; event.signal.symbol = std::move(symbol); event.signal.model_version = std::move(model); event.signal.score = std::bit_cast<float>(score); return true;
+    }
+    return fields[1] == "T" && fields.size() == 2;
+}
 
 void IntentSender::enqueue(const Intent& intent, const Config& config) {
     orders_.push_back(encode_child_order(intent, config));
@@ -97,6 +212,12 @@ size_t T0Runtime::decide_all(int64_t now_ns) {
 std::vector<lumin::wire::ChildOrderMsg> T0Runtime::drain_orders() { return sender_.drain_orders(); }
 
 bool Journal::append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns) {
+    const std::filesystem::path path(path_);
+    if (path.has_parent_path()) {
+        std::error_code error;
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (error) return false;
+    }
     std::ofstream output(path_, std::ios::app);
     if (!output) return false;
     output << t0_instance_id << '\t' << ts_ns << '\t' << event << '\n';
@@ -106,9 +227,10 @@ bool Journal::append(uint64_t t0_instance_id, const std::string& event, int64_t 
 
 bool Journal::replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const {
     std::ifstream input(path_);
-    if (!input) return false;
+    if (!input) return true;
     std::string line;
     while (std::getline(input, line)) {
+        if (input.eof()) break;  // ignore a partially written final line
         std::istringstream stream(line);
         uint64_t id = 0;
         int64_t ts = 0;
@@ -117,6 +239,21 @@ bool Journal::replay(const std::function<void(uint64_t, const std::string&, int6
         handler(id, event, ts);
     }
     return true;
+}
+
+bool RedisJournal::append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns) {
+    std::string current;
+    if (!cache_.get(key_, current) && !current.empty()) return false;
+    std::ostringstream line;
+    line << t0_instance_id << '\t' << ts_ns << '\t' << event << '\n';
+    current += line.str();
+    return cache_.put_sync(key_, current);
+}
+
+bool RedisJournal::replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const {
+    std::string current;
+    if (!cache_.get(key_, current)) return true;
+    return replay_text(current, handler);
 }
 
 }  // namespace lumin::t0

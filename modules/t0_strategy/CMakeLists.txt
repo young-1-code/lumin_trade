@@ -17,6 +17,17 @@ if(NOT TARGET lumin::tomlplusplus)
     add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus
                      ${CMAKE_CURRENT_BINARY_DIR}/lumin_tomlplusplus)
 endif()
+option(LUMIN_T0_WITH_HIREDIS "Enable Redis-backed T0 WAL mirror" OFF)
+if(NOT TARGET lumin::redis_cache)
+    if(LUMIN_T0_WITH_HIREDIS)
+        set(LUMIN_REDIS_CACHE_WITH_HIREDIS ON CACHE BOOL "" FORCE)
+    endif()
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/redis_cache
+                     ${CMAKE_CURRENT_BINARY_DIR}/lumin_redis_cache)
+endif()
+if(LUMIN_T0_WITH_HIREDIS AND LUMIN_REDIS_CACHE_WITH_HIREDIS)
+    add_compile_definitions(LUMIN_T0_HAS_REDIS=1)
+endif()
 
 set(FLUX_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(FLUX_BUILD_BENCH OFF CACHE BOOL "" FORCE)
@@ -34,7 +45,7 @@ add_library(lumin_t0_strategy STATIC
     src/wire_adapter.cpp
 )
 add_library(lumin::t0_strategy ALIAS lumin_t0_strategy)
-target_compile_features(lumin_t0_strategy PUBLIC cxx_std_17)
+target_compile_features(lumin_t0_strategy PUBLIC cxx_std_20)
 target_include_directories(lumin_t0_strategy
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
@@ -42,6 +53,7 @@ target_include_directories(lumin_t0_strategy
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
 )
 target_link_libraries(lumin_t0_strategy PUBLIC lumin::comm)
+target_link_libraries(lumin_t0_strategy PUBLIC lumin::redis_cache)
 target_compile_options(lumin_t0_strategy PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(lumin_t0_strategy_process

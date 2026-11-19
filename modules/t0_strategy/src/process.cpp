@@ -7,11 +7,62 @@
 
 namespace lumin::t0 {
 
+bool T0Process::append_event(const Event& event) {
+    if (replaying_) return true;
+    if (!wal_ && redis_journal_ == nullptr) return true;
+    std::string encoded;
+    if (!encode_event(event, encoded)) return false;
+    if (wal_ && !wal_->append(event.t0_instance_id, encoded, event.now_ns)) return false;
+    if (redis_journal_ && !redis_journal_->append(event.t0_instance_id, encoded, event.now_ns)) return false;
+    return true;
+}
+
+bool T0Process::recover_from(
+    const std::function<bool(const std::function<void(uint64_t, const std::string&, int64_t)>&)>& replay,
+    std::string* error) {
+    if (!replay) return true;
+    replaying_ = true;
+    bool decode_ok = true;
+    bool ok = replay([this, &decode_ok](uint64_t, const std::string& encoded, int64_t ts_ns) {
+        Event event;
+        if (!decode_event(encoded, event)) { decode_ok = false; return; }
+        event.now_ns = ts_ns;
+        if (event.type == EventType::EntityControl) {
+            (void)handle_control(event.control, event.now_ns);
+        } else if (runtime_.submit(event)) {
+            (void)runtime_.dispatch_all();
+        }
+    });
+    replaying_ = false;
+    ok = ok && decode_ok;
+    if (!ok && error) *error = "T0 WAL/Redis replay failed: malformed or unreadable record";
+    return ok;
+}
+
+bool T0Process::configure_wal(std::string path, bool recover, std::string* error) {
+    if (path.empty()) return true;
+    wal_ = std::make_unique<Journal>(std::move(path));
+    if (!recover) return true;
+    return recover_from([this](const auto& handler) { return wal_->replay(handler); }, error);
+}
+
+bool T0Process::configure_redis(RedisJournal* journal, bool recover, std::string* error) {
+    redis_journal_ = journal;
+    if (!recover || redis_journal_ == nullptr) return true;
+    return recover_from([this](const auto& handler) { return redis_journal_->replay(handler); }, error);
+}
+
 size_t T0Process::run_once(int64_t now_ns) {
     if (transport_) {
         Event event;
         size_t polled = 0;
         while (polled < 1024 && transport_->poll(event)) {
+            if (event.now_ns == 0) event.now_ns = now_ns;
+            if (!append_event(event)) {
+                persistence_failed_ = true;
+                stopping_.store(true);
+                break;
+            }
             if (event.type == EventType::EntityControl) {
                 if (!handle_control(event.control, now_ns)) {
                     // A rejected control is reported by handle_control. Keep
@@ -43,7 +94,7 @@ int64_t param(const lumin::wire::EntityCtrl& control, uint16_t key, int64_t fall
 }
 
 bool T0Process::publish_cancels(const std::vector<lumin::wire::ChildCancelMsg>& cancels) {
-    if (!transport_) return true;
+    if (!transport_ || replaying_) return true;
     for (const auto& cancel : cancels) if (!transport_->publish_cancel(cancel)) return false;
     return true;
 }
@@ -51,7 +102,7 @@ bool T0Process::publish_cancels(const std::vector<lumin::wire::ChildCancelMsg>& 
 bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t now_ns) {
     const bool valid_entity = control.entity == 2 && control.entity_id != 0;
     auto ack = [&](bool accepted, uint32_t error) {
-        if (!transport_) return;
+        if (!transport_ || replaying_) return;
         lumin::wire::CtrlAck response{};
         response.ctrl_id = control.ctrl_id;
         response.entity_id = control.entity_id;
@@ -94,7 +145,7 @@ bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t n
             // request_id is stable for the control frame.
             if (!instance->start(now_ns, control.price_lo > 0 ? control.price_lo : instance->config().anchor_e4)) {
                 const auto request = instance->make_reserve_request(control.ctrl_id, now_ns);
-                if (transport_ && transport_->publish_reservation(request)) {
+                if (replaying_ || (transport_ && transport_->publish_reservation(request))) {
                     instance->set_reservation_result(control.ctrl_id, true);
                     accepted = instance->start(now_ns, request.price_ref);
                 }
@@ -110,7 +161,7 @@ bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t n
             accepted = instance->stop();
             if (accepted) {
                 accepted = publish_cancels(instance->cancel_orders(3));
-                if (accepted && transport_) {
+                if (accepted && transport_ && !replaying_) {
                     auto release = instance->make_reserve_request(control.ctrl_id, now_ns);
                     release.op = 2;
                     release.reason = 2;
@@ -131,7 +182,7 @@ int T0Process::run() {
         run_once(now_ns);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return 0;
+    return persistence_failed_ ? 1 : 0;
 }
 
 }  // namespace lumin::t0

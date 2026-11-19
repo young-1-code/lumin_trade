@@ -6,10 +6,12 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
 #include "lumin/t0_strategy/t0_instance.hpp"
+#include "lumin/redis/redis_cache.hpp"
 
 namespace lumin::t0 {
 
@@ -34,6 +36,12 @@ struct Event {
     lumin::wire::ResvEvent reservation{};
     lumin::wire::EntityCtrl control{};
 };
+
+// Durable event encoding shared by the local WAL and the optional Redis mirror.
+// The payload is hex encoded so each Journal record remains one newline-delimited
+// token and a torn final write can be detected without parsing arbitrary text.
+bool encode_event(const Event& event, std::string& encoded);
+bool decode_event(std::string_view encoded, Event& event);
 
 class IntentSender final {
 public:
@@ -79,9 +87,24 @@ public:
     explicit Journal(std::string path) : path_(std::move(path)) {}
     bool append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns);
     bool replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const;
+    const std::string& path() const { return path_; }
 
 private:
     std::string path_;
+};
+
+// Redis mirrors the complete WAL as one value. This keeps the recovery path
+// deterministic while relying only on the common RedisCache abstraction.
+class RedisJournal final {
+public:
+    RedisJournal(lumin::redis::RedisCache& cache, std::string key)
+        : cache_(cache), key_(std::move(key)) {}
+    bool append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns);
+    bool replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const;
+
+private:
+    lumin::redis::RedisCache& cache_;
+    std::string key_;
 };
 
 }  // namespace lumin::t0

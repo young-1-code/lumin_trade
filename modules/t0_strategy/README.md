@@ -19,7 +19,7 @@ ctest --test-dir /tmp/lumin_t0_build --output-on-failure
 - `grid` 需要 E1/E2/E3；`flat` 和 `protect` 不受 E3 约束。
 - `DORMANT`、`CLOSE_ONLY`、`SAFE` 禁止新增 `grid`；行情心跳连续 3 秒超时进入 `SAFE`。
 
-当前模块提供 `T0Instance`、`GridBook`、`IntentGuard`、网关消息转换、预占请求生成和子单撤销请求生成，并提供进程内 `EventPump`、`T0Runtime`、`IntentSender` 和轻量 `Journal`。Shared byte_channel 已接入进程入口；生产级 Redis/WAL 恢复和完整 RESYNC 传输语义仍待实现。
+当前模块提供 `T0Instance`、`GridBook`、`IntentGuard`、网关消息转换、预占请求生成和子单撤销请求生成，并提供进程内 `EventPump`、`T0Runtime`、`IntentSender`。Shared byte_channel 已接入进程入口；进程可将事件追加到本地 WAL（`wal_path`）并在启动时恢复实体、状态和回报去重现场。构建时启用 `-DLUMIN_T0_WITH_HIREDIS=ON` 后，可用 `redis_state=true` 把完整 WAL 镜像到 Redis；Redis 探活或恢复失败时进程拒绝启动，避免以空状态接管现场。
 
 T0 作为独立进程运行：`lumin_t0_strategy_process` 是进程入口，策略核心库不嵌入交易网关。Shared 传输已接入固定通道：trade-manager 通过 `lumin.tm.t0.cmd` 下发 `TradeEntityCommand`，T0 通过 `lumin.t0.evt` 发布子单、撤单、预占请求和控制回执；行情/信号从 `lumin.md.snapshot` / `lumin.md.signal` 订阅，网关回报从 `lumin.gw.reports` 订阅。单次循环最多接收 1024 个事件，避免通道洪峰阻塞策略决策。
 
@@ -35,4 +35,4 @@ Event → EventPump → T0Runtime → T0Instance
                     ChildOrderMsg（统一协议）
 ```
 
-`Journal` 当前使用顺序文本记录验证事件顺序和回放接口，生产环境应替换为项目统一日志组件并增加 checksum、durable 和尾部截断恢复。
+WAL 记录使用版本化、十六进制编码的单行事件格式，包含控制、行情、信号、可用额度、回报和预占事件；解析失败会拒绝恢复。Redis 镜像使用单个 key 的完整 WAL 值，单次同步 SET 作为提交边界。WAL 仍是 MVP 的事件日志，后续可增加 checkpoint 压缩、TTL/归档和完整 RESYNC 实体重放。

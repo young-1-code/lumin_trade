@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cstring>
 #include <cstdio>
+#include <fstream>
 #include <memory>
 
 using lumin::t0::Config;
@@ -210,6 +211,34 @@ int main() {
     assert(replayed);
     std::remove(journal_path);
 
+    Event persisted_event;
+    persisted_event.t0_instance_id = config().t0_instance_id;
+    persisted_event.type = lumin::t0::EventType::ExecutionReport;
+    persisted_event.now_ns = 42;
+    persisted_event.report.parent_id = config().t0_instance_id;
+    persisted_event.report.client_order_id = 77;
+    persisted_event.report.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    persisted_event.report.filled_qty = 100;
+    std::string encoded_event;
+    assert(lumin::t0::encode_event(persisted_event, encoded_event));
+    Event decoded_event;
+    assert(lumin::t0::decode_event(encoded_event, decoded_event));
+    assert(decoded_event.type == lumin::t0::EventType::ExecutionReport);
+    assert(decoded_event.report.parent_id == persisted_event.report.parent_id);
+    assert(decoded_event.report.client_order_id == persisted_event.report.client_order_id);
+    assert(decoded_event.report.filled_qty == persisted_event.report.filled_qty);
+    const char* corrupt_path = "/tmp/lumin_t0_strategy_corrupt.wal";
+    {
+        std::ofstream corrupt(corrupt_path);
+        corrupt << "1\t42\t" << encoded_event << "\n";
+        corrupt << "torn-record";
+    }
+    Journal corrupt_journal(corrupt_path);
+    size_t recovered_records = 0;
+    assert(corrupt_journal.replay([&](uint64_t, const std::string&, int64_t) { ++recovered_records; }));
+    assert(recovered_records == 1);
+    std::remove(corrupt_path);
+
     auto transport = std::make_unique<FakeTransport>();
     Event process_signal;
     process_signal.t0_instance_id = config().t0_instance_id;
@@ -232,6 +261,40 @@ int main() {
     assert(process.run_once(2) == 2);
     assert(transport_ptr->orders.size() == 1);
     assert(process.published_orders() == 1);
+
+    const char* process_wal = "/tmp/lumin_t0_process_recovery.wal";
+    std::remove(process_wal);
+    auto control_transport = std::make_unique<FakeTransport>();
+    Event create_event;
+    create_event.t0_instance_id = config().t0_instance_id;
+    create_event.type = lumin::t0::EventType::EntityControl;
+    create_event.now_ns = 1;
+    create_event.control.ctrl_id = 100;
+    create_event.control.entity_id = config().t0_instance_id;
+    create_event.control.entity = 2;
+    create_event.control.action = 1;
+    create_event.control.acct_id = 1;
+    create_event.control.prod_id = 1;
+    std::strncpy(create_event.control.symbol, "000001", sizeof(create_event.control.symbol));
+    create_event.control.price_lo = 100'000;
+    create_event.control.total_qty = 300;
+    create_event.control.params[0] = {2001, 4, 0, 10'000};
+    create_event.control.params[1] = {2002, 2, 0, 10'000};
+    create_event.control.params[2] = {2003, 4, 0, 100};
+    create_event.control.params[3] = {2004, 4, 0, 300};
+    create_event.control.params[4] = {2005, 1, 0, 3};
+    create_event.control.params[5] = {2008, 1, 0, 20'000};
+    control_transport->events.push_back(create_event);
+    T0Process persistent_process(std::move(control_transport));
+    assert(persistent_process.configure_wal(process_wal, false));
+    assert(persistent_process.run_once(1) == 0);
+    assert(persistent_process.runtime().find(config().t0_instance_id) != nullptr);
+    T0Process recovered_process;
+    std::string recovery_error;
+    assert(recovered_process.configure_wal(process_wal, true, &recovery_error));
+    assert(recovery_error.empty());
+    assert(recovered_process.runtime().find(config().t0_instance_id) != nullptr);
+    std::remove(process_wal);
 
     return 0;
 }
