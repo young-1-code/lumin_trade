@@ -96,6 +96,11 @@ bool parse_timestamp(const std::string& text, int64_t& value)
     } catch (...) {
         return false;
     }
+    if (y < 1 || m < 1 || m > 12 || d < 1) return false;
+    const bool leap = (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+    constexpr int days_in_month[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    const int max_day = days_in_month[m - 1] + (m == 2 && leap ? 1 : 0);
+    if (d > max_day) return false;
     // Howard Hinnant's civil-date conversion, UTC midnight.
     y -= m <= 2;
     const int era = (y >= 0 ? y : y - 399) / 400;

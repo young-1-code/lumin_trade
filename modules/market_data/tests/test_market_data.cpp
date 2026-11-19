@@ -92,6 +92,19 @@ void test_bad_row()
     std::remove(path.c_str());
 }
 
+void test_invalid_calendar_date()
+{
+    const std::string path = "/tmp/market-data-invalid-date.csv";
+    std::ofstream out(path);
+    out << "symbol,ts_ns,open,high,low,last\n600519,2026-02-30,1,1,1,1\n";
+    out.close();
+    lumin::market_data::ReplaySource source;
+    std::string error;
+    assert(source.load_snapshots(path, &error) != 0);
+    assert(!error.empty());
+    std::remove(path.c_str());
+}
+
 void test_extended_dataset(const std::string& path)
 {
     lumin::market_data::ReplaySource source;
@@ -113,6 +126,7 @@ int main(int argc, char** argv)
     assert(argc == 3 || argc == 4);
     test_source(argv[1], argv[2]);
     test_bad_row();
+    test_invalid_calendar_date();
     if (argc == 4) test_extended_dataset(argv[3]);
     return 0;
 }
