@@ -31,6 +31,9 @@ export function loadAdminBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     storageMode: String(process.env.ADMIN_BACKEND_STORAGE ?? 'memory').toLowerCase(),
     autoMigrate: process.env.ADMIN_BACKEND_AUTO_MIGRATE === undefined ? true : process.env.ADMIN_BACKEND_AUTO_MIGRATE !== '0',
     controlPlaneIntervalMs: Number(process.env.CONTROL_PLANE_INTERVAL_MS ?? 5000),
+    outboxDispatchUrl: String(process.env.ADMIN_OUTBOX_DISPATCH_URL ?? ''),
+    outboxDispatchToken: String(process.env.ADMIN_OUTBOX_DISPATCH_TOKEN ?? ''),
+    outboxIntervalMs: Number(process.env.ADMIN_OUTBOX_INTERVAL_MS ?? 1000),
   };
   const values = {};
   for (const line of fs.readFileSync(pathToRead, 'utf8').split(/\r?\n/)) {
@@ -49,5 +52,8 @@ export function loadAdminBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     storageMode: String(process.env.ADMIN_BACKEND_STORAGE ?? values.storage_mode ?? 'memory').toLowerCase(),
     autoMigrate: process.env.ADMIN_BACKEND_AUTO_MIGRATE === undefined ? Boolean(values.auto_migrate ?? true) : process.env.ADMIN_BACKEND_AUTO_MIGRATE !== '0',
     controlPlaneIntervalMs: Number(process.env.CONTROL_PLANE_INTERVAL_MS ?? values.control_plane_interval_ms ?? 5000),
+    outboxDispatchUrl: String(process.env.ADMIN_OUTBOX_DISPATCH_URL ?? values.outbox_dispatch_url ?? ''),
+    outboxDispatchToken: String(process.env.ADMIN_OUTBOX_DISPATCH_TOKEN ?? values.outbox_dispatch_token ?? ''),
+    outboxIntervalMs: Number(process.env.ADMIN_OUTBOX_INTERVAL_MS ?? values.outbox_interval_ms ?? 1000),
   };
 }

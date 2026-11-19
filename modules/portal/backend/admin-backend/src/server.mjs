@@ -4,6 +4,7 @@ import { controlPlaneMetrics, controlPlaneReadiness, createControlPlaneWorker, r
 import { loadDatabaseConfig, redactDatabaseConfig } from './database-config.mjs';
 import { createMysqlRepository } from './mysql-repository.mjs';
 import { loadAdminBackendConfig } from './config.mjs';
+import { createOutboxWorker } from './outbox-worker.mjs';
 
 const RUNTIME_CONFIG = loadAdminBackendConfig();
 const PORT = RUNTIME_CONFIG.port;
@@ -142,6 +143,14 @@ async function persistStorage() {
     throw Object.assign(new Error(`MySQL 管理库写入失败: ${state.storage.lastError}`), { code: 50301, status: 503, cause });
   }
 }
+
+const outboxWorker = createOutboxWorker({
+  state,
+  targetUrl: RUNTIME_CONFIG.outboxDispatchUrl,
+  token: RUNTIME_CONFIG.outboxDispatchToken,
+  intervalMs: RUNTIME_CONFIG.outboxIntervalMs,
+  onStateChange: persistStorage,
+});
 async function refreshStorageState() {
   if (!mysqlRepository) return;
   try { await mysqlRepository.hydrateState(state, users); }
@@ -1094,6 +1103,15 @@ async function dispatch(req, res) {
     const dispatch = { id: randomUUID(), type: item.configType, version: `${item.id}:${item.version}`, target: 'trade_gateway', state: 'PENDING', time: now() }; state.dispatches.unshift(dispatch); enqueueOutbox('CONFIG_VERSION_PUBLISHED', 'config_version', item.id, { version: item.version, dispatchId: dispatch.id }, u.id); audit(u, '发布配置版本', item.id, '已发布', before, item); return ok({ configVersion: item, dispatch }, requestId);
   }))) {}
   else if ((result = get('/admin/config/dispatches', () => ok(state.dispatches, requestId)))) {}
+  else if ((result = get('/admin/control/outbox', () => ok({ configured: Boolean(RUNTIME_CONFIG.outboxDispatchUrl), running: outboxWorker.isRunning(), items: state.outbox.slice(0, 100) }, requestId), ['admin', 'risk']))) {}
+  else if ((result = write('POST', '/admin/control/outbox/:id/retry', (p, _, u) => {
+    const event = state.outbox.find((item) => item.id === p.id);
+    if (!event) throw error(42204, 'outbox 事件不存在');
+    if (event.state === 'PUBLISHED') throw error(40902, '已发布事件不能重试');
+    event.state = 'PENDING'; event.nextAttemptAt = null; event.lastError = null;
+    audit(u, '重试控制面下发', event.id, '已重新排队');
+    return ok({ id: event.id, state: event.state, dispatchConfigured: Boolean(RUNTIME_CONFIG.outboxDispatchUrl) }, requestId);
+  }, ['admin', 'risk']))) {}
   else if ((result = write('POST', '/admin/config/dispatches/:id/retry', (p, _, u) => { const item = state.dispatches.find((x) => x.id === p.id); if (!item) throw error(42204, '下发记录不存在'); item.state = '已生效'; item.time = now(); audit(u, '重试配置下发', item.id, '已生效'); return ok(item, requestId); }, ['admin']))) {}
   else if ((result = write('POST', '/admin/alerts/:id/handle', (p, b, u) => { const a = state.alerts.find((x) => x.id === p.id); if (!a) throw error(42204, '告警不存在'); a.state = 'RESOLVED'; a.handlingNote = b.note || ''; a.handledBy = u.id; a.handledAt = now(); audit(u, '处理告警', a.id, '已关闭', null, a); return ok(a, requestId); }))) {}
   else if ((result = write('POST', '/admin/incidents/:id/ack', (p, b, u) => {
@@ -1133,6 +1151,7 @@ async function dispatch(req, res) {
 const server = createServer((req, res) => dispatch(req, res).catch((err) => send(res, err.status || 500, { code: err.code || 50000, message: err.message || '内部错误', data: null, requestId: req.headers['x-request-id'] || randomUUID() })));
 if (IS_MAIN) {
   if (roleHasWorker(ADMIN_BACKEND_ROLE)) controlPlaneWorker.start();
+  if (roleHasWorker(ADMIN_BACKEND_ROLE)) outboxWorker.start();
   if (ADMIN_BACKEND_ROLE !== 'worker') server.listen(PORT, HOST, () => console.log(`admin-backend (${ADMIN_BACKEND_ROLE}) listening on http://${HOST}:${PORT}`));
 }
-export { server, state, users, hash, controlPlaneWorker, ADMIN_BACKEND_ROLE, askOpsAgent, relayOpsAgentStream, dispatch };
+export { server, state, users, hash, controlPlaneWorker, outboxWorker, ADMIN_BACKEND_ROLE, askOpsAgent, relayOpsAgentStream, dispatch };
