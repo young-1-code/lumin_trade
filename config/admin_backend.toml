@@ -9,3 +9,8 @@ env_file = "config/env.toml"
 storage_mode = "mysql"
 auto_migrate = true
 control_plane_interval_ms = 5000
+# Optional durable outbox HTTP consumer. Leave empty to keep events PENDING
+# until a downstream control-plane publisher is configured.
+outbox_dispatch_url = ""
+outbox_dispatch_token = ""
+outbox_interval_ms = 1000

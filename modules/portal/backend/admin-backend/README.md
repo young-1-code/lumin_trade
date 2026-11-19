@@ -20,6 +20,13 @@ lumin 管理后台服务（`admin-backend`），向 `modules/portal/frontend/adm
 
 开发模式拆分运行时各自使用独立内存状态；需要 API 与 worker 共享数据时使用同一个 MySQL 管理库，或把 `storage_mode = "memory"` 写入配置做无数据库联调。`mysql://user:password@host:port/database` 和仓库历史配置使用的 `mysql://user@password:host:port/database` 两种格式都支持。
 
+控制面 worker 会消费 `outbox_event`。配置 `outbox_dispatch_url`（或环境变量
+`ADMIN_OUTBOX_DISPATCH_URL`）后，worker 以 HTTP POST 投递事件，只有下游返回
+2xx 才标记为 `PUBLISHED`；连接失败会进入带指数退避的 `RETRY`。未配置下游地址
+时事件保持 `PENDING`，可通过 `GET /admin/control/outbox` 查看并用
+`POST /admin/control/outbox/:id/retry` 重新排队。生产环境应为下游设置独立的
+`outbox_dispatch_token`，不要复用管理员登录凭证。
+
 首次启动前安装依赖：
 
 ```bash
