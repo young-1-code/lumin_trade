@@ -43,7 +43,7 @@ bash scripts/start_trade_backend.sh
 
 `trade_manager_grpc_addr` 使用明文 HTTP/2 gRPC 地址，例如
 `127.0.0.1:55052`；当前 MVP 支持普通限价单、撤单、批量撤单和
-TWAP/POV 母单控制。生产部署仍需增加 TLS/mTLS 和服务端认证。
+TWAP/POV/VWAP/智能执行母单控制。生产部署仍需增加 TLS/mTLS 和服务端认证。
 `query_gateway_grpc_addr` 同样使用明文 HTTP/2 地址，连接 query_gateway 的
 `ReportStream` 读流；缺省时不启动后台回报订阅。
 
