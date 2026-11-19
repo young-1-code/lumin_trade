@@ -52,14 +52,12 @@ node scripts/parent_bff_smoke.mjs
 `parent_bff_smoke.mjs` 只依赖 BFF 的公开 REST/WS 接口，失败时会返回非零退出码，
 适合接入 CI 或本地联调脚本。
 
-该模式自动把 `127.0.0.1:55051`、`127.0.0.1:55054` 和 BFF 端口写入临时
-TOML 配置；可分别用 `LUMIN_MVP_GRPC_ADDR`、`LUMIN_MVP_QUERY_GRPC_ADDR` 和
-`LUMIN_MVP_BFF_PORT` 覆盖。脚本会登录演示账号，创建 TWAP 母单，订阅
+该模式自动把 `127.0.0.1:55054` 和 BFF 端口写入临时 TOML 配置；可分别用
+`LUMIN_MVP_QUERY_GRPC_ADDR` 和 `LUMIN_MVP_BFF_PORT` 覆盖。脚本会登录演示账号，创建 TWAP 母单，订阅
 `parent:{id}`，执行 `start`，并等待 WS 收到进度和终态事件。BFF 依赖目录默认是
 `modules/portal/backend/trade-backend`，可用 `LUMIN_BFF_DIR` 覆盖。
 
-这条链路是当前 MVP 的网关内核兼容测试：默认验证行情回放、Shared transport、算法拆单、网关
+这条链路是当前 MVP 的网关内核测试：默认验证行情回放、Shared transport、算法拆单、网关
 MockAdapter 和成交回报；开启 `LUMIN_MVP_BFF=1` 后也验证 BFF 的母单 REST/WS
-入口。生产架构的订单命令目标是 `trade-manager`，当前脚本保留配置文件中的
-trade_gateway 直连仅用于迁移期间的网关回归；真实 LDP/CTP、Redis
-和生产柜台仍待接入。
+入口。生产架构的订单命令目标是 `trade-manager`；trade_gateway 只通过 byte_channel 接收
+南向命令。真实 LDP/CTP、Redis 和生产柜台仍待接入。

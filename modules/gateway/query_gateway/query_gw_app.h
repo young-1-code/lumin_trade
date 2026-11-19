@@ -153,7 +153,7 @@ class QueryGwApp {
         }
         // ParentState/Progress wire records do not carry account_id in the
         // frozen layout. The BFF correlates them with the authorized parent
-        // created through ParentOrderService, so expose the current projection
+        // created through trade-manager, so expose the current projection
         // alongside execution reports.
         result.parent_states = replica_.parent_states();
         result.progress_snapshots = replica_.progress_snapshots();

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/main.js';
-import type { TradeGatewayClient } from '../src/gateway/tradeGatewayGrpc.js';
+import type { TradeManagerClient } from '../src/gateway/tradeManagerGrpc.js';
 import { Ledger } from '../src/domain/ledger.js';
 import type { GatewayControlAck, GatewayExecutionReport, GatewayParentProgress, GatewayParentState, GatewayReportEvent, Order } from '../src/domain/types.js';
 import { decodeGatewayReport } from '../src/gateway/tradeGatewayReports.js';
@@ -11,7 +11,7 @@ import type { Session } from '../src/auth/authService.js';
 
 const LOGIN = { username: 'trader01', password: 'lumin-trade', totp: '123456' };
 
-describe('trade_gateway gRPC write adapter', () => {
+describe('trade-manager gRPC write adapter', () => {
   let app: FastifyInstance;
 
   afterEach(async () => {
@@ -49,7 +49,7 @@ describe('trade_gateway gRPC write adapter', () => {
 
   test('routes a REST order and cancellation through the injected gateway client', async () => {
     const calls: string[] = [];
-    const gateway: TradeGatewayClient = {
+    const gateway: TradeManagerClient = {
       async placeOrder(input, idempotencyKey, actor): Promise<Order> {
         calls.push(`place:${input.code}:${idempotencyKey}:${actor}`);
         return {
@@ -78,7 +78,7 @@ describe('trade_gateway gRPC write adapter', () => {
       },
     };
 
-    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    app = await buildApp({ liveQuotes: false, tradeManager: gateway });
     await app.ready();
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
     const token = (login.json() as { data: { token: string } }).data.token;
@@ -117,7 +117,7 @@ describe('trade_gateway gRPC write adapter', () => {
 
   test('routes gateway-backed batch cancellation before updating the local mirror', async () => {
     const calls: string[] = [];
-    const gateway: TradeGatewayClient = {
+    const gateway: TradeManagerClient = {
       async placeOrder(input): Promise<Order> {
         return {
           orderId: 'GW-8', clientOrderId: 'GW-8', acctId: input.acctId, bizType: input.bizType,
@@ -132,7 +132,7 @@ describe('trade_gateway gRPC write adapter', () => {
         return { cancelled: orderIds.length };
       },
     };
-    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    app = await buildApp({ liveQuotes: false, tradeManager: gateway });
     await app.ready();
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
     const token = (login.json() as { data: { token: string } }).data.token;
@@ -162,7 +162,7 @@ describe('trade_gateway gRPC write adapter', () => {
 
   test('routes parent create and actions through the gateway control client', async () => {
     const calls: string[] = [];
-    const gateway: TradeGatewayClient = {
+    const gateway: TradeManagerClient = {
       async placeOrder(input): Promise<Order> {
         return {
           orderId: 'GW-9', clientOrderId: 'GW-9', acctId: input.acctId, bizType: input.bizType,
@@ -181,7 +181,7 @@ describe('trade_gateway gRPC write adapter', () => {
         calls.push(`action:${parentId}:${action}:${String(params?.remainingQty ?? '')}:${idempotencyKey}:${actor}`);
       },
     };
-    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    app = await buildApp({ liveQuotes: false, tradeManager: gateway });
     await app.ready();
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
     const token = (login.json() as { data: { token: string } }).data.token;
@@ -210,7 +210,7 @@ describe('trade_gateway gRPC write adapter', () => {
   });
 
   test('rolls back the optimistic parent action when the gateway RPC fails', async () => {
-    const gateway: TradeGatewayClient = {
+    const gateway: TradeManagerClient = {
       async placeOrder(input): Promise<Order> {
         return {
           orderId: 'GW-11', clientOrderId: 'GW-11', acctId: input.acctId, bizType: input.bizType,
@@ -224,7 +224,7 @@ describe('trade_gateway gRPC write adapter', () => {
       async createParent() { return { parentId: 'P-78' }; },
       async parentAction() { throw new Error('gateway unavailable'); },
     };
-    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    app = await buildApp({ liveQuotes: false, tradeManager: gateway });
     await app.ready();
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
     const token = (login.json() as { data: { token: string } }).data.token;
@@ -256,7 +256,7 @@ describe('trade_gateway gRPC write adapter', () => {
       start(handler) { deliver = handler; },
       stop() {},
     };
-    const gateway: TradeGatewayClient = {
+    const gateway: TradeManagerClient = {
       async placeOrder(input): Promise<Order> {
         return {
           orderId: 'GW-12', clientOrderId: 'GW-12', acctId: input.acctId, bizType: input.bizType,
@@ -277,7 +277,7 @@ describe('trade_gateway gRPC write adapter', () => {
         deliver?.({ eventKind: 'control_ack', parentId: '79', ctrlId: '2', accepted: true });
       },
     };
-    app = await buildApp({ liveQuotes: false, tradeGateway: gateway, gatewayReports: source });
+    app = await buildApp({ liveQuotes: false, tradeManager: gateway, gatewayReports: source });
     await app.ready();
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
     const token = (login.json() as { data: { token: string } }).data.token;
@@ -302,7 +302,7 @@ describe('trade_gateway gRPC write adapter', () => {
 
   test('validates a parent locally before calling the gateway', async () => {
     let createCalls = 0;
-    const gateway: TradeGatewayClient = {
+    const gateway: TradeManagerClient = {
       async placeOrder(input): Promise<Order> {
         return {
           orderId: 'GW-10', clientOrderId: 'GW-10', acctId: input.acctId, bizType: input.bizType,
@@ -318,7 +318,7 @@ describe('trade_gateway gRPC write adapter', () => {
         return { parentId: 'P-88' };
       },
     };
-    app = await buildApp({ liveQuotes: false, tradeGateway: gateway });
+    app = await buildApp({ liveQuotes: false, tradeManager: gateway });
     await app.ready();
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
     const token = (login.json() as { data: { token: string } }).data.token;
@@ -440,7 +440,7 @@ describe('trade_gateway gRPC write adapter', () => {
       start(handler) { deliver = handler; },
       stop() {},
     };
-    const gateway: TradeGatewayClient = {
+    const gateway: TradeManagerClient = {
       async placeOrder(input): Promise<Order> {
         return {
           orderId: 'GW-55', clientOrderId: 'GW-55', acctId: input.acctId, bizType: input.bizType,
@@ -452,7 +452,7 @@ describe('trade_gateway gRPC write adapter', () => {
       async cancelOrder() {},
       async cancelBatch() { return { cancelled: 0 }; },
     };
-    app = await buildApp({ liveQuotes: false, tradeGateway: gateway, gatewayReports: source });
+    app = await buildApp({ liveQuotes: false, tradeManager: gateway, gatewayReports: source });
     await app.ready();
     const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', payload: LOGIN });
     const token = (login.json() as { data: { token: string } }).data.token;

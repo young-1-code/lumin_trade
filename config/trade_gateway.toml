@@ -3,7 +3,6 @@ mode = "shared"
 topic_suffix = ""
 demo_mode = false
 memory_state = true
-grpc_addr = ""
 env_file = "config/env.toml"
 
 [timing]

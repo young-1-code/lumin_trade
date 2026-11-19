@@ -88,10 +88,11 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus lumin_tom
 # 通道平面与业务桥接属后续计划; 这里先保证业务库在 gateway 工程内可编译可测。
 add_subdirectory(trade_gateway/business)
 
-# Optional gRPC write ingress. The source contract lives with the shared comm
-# schema; when the local toolchain has grpc++/protoc installed, generate the
-# C++ bindings and expose the service from lumin-trade-gw. Builds without the
-# runtime remain valid for the existing channel-only tests.
+# Optional query-side gRPC read endpoint. The source contract lives with the
+# shared comm schema; when the local toolchain has grpc++/protoc installed,
+# generate the C++ bindings and expose ReportStream/GetFills from
+# lumin-query-gw. trade_gateway is deliberately channel-only: all write
+# commands enter through trade-manager and arrive over byte_channel.
 find_package(Protobuf CONFIG QUIET)
 find_package(gRPC CONFIG QUIET)
 if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_cpp_plugin)
@@ -111,43 +112,31 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET gRPC::grpc++ AND TARGET gRPC::grpc_c
              trading.proto
         DEPENDS ${LUMIN_TRADING_PROTO} gRPC::grpc_cpp_plugin protobuf::protoc
         VERBATIM)
-    add_library(lumin_gateway_grpc STATIC
+    add_library(lumin_gateway_query_grpc STATIC
         ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.pb.cc
         ${LUMIN_TRADING_PROTO_GEN_DIR}/trading.grpc.pb.cc
-        trade_gateway/grpc_service.cpp
         query_gateway/grpc_query_service.cpp)
-    target_include_directories(lumin_gateway_grpc PUBLIC
+    target_include_directories(lumin_gateway_query_grpc PUBLIC
         ${LUMIN_TRADING_PROTO_GEN_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/..)
-    # grpc_service.cpp uses flux-log directly; lumin::gw propagates the same
-    # dependency to all process and bridge targets.
-    target_link_libraries(lumin_gateway_grpc PUBLIC
-        lumin_trade_core lumin::gw gRPC::grpc++ protobuf::libprotobuf)
-    target_compile_features(lumin_gateway_grpc PUBLIC cxx_std_20)
-    target_compile_options(lumin_gateway_grpc PRIVATE -Wall -Wextra -Wpedantic)
-    target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_grpc)
-    target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC=1)
-    target_link_libraries(lumin-query-gw PRIVATE lumin_gateway_grpc)
+    target_link_libraries(lumin_gateway_query_grpc PUBLIC
+        lumin::gw gRPC::grpc++ protobuf::libprotobuf)
+    target_compile_features(lumin_gateway_query_grpc PUBLIC cxx_std_20)
+    target_compile_options(lumin_gateway_query_grpc PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(lumin-query-gw PRIVATE lumin_gateway_query_grpc)
     target_compile_definitions(lumin-query-gw PRIVATE LUMIN_GATEWAY_HAS_GRPC_QUERY=1)
 
     if(LUMIN_GATEWAY_BUILD_TESTS)
-        add_executable(test_trade_gateway_grpc_bridge tests/test_trade_gateway_grpc_bridge.cc)
-        target_link_libraries(test_trade_gateway_grpc_bridge PRIVATE lumin_gateway_grpc)
-        target_compile_options(test_trade_gateway_grpc_bridge PRIVATE -Wall -Wextra -Wpedantic)
-
         add_executable(test_query_gateway_grpc_service tests/test_query_gateway_grpc_service.cc)
-        target_link_libraries(test_query_gateway_grpc_service PRIVATE lumin_gateway_grpc)
+        target_link_libraries(test_query_gateway_grpc_service PRIVATE lumin_gateway_query_grpc)
         target_compile_options(test_query_gateway_grpc_service PRIVATE -Wall -Wextra -Wpedantic)
     endif()
 else()
-    message(STATUS "gRPC C++ runtime not found; lumin-trade-gw will build without --grpc-addr")
+    message(STATUS "gRPC C++ runtime not found; lumin-query-gw will build without its optional read endpoint")
 endif()
 
 if(LUMIN_GATEWAY_BUILD_TESTS)
     enable_testing()
-    if(TARGET test_trade_gateway_grpc_bridge)
-        add_test(NAME test_trade_gateway_grpc_bridge COMMAND test_trade_gateway_grpc_bridge)
-    endif()
     if(TARGET test_query_gateway_grpc_service)
         add_test(NAME test_query_gateway_grpc_service COMMAND test_query_gateway_grpc_service)
     endif()
@@ -163,11 +152,13 @@ if(LUMIN_GATEWAY_BUILD_TESTS)
     if(APPLE)
         set(LUMIN_GATEWAY_TEST_SHARED_PREFIX "${CMAKE_CURRENT_BINARY_DIR}/shared")
         file(MAKE_DIRECTORY "${LUMIN_GATEWAY_TEST_SHARED_PREFIX}")
-        set_tests_properties(
-            test_trade_gateway_grpc_bridge
-            test_query_gateway_grpc_service
+        set(LUMIN_GATEWAY_SHARED_TESTS
             trade_gateway_self_check
-            query_gateway_self_check
+            query_gateway_self_check)
+        if(TARGET test_query_gateway_grpc_service)
+            list(APPEND LUMIN_GATEWAY_SHARED_TESTS test_query_gateway_grpc_service)
+        endif()
+        set_tests_properties(${LUMIN_GATEWAY_SHARED_TESTS}
             PROPERTIES ENVIRONMENT
             "LUMIN_SHARED_MEMORY_PREFIX=${LUMIN_GATEWAY_TEST_SHARED_PREFIX}")
     endif()

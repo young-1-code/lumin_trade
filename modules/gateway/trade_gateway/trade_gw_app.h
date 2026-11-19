@@ -1,6 +1,6 @@
 // trade_gateway 应用骨架(锚《通信数据结构设计》§2.4 通道拓扑、§2.5 恢复):
 // 三通道接线 + 引擎事件到 fanout 的线级投影 + 引擎 boot 变化触发 RESYNC。
-// gRPC 写入口通过外部回报队列接入业务内核;本文件仍负责通道平面与恢复协议。
+// 业务桥接通过队列接入通道平面;本文件仍负责通道平面与恢复协议。
 // 子单、撤单和预占请求由宿主注入业务 handler，在 step() 线程内执行并把回执
 // 发布到 reports/fanout，保证 SPSC producer 只有一个归属者。
 //
@@ -46,8 +46,7 @@ struct TradeGwConfig {
     MemoryType type = MemoryType::Shared;
     std::string topic_suffix;  // Shared 测试防串台(主进程留空)
     bool demo_mode = false;    // MVP: inject one parent order and fill child orders
-    // A process can have separate business cores for engine child orders and
-    // gRPC orders. Re-sequence their wire reports at this single gateway
+    // Re-sequence reports queued by business bridges at this single gateway
     // ingress so reports/fanout expose one monotonic report sequence.
     bool resequence_external_reports = false;
     Timing timing;
@@ -184,7 +183,7 @@ class TradeGwApp {
         return result;
     }
 
-    // RPC workers enqueue EntityCtrl here; the step thread is the sole
+    // Control producers enqueue EntityCtrl here; the step thread is the sole
     // producer of the SPSC reports channel and publishes controls in order.
     int enqueue_entity_control(const wire::EntityCtrl& control)
     {
@@ -193,8 +192,8 @@ class TradeGwApp {
         return 0;
     }
 
-    // 外部写入口(例如 gRPC)运行在 RPC 工作线程，不能直接操作 reports_
-    // 的 SPSC producer。先入队，再由 step() 所在线程统一发布两路回报。
+    // 业务桥接线程不能直接操作 reports_ 的 SPSC producer。先入队，再由
+    // step() 所在线程统一发布两路回报。
     int enqueue_external_report(const wire::ExecutionReport& report)
     {
         std::lock_guard<std::mutex> lock(external_reports_mutex_);

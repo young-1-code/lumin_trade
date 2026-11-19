@@ -10,12 +10,11 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
 - 生产目标：下单、撤单和母单控制通过 `trade-manager` 的 gRPC 写路径；历史订单、成交、对账和绩效也由
   `trade-manager` 提供，实时状态和 ReportStream 由 `query_gateway` 提供。
 - 生产写路径使用 `trade_manager_grpc_addr`（例如
-  `127.0.0.1:55052`）连接 `TradeCommandService`。迁移期间可在
-  `config/trade_backend.toml` 中设置
-  `trade_gateway_grpc_addr` 接入 `trade_gateway` 的兼容写路径；内存账本只在显式
+  `127.0.0.1:55052`）连接 `TradeCommandService`。交易网关只消费
+  `trade-manager` 投递的 byte_channel 命令，不提供北向 gRPC 写接口；内存账本只在显式
   `storage_mode = "memory"` 的本地测试/离线开发中启用。
-  `ParentOrderService.CreateParent/Action` 会校验账户归属和幂等键。网关返回的
-  订单和母单状态会先写入 BFF 只读镜像，并由推送网关按 topic 下发。配置
+  `TradeCommandService.CreateParent/ParentAction` 会校验账户归属和幂等键。命令回执和
+  网关回报会先写入 BFF 只读镜像，并由推送网关按 topic 下发。配置
   `query_gateway_grpc_addr = "127.0.0.1:55054"` 后，BFF 会通过
   `ReportStream.Subscribe` 自动重连并把异步 ACK/成交/撤单回报合并到账本。
 - 生产配置将 `storage_mode = "mysql"` 与 `env_file = "config/env.toml"` 一起启用。
@@ -41,8 +40,7 @@ bash scripts/start_trade_backend.sh
 
 `trade_manager_grpc_addr` 使用明文 HTTP/2 gRPC 地址，例如
 `127.0.0.1:55052`；当前 MVP 支持普通限价单、撤单、批量撤单和
-TWAP/POV 母单控制。`trade_gateway_grpc_addr` 是迁移期兼容配置，生产写路径不应
-同时配置两个地址。生产部署仍需增加 TLS/mTLS 和服务端认证。
+TWAP/POV 母单控制。生产部署仍需增加 TLS/mTLS 和服务端认证。
 `query_gateway_grpc_addr` 同样使用明文 HTTP/2 地址，连接 query_gateway 的
 `ReportStream` 读流；缺省时不启动后台回报订阅。
 

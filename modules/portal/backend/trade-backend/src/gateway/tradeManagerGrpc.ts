@@ -9,7 +9,7 @@ import {
 } from '../domain/types.js';
 import { codeName } from '../domain/seed.js';
 
-export interface TradeGatewayClient {
+export interface TradeManagerClient {
   placeOrder(input: PlaceOrderRequest, idempotencyKey: string, actor: string): Promise<Order>;
   cancelOrder(orderId: string, idempotencyKey: string, actor: string): Promise<void>;
   cancelBatch(orderIds: string[], idempotencyKey: string, actor: string): Promise<{ cancelled: number }>;
@@ -48,10 +48,6 @@ function stringField(number: number, value: string): Buffer {
 
 function intField(number: number, value: bigint): Buffer {
   return Buffer.concat([fieldTag(number, 0), varint(value)]);
-}
-
-function boolField(number: number, value: boolean): Buffer {
-  return intField(number, value ? 1n : 0n);
 }
 
 function frame(message: Buffer): Buffer {
@@ -119,7 +115,7 @@ function fieldBool(fields: Decoded, number: number): boolean {
 
 function accountNumber(acctId: string): bigint {
   const digits = acctId.replace(/\D/g, '');
-  if (!digits) throw new ApiError(10004, '账户编号无法映射到交易网关');
+  if (!digits) throw new ApiError(10004, '账户编号无法映射到交易管理器');
   return BigInt(digits);
 }
 
@@ -154,26 +150,18 @@ function priceE4(value: string): bigint {
   return BigInt(whole) * 10_000n + BigInt(fraction.padEnd(4, '0') || '0');
 }
 
-function statusOf(value: string): Order['status'] {
-  if (value === 'filled') return 'filled';
-  if (value === 'partial') return 'partial';
-  if (value === 'rejected') return 'rejected';
-  if (value === 'cancelled') return 'cancelled';
-  return 'submitted';
-}
-
 /**
  * Dependency-free plaintext gRPC unary client for the MVP write path.
  * It uses Node's built-in HTTP/2 and the checked-in trading.proto wire numbers,
  * so the BFF does not need a generated JS runtime just to place an order.
  */
-export class TradeGatewayGrpcClient implements TradeGatewayClient {
-  private readonly origin: string;
+class GrpcClientBase {
+  protected readonly origin: string;
 
   constructor(address: string) {
     const normalized = address.includes('://') ? address : `http://${address}`;
     const url = new URL(normalized);
-    if (url.protocol !== 'http:') throw new Error('TRADE_GATEWAY_GRPC_ADDR must use plaintext http:// for MVP');
+    if (url.protocol !== 'http:') throw new Error('TRADE_MANAGER_GRPC_ADDR must use plaintext http:// for MVP');
     this.origin = url.origin;
   }
 
@@ -185,7 +173,7 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
       let grpcMessage = '';
       const timer = setTimeout(() => {
         session.close();
-        reject(new ApiError(50400, '交易网关 gRPC 请求超时', 504));
+        reject(new ApiError(50400, '交易管理器 gRPC 请求超时', 504));
       }, 5_000);
       const request = session.request({
         ':method': 'POST',
@@ -199,7 +187,7 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
         if (Number(headers[':status'] ?? 0) !== 200) {
           clearTimeout(timer);
           session.close();
-          reject(new ApiError(50200, `交易网关 HTTP 状态异常: ${String(headers[':status'])}`, 502));
+          reject(new ApiError(50200, `交易管理器 HTTP 状态异常: ${String(headers[':status'])}`, 502));
         }
       });
       request.on('trailers', (headers) => {
@@ -210,23 +198,23 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
       request.on('error', (error) => {
         clearTimeout(timer);
         session.close();
-        reject(new ApiError(50200, `交易网关 gRPC 连接失败: ${error.message}`, 502));
+        reject(new ApiError(50200, `交易管理器 gRPC 连接失败: ${error.message}`, 502));
       });
       request.on('end', () => {
         clearTimeout(timer);
         session.close();
         if (grpcStatus !== '0') {
-          reject(new ApiError(50200, grpcMessage || `交易网关 gRPC 错误 ${grpcStatus}`, 502));
+          reject(new ApiError(50200, grpcMessage || `交易管理器 gRPC 错误 ${grpcStatus}`, 502));
           return;
         }
         const data = Buffer.concat(chunks);
         if (data.length < 5) {
-          reject(new ApiError(50200, '交易网关返回了空 gRPC 响应', 502));
+          reject(new ApiError(50200, '交易管理器返回了空 gRPC 响应', 502));
           return;
         }
         const length = data.readUInt32BE(1);
         if (data[0] !== 0 || data.length < length + 5) {
-          reject(new ApiError(50200, '交易网关返回了无效 gRPC 帧', 502));
+          reject(new ApiError(50200, '交易管理器返回了无效 gRPC 帧', 502));
           return;
         }
         resolve(data.subarray(5, length + 5));
@@ -234,148 +222,14 @@ export class TradeGatewayGrpcClient implements TradeGatewayClient {
       request.end(frame(message));
     });
   }
-
-  async placeOrder(input: PlaceOrderRequest, idempotencyKey: string, actor: string): Promise<Order> {
-    if (input.price === null || !/^\d+$/.test(input.price) || input.price === '0') {
-      throw new ApiError(10001, '交易网关 MVP 只支持带价格的限价单');
-    }
-    const message = Buffer.concat([
-      stringField(1, String(Date.now())),
-      stringField(2, idempotencyKey),
-      intField(3, accountNumber(input.acctId)),
-      stringField(4, input.code),
-      intField(5, input.side === 'sell' ? 2n : 1n),
-      intField(6, BigInt(input.price)),
-      intField(7, BigInt(input.quantity)),
-      stringField(8, input.orderType),
-      stringField(9, input.bizType),
-      stringField(10, actor),
-    ]);
-    const fields = decodeMessage(await this.unary(
-      '/lumin.trading.v1.OrderService/PlaceOrder',
-      message,
-      { 'idempotency-key': idempotencyKey },
-    ));
-    const clOrdId = fieldBigInt(fields, 2);
-    const status = statusOf(fieldString(fields, 3));
-    if (!fieldBool(fields, 1) && status === 'rejected') {
-      throw new ApiError(Number(fieldBigInt(fields, 4, 10001n)), fieldString(fields, 5, '交易网关拒绝委托'));
-    }
-    const createdAt = Number(fieldBigInt(fields, 6, BigInt(Date.now())));
-    return {
-      orderId: `GW-${clOrdId.toString()}`,
-      clientOrderId: input.clientOrderId ?? `GW-${clOrdId.toString()}`,
-      acctId: input.acctId,
-      bizType: input.bizType,
-      code: input.code,
-      codeName: codeName(input.code),
-      side: input.side,
-      orderType: input.orderType,
-      price: input.price,
-      quantity: input.quantity,
-      filledQty: Number(fieldBigInt(fields, 7)),
-      avgPrice: fieldBigInt(fields, 8) > 0n ? fieldBigInt(fields, 8).toString() : null,
-      status,
-      createdAt,
-      updatedAt: createdAt,
-    };
-  }
-
-  async cancelOrder(orderId: string, idempotencyKey: string, actor: string): Promise<void> {
-    const message = Buffer.concat([
-      intField(1, orderIdNumber(orderId)),
-      stringField(2, idempotencyKey),
-      stringField(3, actor),
-    ]);
-    const fields = decodeMessage(await this.unary(
-      '/lumin.trading.v1.OrderService/CancelOrder',
-      message,
-      { 'idempotency-key': idempotencyKey },
-    ));
-    if (!fieldBool(fields, 1)) throw new ApiError(Number(fieldBigInt(fields, 3, 20002n)), fieldString(fields, 4, '交易网关拒绝撤单'));
-  }
-
-  async cancelBatch(orderIds: string[], idempotencyKey: string, actor: string): Promise<{ cancelled: number }> {
-    const fields: Buffer[] = [stringField(2, idempotencyKey), stringField(3, actor)];
-    for (const orderId of orderIds) fields.push(intField(1, orderIdNumber(orderId)));
-    const response = decodeMessage(await this.unary(
-      '/lumin.trading.v1.OrderService/CancelBatch',
-      Buffer.concat(fields),
-      { 'idempotency-key': idempotencyKey },
-    ));
-    return { cancelled: Number(fieldBigInt(response, 2)) };
-  }
-
-  async createParent(input: CreateParentRequest, idempotencyKey: string, actor: string): Promise<Pick<ParentOrder, 'parentId'>> {
-    const startNs = clockNs(input.startTime);
-    const endNs = clockNs(input.endTime);
-    if (endNs <= startNs) {
-      throw new ApiError(10001, '母单结束时间必须晚于开始时间');
-    }
-    const message = Buffer.concat([
-      stringField(1, String(Date.now())),
-      stringField(2, idempotencyKey),
-      intField(3, accountNumber(input.acctId)),
-      stringField(4, input.code),
-      intField(5, input.side === 'sell' ? 2n : 1n),
-      intField(6, BigInt(input.targetQty)),
-      // The gateway MVP accepts TWAP/POV; map the UI's VWAP choice to POV
-      // until a dedicated VWAP executor is available in strategy_engine.
-      stringField(7, input.benchmark === 'VWAP' ? 'pov' : 'twap'),
-      intField(8, startNs),
-      intField(9, endNs),
-      intField(10, priceE4(input.priceLimit)),
-      stringField(11, actor),
-    ]);
-    const fields = decodeMessage(await this.unary(
-      '/lumin.trading.v1.ParentOrderService/CreateParent',
-      message,
-      { 'idempotency-key': idempotencyKey },
-    ));
-    if (!fieldBool(fields, 1)) {
-      throw new ApiError(Number(fieldBigInt(fields, 3, 10001n)), fieldString(fields, 4, '交易网关拒绝母单'));
-    }
-    const parentId = fieldBigInt(fields, 2);
-    if (parentId <= 0n) throw new ApiError(50200, '交易网关返回了无效母单号', 502);
-    return { parentId: `P-${parentId.toString()}` };
-  }
-
-  async parentAction(
-    parentId: string,
-    action: ParentAction,
-    params: Record<string, unknown> | undefined,
-    idempotencyKey: string,
-    actor: string,
-  ): Promise<void> {
-    const actionName = action;
-    const message = Buffer.concat([
-      intField(1, parentIdNumber(parentId)),
-      stringField(2, actionName),
-      ...(action === 'amend' ? [
-        intField(3, BigInt(Number(params?.remainingQty ?? 0))),
-        intField(4, priceE4(String(params?.priceLimit ?? ''))),
-      ] : []),
-      stringField(5, idempotencyKey),
-      stringField(6, actor),
-      intField(7, accountNumber(String(params?.acctId ?? ''))),
-    ]);
-    const fields = decodeMessage(await this.unary(
-      '/lumin.trading.v1.ParentOrderService/Action',
-      message,
-      { 'idempotency-key': idempotencyKey },
-    ));
-    if (!fieldBool(fields, 1)) {
-      throw new ApiError(Number(fieldBigInt(fields, 2, 40003n)), fieldString(fields, 3, '交易网关拒绝母单动作'));
-    }
-  }
 }
 
 /**
- * Northbound trade-manager client.  It shares the dependency-free HTTP/2 and
- * protobuf framing implementation with the legacy gateway client, but uses
- * TradeCommandService's durable command contract and acknowledgement fields.
+ * Northbound trade-manager client. It uses the dependency-free HTTP/2 and
+ * protobuf framing implementation with TradeCommandService's durable command
+ * contract and acknowledgement fields.
  */
-export class TradeManagerGrpcClient extends TradeGatewayGrpcClient {
+export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManagerClient {
   private static managerState(fields: Decoded): string {
     return fieldString(fields, 6, 'REJECTED');
   }

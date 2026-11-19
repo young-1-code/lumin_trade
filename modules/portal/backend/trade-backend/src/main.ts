@@ -7,7 +7,7 @@ import { PushGateway } from './push/gateway.js';
 import { registerPush } from './push/server.js';
 import { MarketReplay } from './replay/marketReplay.js';
 import { MARKET_REPLAY_DATA } from './replay/marketReplayData.js';
-import { TradeGatewayGrpcClient, TradeManagerGrpcClient, type TradeGatewayClient } from './gateway/tradeGatewayGrpc.js';
+import { TradeManagerGrpcClient, type TradeManagerClient } from './gateway/tradeManagerGrpc.js';
 import { TradeGatewayReportStream, type GatewayReportSource } from './gateway/tradeGatewayReports.js';
 import { loadTradeBackendConfig } from './config.js';
 import { createTradeMysqlRepository, loadMysqlConfig } from './storage/tradeMysqlRepository.js';
@@ -24,10 +24,9 @@ export interface AppOptions {
   /** 覆盖行情推送间隔，单位毫秒。 */
   marketReplayIntervalMs?: number;
   /** 测试或嵌入场景注入写路径客户端；服务启动时来自配置文件。 */
-  tradeGateway?: TradeGatewayClient;
+  tradeManager?: TradeManagerClient;
   /** 查询网关的异步回报流；服务启动时来自配置文件。 */
   gatewayReports?: GatewayReportSource;
-  tradeGatewayAddress?: string;
   /** Preferred northbound trade-manager command endpoint. */
   tradeManagerAddress?: string;
   gatewayReportsAddress?: string;
@@ -97,12 +96,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   });
   const auth = options.auth ?? new AuthService(storedUsers);
   const idempotency = new IdempotencyStore();
-  const tradeGateway = options.tradeGateway ?? (
-    options.tradeManagerAddress
-      ? new TradeManagerGrpcClient(options.tradeManagerAddress)
-      : options.tradeGatewayAddress
-        ? new TradeGatewayGrpcClient(options.tradeGatewayAddress)
-      : undefined
+  const tradeManager = options.tradeManager ?? (
+    options.tradeManagerAddress ? new TradeManagerGrpcClient(options.tradeManagerAddress) : undefined
   );
   const gatewayReports = options.gatewayReports ?? (
     options.gatewayReportsAddress
@@ -119,7 +114,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     ledger,
     auth,
     idempotency,
-    gateway: tradeGateway,
+    tradeManager,
     allowLocalMutations: !useDatabase && !options.requireRealData,
   });
   await registerPush(app, {
@@ -151,7 +146,6 @@ async function main(): Promise<void> {
   const app = await buildApp({
     marketReplay: config.market_replay,
     marketReplayIntervalMs: config.market_replay_interval_ms,
-    tradeGatewayAddress: config.trade_gateway_grpc_addr || undefined,
     tradeManagerAddress: config.trade_manager_grpc_addr || undefined,
     gatewayReportsAddress: config.query_gateway_grpc_addr || undefined,
     storageMode: config.storage_mode as 'memory' | 'mysql' | 'database',

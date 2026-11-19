@@ -11,13 +11,13 @@ import {
   type T0Action,
 } from '../domain/types.js';
 import type { IdempotencyStore } from './idempotency.js';
-import type { TradeGatewayClient } from '../gateway/tradeGatewayGrpc.js';
+import type { TradeManagerClient } from '../gateway/tradeManagerGrpc.js';
 
 interface Deps {
   ledger: Ledger;
   auth: AuthService;
   idempotency: IdempotencyStore;
-  gateway?: TradeGatewayClient;
+  tradeManager?: TradeManagerClient;
   /** Production must never mutate the process-local projection as a fallback. */
   allowLocalMutations?: boolean;
 }
@@ -75,7 +75,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   const { ledger, auth, idempotency } = deps;
   const allowLocalMutations = deps.allowLocalMutations ?? true;
   const requireWritePath = () => {
-    if (!allowLocalMutations && !deps.gateway) {
+    if (!allowLocalMutations && !deps.tradeManager) {
       throw new ApiError(50302, '交易写入服务未连接，已禁止使用本地内存回退', 503);
     }
   };
@@ -152,11 +152,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         return;
       }
       const keyHeader = request.headers['idempotency-key'];
-      const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+      const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
         ? keyHeader
         : `http-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const order = deps.gateway
-        ? ledger.ingestGatewayOrder(await deps.gateway.placeOrder(input, gatewayKey, session.name), session.name)
+      const order = deps.tradeManager
+        ? ledger.ingestGatewayOrder(await deps.tradeManager.placeOrder(input, commandKey, session.name), session.name)
         : ledger.placeOrder(input, session.name);
       void reply.status(200).send(remember(idempotency, request, order, scope));
     } catch (caught) {
@@ -175,12 +175,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       if (replay(idempotency, request, reply, scope)) {
         return;
       }
-      if (deps.gateway) {
+      if (deps.tradeManager) {
         const keyHeader = request.headers['idempotency-key'];
-        const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+        const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
           ? keyHeader
           : `cancel-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        await deps.gateway.cancelOrder(orderId, gatewayKey, session.name);
+        await deps.tradeManager.cancelOrder(orderId, commandKey, session.name);
       }
       ledger.cancelOrder(orderId, session.name);
       void reply.status(200).send(remember(idempotency, request, null, scope));
@@ -200,7 +200,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       if (replay(idempotency, request, reply, scope)) {
         return;
       }
-      if (deps.gateway) {
+      if (deps.tradeManager) {
         const candidates = ledger
           .listOrders({ acctId: requestedAccount, accountIds: accountIds(session) })
           .filter((order) => order.status === 'submitted' || order.status === 'partial')
@@ -211,12 +211,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           .map((order) => order.orderId);
         if (candidates.length > 0) {
           const keyHeader = request.headers['idempotency-key'];
-          const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+          const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
             ? keyHeader
             : `cancel-batch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          const gatewayResult = await deps.gateway.cancelBatch(candidates, gatewayKey, session.name);
-          if (gatewayResult.cancelled !== candidates.length) {
-            throw new ApiError(20002, '交易网关未能撤销全部委托', 502);
+          const managerResult = await deps.tradeManager.cancelBatch(candidates, commandKey, session.name);
+          if (managerResult.cancelled !== candidates.length) {
+            throw new ApiError(20002, '交易管理器未能撤销全部委托', 502);
           }
         }
       }
@@ -290,24 +290,24 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       auth.requireAccount(session, input?.acctId);
       requireWritePath();
       // Validate before crossing the process boundary. A malformed request
-      // must never create an orphan parent in trade_gateway.
+      // must never create an orphan parent in trade-manager.
       ledger.validateCreateParent(request.body as never);
       const scope = operationScope(request, session.userId, input.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
       }
       const keyHeader = request.headers['idempotency-key'];
-      const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+      const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
         ? keyHeader
         : `parent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const createdParent = deps.gateway?.createParent
+      const createdParent = deps.tradeManager?.createParent
         ? ledger.createParent(
             request.body as never,
             session.name,
-            (await deps.gateway.createParent(request.body as never, gatewayKey, session.name)).parentId,
+            (await deps.tradeManager.createParent(request.body as never, commandKey, session.name)).parentId,
           )
         : ledger.createParent(request.body as never, session.name);
-      const parent = deps.gateway?.createParent
+      const parent = deps.tradeManager?.createParent
         ? ledger.markParentControlPending(createdParent.parentId)
         : createdParent;
       void reply.status(200).send(remember(idempotency, request, parent, scope));
@@ -341,21 +341,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         return;
       }
       // Apply the optimistic transition before crossing the process boundary.
-      // A fast strategy CtrlAck can otherwise arrive between the gateway RPC
+      // A fast strategy CtrlAck can otherwise arrive between the trade-manager RPC
       // and this local update and be lost or immediately overwritten.
       const optimistic = ledger.parentAction(parentId, body.action, body, session.name);
-      if (deps.gateway?.parentAction) {
+      if (deps.tradeManager?.parentAction) {
         const keyHeader = request.headers['idempotency-key'];
-        const gatewayKey = typeof keyHeader === 'string' && keyHeader.length > 0
+        const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
           ? keyHeader
           : `parent-action-${Date.now()}-${Math.random().toString(36).slice(2)}`;
         // The REST contract expresses amend as a remaining quantity, while
         // strategy_engine's wire control carries the new total quantity.
-        const gatewayParams = body.action === 'amend'
+        const commandParams = body.action === 'amend'
           ? { ...body, acctId: current.parent.acctId, remainingQty: Number(body.remainingQty) + current.parent.filledQty }
           : { ...body, acctId: current.parent.acctId };
         try {
-          await deps.gateway.parentAction(parentId, body.action, gatewayParams, gatewayKey, session.name);
+          await deps.tradeManager.parentAction(parentId, body.action, commandParams, commandKey, session.name);
         } catch (caught) {
           // If a CtrlAck already settled the optimistic action, preserve that
           // authoritative result. Otherwise restore the full pre-action
@@ -364,7 +364,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           throw caught;
         }
       }
-      const parent = deps.gateway?.parentAction ? ledger.getParent(parentId).parent : optimistic;
+      const parent = deps.tradeManager?.parentAction ? ledger.getParent(parentId).parent : optimistic;
       void reply.status(200).send(remember(idempotency, request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);

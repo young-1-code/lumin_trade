@@ -43,14 +43,6 @@
 #include "lumin/redis/hiredis_client.hpp"
 #include "lumin/redis/redis_cache.hpp"
 #endif
-#ifdef LUMIN_GATEWAY_HAS_GRPC
-#include <grpcpp/grpcpp.h>
-
-#include <memory>
-
-#include "gateway/trade_gateway/grpc_service.h"
-#endif
-
 namespace {
 
 std::atomic<bool> g_stop{false};
@@ -78,7 +70,7 @@ void print_help()
 }
 
 bool load_runtime_config(const std::string& path, std::string& topic_suffix, bool& demo,
-                         std::string& grpc_addr, std::string& env_file, bool& memory_state,
+                         std::string& env_file, bool& memory_state,
                          lumin::gw::Timing& timing, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
@@ -90,7 +82,6 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, boo
     }
     topic_suffix = lumin::config::string_value(*document, "topic_suffix");
     demo = lumin::config::boolean_value(*document, "demo_mode", false);
-    grpc_addr = lumin::config::string_value(*document, "grpc_addr");
     env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
     memory_state = lumin::config::boolean_value(*document, "memory_state", true);
     if (const auto* table = lumin::config::table_value(*document, "timing")) {
@@ -110,8 +101,8 @@ void init_logging()
     flux::init(std::move(config));
 }
 
-int run_default(const std::string& topic_suffix, bool demo, const std::string& grpc_addr,
-                const std::string& config_path, bool force_memory, const lumin::gw::Timing& timing)
+int run_default(const std::string& topic_suffix, bool demo, const std::string& config_path,
+                bool force_memory, const lumin::gw::Timing& timing)
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
@@ -131,13 +122,10 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& g
 
     std::shared_ptr<lumin::trade_gateway::IStateStore> child_state =
         std::make_shared<lumin::trade_gateway::MemoryStateStore>();
-    std::shared_ptr<lumin::trade_gateway::IStateStore> rpc_state =
-        std::make_shared<lumin::trade_gateway::MemoryStateStore>();
 #ifdef LUMIN_GATEWAY_HAS_REDIS
     std::unique_ptr<lumin::redis::HiredisClient> redis_client;
     std::unique_ptr<lumin::redis::RedisCache> redis_cache;
     std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_child_state;
-    std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_rpc_state;
 #endif
     if (!force_memory) {
         if (std::ifstream config_probe(config_path); config_probe.good()) {
@@ -164,9 +152,7 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& g
                 return 1;
             }
             redis_child_state = std::make_shared<lumin::trade_gateway::RedisStateStore>(*redis_cache, "state");
-            redis_rpc_state = std::make_shared<lumin::trade_gateway::RedisStateStore>(*redis_cache, "rpc_state");
             child_state = redis_child_state;
-            rpc_state = redis_rpc_state;
             log_line("trade-gateway", "Redis state backend ready at " + settings.host + ":" +
                                       std::to_string(settings.port));
 #else
@@ -222,41 +208,6 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& g
     bool demo_pending = demo;
     uint64_t demo_not_before_mono_ns = 0;
 
-#ifdef LUMIN_GATEWAY_HAS_GRPC
-    std::shared_ptr<lumin::trade_gateway::MockAdapter> grpc_adapter;
-    std::unique_ptr<lumin::trade_gateway::GatewayCore> grpc_core;
-    std::unique_ptr<lumin::gw::TradeGatewayGrpcService> grpc_service;
-    std::unique_ptr<grpc::Server> grpc_server;
-    if (!grpc_addr.empty()) {
-        grpc_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-        grpc_core = std::make_unique<lumin::trade_gateway::GatewayCore>(grpc_adapter, rpc_state);
-        grpc_core->start();
-        grpc_service = std::make_unique<lumin::gw::TradeGatewayGrpcService>(
-            *grpc_core, [&app](const lumin::wire::ExecutionReport& report) {
-                return app.enqueue_external_report(report);
-            }, [&app](const lumin::wire::EntityCtrl& control) {
-                return app.enqueue_entity_control(control);
-            });
-        grpc::ServerBuilder builder;
-        builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
-        // The implementation serves two generated services, each with its
-        // own grpc::Service base subobject.
-        builder.RegisterService(static_cast<lumin::trading::v1::OrderService::Service*>(grpc_service.get()));
-        builder.RegisterService(static_cast<lumin::trading::v1::ParentOrderService::Service*>(grpc_service.get()));
-        grpc_server = builder.BuildAndStart();
-        if (!grpc_server) {
-            log_line("trade-gateway", "gRPC server failed to bind: " + grpc_addr);
-            return 1;
-        }
-        log_line("trade-gateway", "gRPC write ingress ready at " + grpc_addr);
-    }
-#else
-    if (!grpc_addr.empty()) {
-        log_line("trade-gateway", "gRPC support is not compiled into this build");
-        return 2;
-    }
-#endif
-
     while (!g_stop.load(std::memory_order_relaxed)) {
         const int step_result = app.step(get_ns_monotonic());
         if (step_result != 0) {
@@ -289,10 +240,6 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& g
                                   " demo_orders=" + std::to_string(app.demo_order_count()) +
                                   " demo_reports=" + std::to_string(app.demo_report_count()) +
                                   " reservation_events=" + std::to_string(app.reservation_event_count()));
-#ifdef LUMIN_GATEWAY_HAS_GRPC
-    if (grpc_server) grpc_server->Shutdown();
-    if (grpc_core) grpc_core->stop();
-#endif
     child_core->stop();
     return 0;
 }
@@ -369,12 +316,11 @@ int main(int argc, char** argv)
     }
     std::string topic_suffix;
     bool demo = false;
-    std::string grpc_addr;
     std::string env_file;
     bool force_memory = true;
     lumin::gw::Timing timing;
     std::string config_error;
-    if (!load_runtime_config(config_file, topic_suffix, demo, grpc_addr, env_file, force_memory, timing, config_error)) {
+    if (!load_runtime_config(config_file, topic_suffix, demo, env_file, force_memory, timing, config_error)) {
         FLUX_ERROR(flux::get("trade-gateway"), "invalid config {}: {}", config_file, config_error);
         flux::shutdown();
         return 2;
@@ -382,7 +328,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, demo, grpc_addr, env_file, force_memory, timing);
+    const int result = run_default(topic_suffix, demo, env_file, force_memory, timing);
     flux::shutdown();
     return result;
 }

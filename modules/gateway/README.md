@@ -32,10 +32,10 @@ modules/gateway/
 └── tests/                  # 通道平面/两个 App/e2e/业务内核回归
 ```
 
-当 CMake 找到 gRPC C++ 运行时和 `grpc_cpp_plugin` 时，`lumin-trade-gw`
-会编译网关侧 gRPC 兼容服务。生产架构中 Web → BFF → trade-manager，
-trade-manager 再通过 `lumin.tm.*` byte_channel 投递到网关。gRPC 监听地址统一
-配置在 `config/trade_gateway.toml` 或 `config/query_gateway.toml`，不通过启动参数传入。
+`lumin-trade-gw` 只使用 byte_channel，不编译或监听业务 gRPC 端口。生产架构中
+Web → BFF → trade-manager，trade-manager 再通过 `lumin.tm.*` byte_channel
+投递到网关。查询侧的 gRPC 只由独立的 `lumin-query-gw` 提供，监听地址配置在
+`config/query_gateway.toml`，不通过启动参数传入。
 
 同一地址上的 `lumin-query-gw` 同时提供查询侧的
 `ReportStream.Subscribe` 和 `QueryService.GetFills`。`GetFills` 从最近 1024
@@ -46,8 +46,8 @@ trade-manager 再通过 `lumin.tm.*` byte_channel 投递到网关。gRPC 监听�
 macOS 可先安装 `brew install grpc protobuf`，再重新配置构建目录：
 
 ```bash
-cmake -S modules/gateway -B /tmp/lumin_gateway_grpc_build
-cmake --build /tmp/lumin_gateway_grpc_build -j2
+cmake -S modules/gateway -B /tmp/lumin_gateway_build
+cmake --build /tmp/lumin_gateway_build -j2
 ```
 
 行情与信号网关位于同级目录 `modules/market_data`，由独立的
@@ -107,6 +107,6 @@ SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
 - query_gateway 的副本完全由 RESYNC 标记驱动重建;成交镜像上限 1024 条,
   权威状态在 trade_gateway 的 Redis 主快照。
 - trade_gateway 已按 `config/env.toml` 接入 RedisStateStore；子单状态使用 `state`
-  快照，gRPC 普通委托使用独立的 `rpc_state` 快照，避免两个 GatewayCore 互相覆盖。
+  快照。所有写命令均由 trade-manager 经 byte_channel 路由，网关进程不暴露 gRPC。
 - 完整计划与后续任务见
   `docs/plans/2026-11-09-gateway-dual-process.md`。

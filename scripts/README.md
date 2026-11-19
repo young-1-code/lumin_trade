@@ -39,7 +39,7 @@ bash scripts/start_trading_core.sh      # 核心组件按依赖顺序一起启�
 |---|---|---|
 | `mode` / `topic_suffix` | `shared` / 空 | 运行模式和 Shared 通道隔离后缀 |
 | `timing.*` | 见模板 | 心跳、重试、静默与推送超时 |
-| `grpc_addr` | 空 | 可选 gRPC 监听地址 |
+| `grpc_addr` | 空 | `trade_manager.toml` 的北向命令 gRPC 或 `query_gateway.toml` 的只读回报 gRPC 监听地址 |
 | `snapshot_file` / `signal_file` | `data/market_data` 下的 fixture | 行情和信号回放文件 |
 
 Shared IPC 目录仍由 `LUMIN_SHARED_MEMORY_PREFIX` 选择，CMake 并行度仍由 `LUMIN_BUILD_JOBS` 选择；这两个是构建/运行环境设置，不是组件业务参数。

@@ -227,8 +227,8 @@ function childrenOf(parent: ParentOrder): ChildOrder[] {
 }
 
 /**
- * 内存账本。交易核心的 gRPC 就绪后，写路径换成 trade_gateway、读路径换成 query_gateway，
- * 这里的方法签名就是那层适配的边界。
+ * 内存账本。交易核心的 gRPC 就绪后，写路径换成 trade-manager、读路径换成
+ * query_gateway，这里方法签名就是 BFF 适配边界。
  */
 export class Ledger {
   private orders: Order[];

@@ -103,7 +103,7 @@ lumin_trade/
 |---|---|---|
 | 通信契约 | `modules/comm_base/comm` | 40B 帧头、引擎/网关/行情报文、定点与标的编码；尺寸在编译期冻结 |
 | Redis 缓存 | `modules/comm_base/redis_cache` | 客户端抽象、本地 Map、异步命令队列；hiredis 客户端可选启用 |
-| 交易/查询网关 | `modules/gateway` | C++20 + `flux-log` 双进程 Shared 通道、交易 gRPC 写入和 query_gateway ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
+| 交易/查询网关 | `modules/gateway` | C++20 + `flux-log` 双进程 Shared 通道；trade_gateway 只消费 byte_channel 交易命令，query_gateway 提供 ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
 | 交易管理 `trade-manager` | 第一阶段核心已实现 | 北向 gRPC 适配器（可选生成绑定）、MySQL repository 边界与迁移、内存命令/outbox/订单/成交投影、自检和南向 byte_channel；不写 Redis |
 | 行情与信号网关 | `modules/market_data` | C++20 + `flux-log` 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |

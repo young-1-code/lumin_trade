@@ -61,11 +61,9 @@ mkdir -p "$LOG_DIR" "$CONFIG_DIR"
 rm -f "$LOG_DIR"/*.log
 
 QUERY_GRPC_ADDR="${LUMIN_MVP_QUERY_GRPC_ADDR:-}"
-TRADE_GRPC_ADDR="${LUMIN_MVP_GRPC_ADDR:-}"
 TRADE_MANAGER_GRPC_ADDR="${LUMIN_MVP_TRADE_MANAGER_GRPC_ADDR:-}"
 if [[ "$BFF_ENABLED" == "1" ]]; then
   QUERY_GRPC_ADDR="${QUERY_GRPC_ADDR:-127.0.0.1:55054}"
-  TRADE_GRPC_ADDR="${TRADE_GRPC_ADDR:-127.0.0.1:55051}"
   TRADE_MANAGER_GRPC_ADDR="${TRADE_MANAGER_GRPC_ADDR:-127.0.0.1:55052}"
 fi
 
@@ -86,7 +84,6 @@ mode = "shared"
 topic_suffix = "$SUFFIX"
 demo_mode = true
 memory_state = true
-grpc_addr = "$TRADE_GRPC_ADDR"
 env_file = "$ROOT_DIR/config/env.toml"
 EOF
 cat >"$CONFIG_DIR/trade_manager.toml" <<EOF
@@ -111,7 +108,6 @@ api_mode = "real"
 market_replay = false
 market_replay_interval_ms = 3000
 trade_manager_grpc_addr = "$TRADE_MANAGER_GRPC_ADDR"
-trade_gateway_grpc_addr = "$TRADE_GRPC_ADDR"
 query_gateway_grpc_addr = "$QUERY_GRPC_ADDR"
 EOF
 fi

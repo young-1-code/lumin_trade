@@ -11,7 +11,6 @@ export interface TradeBackendConfig {
   require_real_data: boolean;
   market_replay: boolean;
   market_replay_interval_ms: number;
-  trade_gateway_grpc_addr: string;
   trade_manager_grpc_addr: string;
   query_gateway_grpc_addr: string;
 }
@@ -42,7 +41,6 @@ export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     require_real_data: Boolean(values.require_real_data ?? false),
     market_replay: Boolean(values.market_replay ?? false),
     market_replay_interval_ms: Number(values.market_replay_interval_ms ?? 3000),
-    trade_gateway_grpc_addr: String(values.trade_gateway_grpc_addr ?? ''),
     trade_manager_grpc_addr: String(values.trade_manager_grpc_addr ?? ''),
     query_gateway_grpc_addr: String(values.query_gateway_grpc_addr ?? ''),
   };
