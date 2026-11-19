@@ -186,6 +186,9 @@ message TradeOrderRow {
   int64 average_fill_price_e4 = 12;
   uint64 version = 13;
   int64 updated_at_ns = 14;
+  uint32 side = 15;
+  uint32 biz = 16;
+  uint32 order_type = 17;
 }
 
 message TradeFillQuery {

@@ -305,6 +305,9 @@ grpc::Status TradeHistoryGrpcService::GetOrders(
         row.set_average_fill_price_e4(order.avg_fill_price);
         row.set_version(order.version);
         row.set_updated_at_ns(order.updated_ts_ns);
+        row.set_side(order.side);
+        row.set_biz(order.biz);
+        row.set_order_type(order.type);
         if (!writer->Write(row)) break;
     }
     return grpc::Status::OK;

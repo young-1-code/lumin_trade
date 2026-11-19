@@ -312,6 +312,33 @@ export class Ledger {
     return this.codeCatalog.map((item) => ({ ...item }));
   }
 
+  /** Restore the durable trade-manager projection before serving HTTP/WS reads. */
+  hydrateHistory(snapshot: { orders: Order[]; fills: Fill[]; parents?: ParentOrder[] }): void {
+    const allowed = new Set(this.accountCatalog.map((account) => account.acctId));
+    const orders = snapshot.orders.filter((order) => allowed.has(order.acctId));
+    const byId = new Map(this.orders.map((order) => [order.orderId, order]));
+    for (const order of orders) {
+      const existing = byId.get(order.orderId);
+      if (existing) Object.assign(existing, order);
+      else this.orders.push({ ...order });
+    }
+    const knownFills = new Set(this.fills.map((fill) => fill.fillId));
+    for (const fill of snapshot.fills) {
+      if (!allowed.has(fill.acctId) || knownFills.has(fill.fillId)) continue;
+      this.fills.push({ ...fill });
+      knownFills.add(fill.fillId);
+    }
+    const parentsById = new Map(this.parents.map((parent) => [parent.parentId, parent]));
+    for (const parent of snapshot.parents ?? []) {
+      if (!allowed.has(parent.acctId)) continue;
+      const existing = parentsById.get(parent.parentId) ?? this.parents.find((item) => parentIdKey(item.parentId) === parentIdKey(parent.parentId));
+      if (existing) Object.assign(existing, parent, { signalParams: { ...parent.signalParams } });
+      else this.parents.push({ ...parent, signalParams: { ...parent.signalParams } });
+    }
+    this.orders.sort((a, b) => b.updatedAt - a.updatedAt);
+    this.fills.sort((a, b) => b.tradedAt - a.tradedAt);
+  }
+
   watchlist() {
     return [...this.watchlistCatalog];
   }

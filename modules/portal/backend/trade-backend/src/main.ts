@@ -9,6 +9,7 @@ import { MarketReplay } from './replay/marketReplay.js';
 import { MARKET_REPLAY_DATA } from './replay/marketReplayData.js';
 import { TradeManagerGrpcClient, type TradeManagerClient } from './gateway/tradeManagerGrpc.js';
 import { TradeGatewayReportStream, type GatewayReportSource } from './gateway/tradeGatewayReports.js';
+import { TradeHistoryGrpcClient, type TradeHistorySource } from './gateway/tradeHistoryGrpc.js';
 import { loadTradeBackendConfig } from './config.js';
 import { createTradeMysqlRepository, loadMysqlConfig } from './storage/tradeMysqlRepository.js';
 import type { AuthUser } from './auth/authService.js';
@@ -32,6 +33,8 @@ export interface AppOptions {
   tradeManagerToken?: string;
   gatewayReportsAddress?: string;
   gatewayReportsToken?: string;
+  tradeHistory?: TradeHistorySource;
+  hydrateTradeHistory?: boolean;
   /** `mysql`/`database` loads admin accounts and users from config/env.toml. */
   storageMode?: 'memory' | 'mysql' | 'database';
   /** Reject local write fallbacks when no trade-manager/gateway is configured. */
@@ -106,6 +109,20 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       ? new TradeGatewayReportStream(options.gatewayReportsAddress, 500, options.gatewayReportsToken)
       : undefined
   );
+  const tradeHistory = options.tradeHistory ?? (
+    options.tradeManagerAddress
+      ? new TradeHistoryGrpcClient(options.tradeManagerAddress, options.tradeManagerToken)
+      : undefined
+  );
+  const shouldHydrateTradeHistory = options.hydrateTradeHistory ?? Boolean(useDatabase && tradeHistory);
+  if (tradeHistory && shouldHydrateTradeHistory) {
+    try {
+      const snapshot = await tradeHistory.snapshot(ledger.accounts().map((account) => account.acctId));
+      ledger.hydrateHistory(snapshot);
+    } catch (error) {
+      app.log.warn({ err: error }, 'trade-manager history bootstrap failed; continuing with live projections');
+    }
+  }
   gatewayReports?.start((report) => {
     // Ledger owns the event-kind dispatch so embedded and streaming callers
     // share the same de-duplication and WS publication path.
