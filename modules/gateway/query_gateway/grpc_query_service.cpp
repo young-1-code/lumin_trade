@@ -4,13 +4,38 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace lumin::gw {
+
+namespace {
+
+bool has_service_token(const grpc::ServerContext* context, const std::string& expected)
+{
+    if (expected.empty()) return true;
+    if (context == nullptr) return false;
+    const auto metadata = context->client_metadata();
+    const auto it = metadata.find("x-lumin-service-token");
+    return it != metadata.end() && std::string(it->second.data(), it->second.size()) == expected;
+}
+
+}  // namespace
+
+bool QueryGatewayReportService::authorized(const grpc::ServerContext* context) const
+{
+    return has_service_token(context, auth_token_);
+}
+
+bool QueryGatewayQueryService::authorized(const grpc::ServerContext* context) const
+{
+    return has_service_token(context, auth_token_);
+}
 
 grpc::Status QueryGatewayReportService::Subscribe(
     grpc::ServerContext* context, const lumin::trading::v1::ReportSub* request,
     grpc::ServerWriter<lumin::trading::v1::ReportEvent>* writer)
 {
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (context == nullptr || writer == nullptr) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "missing stream context");
     }
@@ -137,6 +162,7 @@ grpc::Status QueryGatewayQueryService::GetFills(
     grpc::ServerContext* context, const lumin::trading::v1::FillQueryReq* request,
     lumin::trading::v1::FillQueryRsp* response)
 {
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (context == nullptr || request == nullptr || response == nullptr) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "missing query context");
     }

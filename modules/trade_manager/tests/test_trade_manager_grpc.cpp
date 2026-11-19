@@ -41,6 +41,23 @@ void test_place_and_duplicate()
     lumin::trading::v1::TradeCommandAck restarted_response;
     assert(restarted_service.PlaceOrder(nullptr, &request, &restarted_response).ok());
     assert(restarted_response.command_id() != response.command_id());
+
+    lumin::trading::v1::TradeCancelOrderReq cancel;
+    cancel.set_request_id("cancel-1");
+    cancel.set_idempotency_key("cancel-idem");
+    cancel.set_order_id(response.order_id());
+    cancel.set_client_order_id(response.order_id());
+    cancel.set_account_id(7);
+    lumin::trading::v1::TradeCommandAck cancel_response;
+    assert(restarted_service.CancelOrder(nullptr, &cancel, &cancel_response).ok());
+
+    lumin::trading::v1::TradeCancelOrderReq wrong_account = cancel;
+    wrong_account.set_request_id("cancel-wrong-account");
+    wrong_account.set_idempotency_key("cancel-wrong-account-idem");
+    wrong_account.set_account_id(8);
+    lumin::trading::v1::TradeCommandAck wrong_account_response;
+    assert(restarted_service.CancelOrder(nullptr, &wrong_account, &wrong_account_response).error_code() ==
+           grpc::StatusCode::PERMISSION_DENIED);
 }
 
 void test_parent_and_action()
@@ -69,6 +86,7 @@ void test_parent_and_action()
     action.set_idempotency_key("action-idem");
     action.set_parent_id(create_response.parent_id());
     action.set_action(2);
+    action.set_account_id(7);
     lumin::trading::v1::TradeCommandAck action_response;
     assert(service.ParentAction(nullptr, &action, &action_response).ok());
     assert(action_response.parent_id() == create_response.parent_id());
@@ -78,6 +96,7 @@ void test_parent_and_action()
     create_action.set_idempotency_key("action-create-idem");
     create_action.set_parent_id(create_response.parent_id());
     create_action.set_action(1);  // Create is not a parent action.
+    create_action.set_account_id(7);
     lumin::trading::v1::TradeCommandAck create_action_response;
     assert(service.ParentAction(nullptr, &create_action, &create_action_response).error_code() ==
            grpc::StatusCode::INVALID_ARGUMENT);
@@ -88,6 +107,29 @@ void test_parent_and_action()
     invalid_algo.set_algo(99);
     lumin::trading::v1::TradeCommandAck invalid_algo_response;
     assert(service.CreateParent(nullptr, &invalid_algo, &invalid_algo_response).error_code() ==
+           grpc::StatusCode::INVALID_ARGUMENT);
+
+    lumin::trading::v1::TradeParentActionReq wrong_account = action;
+    wrong_account.set_request_id("action-wrong-account");
+    wrong_account.set_idempotency_key("action-wrong-account-idem");
+    wrong_account.set_account_id(8);
+    lumin::trading::v1::TradeCommandAck wrong_account_response;
+    assert(service.ParentAction(nullptr, &wrong_account, &wrong_account_response).error_code() ==
+           grpc::StatusCode::PERMISSION_DENIED);
+
+    lumin::trading::v1::TradePlaceOrderReq invalid_price;
+    invalid_price.set_request_id("req-invalid-price");
+    invalid_price.set_idempotency_key("idem-invalid-price");
+    invalid_price.set_account_id(7);
+    invalid_price.set_symbol("600519");
+    invalid_price.set_side(lumin::trading::v1::BUY);
+    invalid_price.set_order_type("limit");
+    invalid_price.set_quantity(100);
+    invalid_price.set_request_id("req-invalid-price");
+    invalid_price.set_idempotency_key("idem-invalid-price");
+    invalid_price.set_price_e4(0);
+    lumin::trading::v1::TradeCommandAck invalid_price_response;
+    assert(service.PlaceOrder(nullptr, &invalid_price, &invalid_price_response).error_code() ==
            grpc::StatusCode::INVALID_ARGUMENT);
 }
 

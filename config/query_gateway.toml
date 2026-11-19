@@ -1,6 +1,8 @@
 mode = "shared"
 topic_suffix = ""
 grpc_addr = "127.0.0.1:55054"
+# Optional shared-secret metadata for non-loopback gRPC deployments.
+grpc_token = ""
 
 [timing]
 heartbeat_ms = 1000

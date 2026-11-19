@@ -13,6 +13,7 @@
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
@@ -145,20 +146,49 @@ class QueryGwApp {
         result.boot_id = trade_boot_id_;
         result.epoch = report_epoch_;
         result.reports.reserve(replica_.fill_count());
+        std::unordered_set<uint64_t> authorized_parents;
         for (size_t i = 0; i < replica_.fill_count(); ++i) {
             const auto* report = replica_.fill_at(i);
             if (report != nullptr && (account_id == 0 || report->acct_id == account_id)) {
                 result.reports.push_back(*report);
+                if (report->parent_id != 0) authorized_parents.insert(report->parent_id);
             }
         }
-        // ParentState/Progress wire records do not carry account_id in the
-        // frozen layout. The BFF correlates them with the authorized parent
-        // created through trade-manager, so expose the current projection
-        // alongside execution reports.
-        result.parent_states = replica_.parent_states();
-        result.progress_snapshots = replica_.progress_snapshots();
-        result.ctrl_acks = replica_.ctrl_acks();
-        result.reservation_events = replica_.reservation_events();
+        // ParentState/Progress/CtrlAck have no account_id in the frozen wire
+        // layout. For an account-scoped request, fail closed unless the parent
+        // has already appeared in an account-scoped execution report. The
+        // unscoped internal stream still receives the complete projection.
+        if (account_id == 0) {
+            result.parent_states = replica_.parent_states();
+            result.progress_snapshots = replica_.progress_snapshots();
+            result.ctrl_acks = replica_.ctrl_acks();
+            result.reservation_events = replica_.reservation_events();
+        } else {
+            for (const auto& state : replica_.parent_states()) {
+                if (authorized_parents.contains(state.parent_id) ||
+                    replica_.parent_account_id(state.parent_id) == account_id) {
+                    result.parent_states.push_back(state);
+                }
+            }
+            for (const auto& progress : replica_.progress_snapshots()) {
+                if (authorized_parents.contains(progress.parent_id) ||
+                    replica_.parent_account_id(progress.parent_id) == account_id) {
+                    result.progress_snapshots.push_back(progress);
+                }
+            }
+            for (const auto& ack : replica_.ctrl_acks()) {
+                if (authorized_parents.contains(ack.entity_id) ||
+                    replica_.parent_account_id(ack.entity_id) == account_id) {
+                    result.ctrl_acks.push_back(ack);
+                }
+            }
+            for (const auto& event : replica_.reservation_events()) {
+                if (authorized_parents.contains(event.parent_id) ||
+                    replica_.parent_account_id(event.parent_id) == account_id) {
+                    result.reservation_events.push_back(event);
+                }
+            }
+        }
         return result;
     }
 

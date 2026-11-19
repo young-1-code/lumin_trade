@@ -11,8 +11,8 @@ import { codeName } from '../domain/seed.js';
 
 export interface TradeManagerClient {
   placeOrder(input: PlaceOrderRequest, idempotencyKey: string, actor: string): Promise<Order>;
-  cancelOrder(orderId: string, idempotencyKey: string, actor: string): Promise<void>;
-  cancelBatch(orderIds: string[], idempotencyKey: string, actor: string): Promise<{ cancelled: number }>;
+  cancelOrder(orderId: string, idempotencyKey: string, actor: string, accountId?: string): Promise<void>;
+  cancelBatch(orderIds: string[], idempotencyKey: string, actor: string, accountIds?: Record<string, string>): Promise<{ cancelled: number }>;
   createParent?(input: CreateParentRequest, idempotencyKey: string, actor: string): Promise<Pick<ParentOrder, 'parentId'>>;
   parentAction?(
     parentId: string,
@@ -157,12 +157,14 @@ function priceE4(value: string): bigint {
  */
 class GrpcClientBase {
   protected readonly origin: string;
+  private readonly serviceToken: string;
 
-  constructor(address: string) {
+  constructor(address: string, serviceToken = '') {
     const normalized = address.includes('://') ? address : `http://${address}`;
     const url = new URL(normalized);
     if (url.protocol !== 'http:') throw new Error('TRADE_MANAGER_GRPC_ADDR must use plaintext http:// for MVP');
     this.origin = url.origin;
+    this.serviceToken = serviceToken.trim();
   }
 
   protected unary(path: string, message: Buffer, metadata: Record<string, string>): Promise<Buffer> {
@@ -181,6 +183,7 @@ class GrpcClientBase {
         'content-type': 'application/grpc',
         te: 'trailers',
         'grpc-encoding': 'identity',
+        ...(this.serviceToken ? { 'x-lumin-service-token': this.serviceToken } : {}),
         ...metadata,
       });
       request.on('response', (headers) => {
@@ -230,6 +233,10 @@ class GrpcClientBase {
  * contract and acknowledgement fields.
  */
 export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManagerClient {
+  constructor(address: string, serviceToken = '') {
+    super(address, serviceToken);
+  }
+
   private static managerState(fields: Decoded): string {
     return fieldString(fields, 6, 'REJECTED');
   }
@@ -268,23 +275,25 @@ export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManag
     };
   }
 
-  async cancelOrder(orderId: string, idempotencyKey: string, actor: string): Promise<void> {
+  async cancelOrder(orderId: string, idempotencyKey: string, actor: string, accountId?: string): Promise<void> {
     const numeric = orderIdNumber(orderId);
     const fields = decodeMessage(await this.unary(
       '/lumin.trading.v1.TradeCommandService/CancelOrder',
       Buffer.concat([
         stringField(1, String(Date.now())), stringField(2, idempotencyKey),
         intField(3, numeric), intField(4, numeric), intField(5, numeric), intField(6, 1n),
+        intField(7, accountNumber(accountId ?? '')),
       ]),
       { 'idempotency-key': idempotencyKey },
     ));
     TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝撤单');
   }
 
-  async cancelBatch(orderIds: string[], idempotencyKey: string, actor: string): Promise<{ cancelled: number }> {
+  async cancelBatch(orderIds: string[], idempotencyKey: string, actor: string,
+    accountIds?: Record<string, string>): Promise<{ cancelled: number }> {
     let cancelled = 0;
     for (const orderId of orderIds) {
-      await this.cancelOrder(orderId, `${idempotencyKey}:${orderId}`, actor);
+      await this.cancelOrder(orderId, `${idempotencyKey}:${orderId}`, actor, accountIds?.[orderId]);
       cancelled += 1;
     }
     return { cancelled };
@@ -320,6 +329,7 @@ export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManag
         stringField(1, String(Date.now())), stringField(2, idempotencyKey), intField(3, parentIdNumber(parentId)),
         intField(4, actionCode[action]), intField(5, BigInt(Number(params?.remainingQty ?? 0))),
         intField(6, priceE4(String(params?.priceLimit ?? ''))),
+        intField(7, accountNumber(String(params?.acctId ?? ''))),
       ]),
       { 'idempotency-key': idempotencyKey },
     ));

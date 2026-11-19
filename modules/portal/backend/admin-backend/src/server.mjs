@@ -152,7 +152,15 @@ async function refreshStorageState() {
 }
 
 const json = async (req) => {
-  let body = ''; for await (const chunk of req) body += chunk;
+  const maxBytes = 1024 * 1024;
+  const declared = Number(req.headers['content-length'] || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) throw error(41301, '请求体过大', 413);
+  let body = ''; let size = 0;
+  for await (const chunk of req) {
+    size += Buffer.byteLength(chunk);
+    if (size > maxBytes) throw error(41301, '请求体过大', 413);
+    body += chunk;
+  }
   if (!body) return {};
   try { return JSON.parse(body); } catch { throw error(42201, '请求体不是有效 JSON'); }
 };
@@ -1111,7 +1119,7 @@ async function dispatch(req, res) {
   else if ((result = get('/admin/monitor/quotes', () => ok([{ name: '主行情源', state: '在线', lagMs: 38 }, { name: '备用行情源', state: '待命', lagMs: 54 }], requestId)))) {}
   else if ((result = write('POST', '/admin/audit-logs/export', (_, b, u) => { const exportId = randomUUID(); const rows = state.audits.filter((x) => !b.actor || x.actor === b.actor); audit(u, '导出 CSV', 'audit-logs', '已留痕', null, { exportId, rows: rows.length, filter: b }); return ok({ exportId, state: 'READY', rows: rows.length, downloadUrl: `/admin/audit-logs/exports/${exportId}` }, requestId); }, ['risk']))) {}
   else if ((result = get('/admin/audit-logs/exports/:id', (p) => ok({ exportId: p.id, state: 'READY', contentType: 'text/csv', rows: state.audits }, requestId), ['risk']))) {}
-  else if ((result = write('POST', '/admin/emergency/global-stop', (_, b, u) => { const reviewer = requireReviewer(u, b); const before = state.emergency.global; state.emergency.global = b.action === 'resume' ? 'RUNNING' : 'STOPPED'; const commandId = randomUUID(); audit(u, b.action === 'resume' ? '恢复运行' : '全局紧急停止', 'global', '已复核', before, state.emergency.global); return ok({ commandId, state: state.emergency.global, reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
+  else if ((result = write('POST', '/admin/emergency/global-stop', (_, b, u) => { const reviewer = requireReviewer(u, b); const before = state.emergency.global; state.emergency.global = b.action === 'resume' ? 'RUNNING' : 'STOPPED'; const commandId = randomUUID(); const dispatch = enqueueOutbox('GLOBAL_EMERGENCY_CONTROL', 'global', 'global', { commandId, action: b.action === 'resume' ? 'resume' : 'stop', state: state.emergency.global }, u.id); audit(u, b.action === 'resume' ? '恢复运行' : '全局紧急停止', 'global', '已复核待下发', before, state.emergency.global); return ok({ commandId, state: state.emergency.global, dispatchState: dispatch.state, reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/accounts/:id/freeze', (p, b, u) => { const a = state.accounts.find((x) => x.id === p.id); if (!a) throw error(42204, '资金账户不存在'); const reviewer = requireReviewer(u, b); const before = a.status; a.status = 'frozen'; a.lifecycleStatus = 'frozen'; a.updatedAt = now(); state.emergency.accounts.set(a.id, 'FROZEN'); addApprovalRecord({ targetType: 'fund_account', targetId: a.id, action: 'FREEZE', state: 'APPROVED', actor: u, reviewer, reason: b.reason || null }); enqueueOutbox('ACCOUNT_FROZEN', 'fund_account', a.id, { state: 'frozen' }, u.id); audit(u, '冻结账户', a.id, '已复核', before, 'frozen'); return ok({ accountId: a.id, state: 'FROZEN', reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/emergency/accounts/:id/thaw', (p, b, u) => { const a = state.accounts.find((x) => x.id === p.id); if (!a) throw error(42204, '资金账户不存在'); const reviewer = requireReviewer(u, b); const before = a.status; a.status = 'ok'; a.lifecycleStatus = 'active'; a.updatedAt = now(); state.emergency.accounts.delete(a.id); addApprovalRecord({ targetType: 'fund_account', targetId: a.id, action: 'THAW', state: 'APPROVED', actor: u, reviewer, reason: b.reason || null }); enqueueOutbox('ACCOUNT_THAWED', 'fund_account', a.id, { state: 'active' }, u.id); audit(u, '解冻账户', a.id, '已复核', before, 'ok'); return ok({ accountId: a.id, state: 'RUNNING', reviewerId: reviewer.id }, requestId); }, ['risk']))) {}
   else if ((result = write('POST', '/admin/alerts/:id/claim', (p, _, u) => { const a = state.alerts.find((x) => x.id === p.id); if (!a) throw error(42204, '告警不存在'); a.state = 'CLAIMED'; a.assignee = u.id; audit(u, '认领告警', a.id, '已生效'); return ok(a, requestId); }))) {}

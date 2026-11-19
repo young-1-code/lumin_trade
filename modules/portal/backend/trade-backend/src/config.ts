@@ -12,7 +12,9 @@ export interface TradeBackendConfig {
   market_replay: boolean;
   market_replay_interval_ms: number;
   trade_manager_grpc_addr: string;
+  trade_manager_grpc_token: string;
   query_gateway_grpc_addr: string;
+  query_gateway_grpc_token: string;
 }
 
 function parseValue(raw: string): string | number | boolean {
@@ -42,6 +44,8 @@ export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     market_replay: Boolean(values.market_replay ?? false),
     market_replay_interval_ms: Number(values.market_replay_interval_ms ?? 3000),
     trade_manager_grpc_addr: String(values.trade_manager_grpc_addr ?? ''),
+    trade_manager_grpc_token: String(process.env.TRADE_MANAGER_GRPC_TOKEN ?? values.trade_manager_grpc_token ?? ''),
     query_gateway_grpc_addr: String(values.query_gateway_grpc_addr ?? ''),
+    query_gateway_grpc_token: String(process.env.QUERY_GATEWAY_GRPC_TOKEN ?? values.query_gateway_grpc_token ?? ''),
   };
 }

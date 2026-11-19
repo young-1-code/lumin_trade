@@ -95,6 +95,14 @@ void test_fill_query_pagination_and_account_filter()
     assert(response.has_more());
     assert(response.fills(0).account_id() == 7);
 
+    // A configured service token must fail closed when the caller omits it.
+    QueryGatewayQueryService secured_service(app, "query-secret");
+    grpc::ServerContext unauthenticated_context;
+    lumin::trading::v1::FillQueryRsp unauthenticated_response;
+    const auto unauthenticated = secured_service.GetFills(
+        &unauthenticated_context, &request, &unauthenticated_response);
+    assert(unauthenticated.error_code() == grpc::StatusCode::UNAUTHENTICATED);
+
     lumin::trading::v1::FillQueryReq next;
     next.set_account_id(7);
     next.set_after_report_seq(1);

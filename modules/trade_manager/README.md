@@ -45,4 +45,8 @@ LUMIN_TRADE_MANAGER_MYSQL_URL='mysql://user:password@host:3306/lumin_trade_test'
 `lumin::trade_manager::TradeManagerGrpcService` 与
 `lumin::trade_manager::TradeHistoryGrpcService`；监听地址和存储模式配置在
 `config/trade_manager.toml`，使用 `bash scripts/start_trade_manager.sh` 启动。
+非回环监听必须配置 `grpc_token` 或环境变量
+`LUMIN_TRADE_MANAGER_GRPC_TOKEN`；BFF 使用对应的
+`trade_manager_grpc_token`/`TRADE_MANAGER_GRPC_TOKEN` 发送
+`x-lumin-service-token` 元数据。未配置 token 时拒绝非回环监听。
 未安装 gRPC 时核心、IPC 和 self-check 仍可构建。

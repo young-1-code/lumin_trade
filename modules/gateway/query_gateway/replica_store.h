@@ -106,6 +106,16 @@ class ReplicaStore {
     const wire::ExecutionReport* fill_at(size_t i) const { return i < fills_.size() ? &fills_[i] : nullptr; }
     uint64_t dropped_fills() const { return dropped_fills_; }
 
+    // ParentState/Progress/CtrlAck records do not carry an account id. Keep
+    // the ownership learned from execution reports separately from the
+    // bounded fill deque so account filtering remains correct after old fills
+    // roll out of the read replica.
+    uint32_t parent_account_id(uint64_t parent_id) const
+    {
+        const auto it = parent_accounts_.find(parent_id);
+        return it == parent_accounts_.end() ? 0U : it->second;
+    }
+
     bool resyncing() const { return resyncing_; }
     uint32_t last_resync_count() const { return last_resync_count_; }
 
@@ -116,6 +126,7 @@ class ReplicaStore {
         progress_.clear();
         t0_events_.clear();
         reservations_.clear();
+        parent_accounts_.clear();
         fills_.clear();
         resyncing_ = false;
         last_resync_count_ = 0;
@@ -168,6 +179,9 @@ class ReplicaStore {
         }
         wire::ExecutionReport report{};
         std::memcpy(&report, body, sizeof(report));
+        if (report.parent_id != 0 && report.acct_id != 0) {
+            parent_accounts_[report.parent_id] = report.acct_id;
+        }
         fills_.push_back(report);
         if (fills_.size() > kMaxFills) {
             fills_.pop_front();
@@ -181,6 +195,7 @@ class ReplicaStore {
     Store<wire::ProgressSnapshotMsg> progress_;
     Store<wire::T0EventMsg> t0_events_;
     std::map<uint64_t, std::map<uint8_t, wire::ResvEvent>> reservations_;
+    std::unordered_map<uint64_t, uint32_t> parent_accounts_;
     std::deque<wire::ExecutionReport> fills_;
     uint64_t dropped_fills_ = 0;
     bool resyncing_ = false;

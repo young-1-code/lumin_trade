@@ -94,6 +94,8 @@ void test_replica_and_resync()
     lumin::wire::ExecutionReport fill{};
     fill.client_order_id = 9001;
     fill.cl_ord_id = 77;
+    fill.parent_id = 100;
+    fill.acct_id = 7;
     fill.report_seq = 3;
     fill.filled_qty = 1000;
     lumin::wire::ResvEvent reservation{};
@@ -137,6 +139,13 @@ void test_replica_and_resync()
     const auto initial_report_epoch = report_snapshot.epoch;
     const auto filtered_snapshot = app.reports_snapshot(999);
     assert(filtered_snapshot.reports.empty());
+    const auto account_snapshot = app.reports_snapshot(7);
+    assert(account_snapshot.reports.size() == 1);
+    assert(account_snapshot.parent_states.size() == 1);
+    assert(account_snapshot.parent_states[0].parent_id == 100);
+    assert(account_snapshot.progress_snapshots.size() == 1);
+    assert(account_snapshot.ctrl_acks.size() == 1);
+    assert(account_snapshot.reservation_events.size() == 1);
 
     // --- ② RESYNC_BEGIN 先清空,再等待记录;END 收尾 ---
     lumin::wire::ResyncMark begin{};

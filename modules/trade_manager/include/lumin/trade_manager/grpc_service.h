@@ -7,6 +7,7 @@
 #pragma once
 
 #include <mutex>
+#include <string>
 
 #include <grpcpp/grpcpp.h>
 
@@ -17,7 +18,7 @@ namespace lumin::trade_manager {
 
 class TradeManagerGrpcService final : public lumin::trading::v1::TradeCommandService::Service {
 public:
-    explicit TradeManagerGrpcService(TradeManagerCore& core);
+    explicit TradeManagerGrpcService(TradeManagerCore& core, std::string auth_token = {});
 
     grpc::Status PlaceOrder(grpc::ServerContext* context,
                             const lumin::trading::v1::TradePlaceOrderReq* request,
@@ -39,14 +40,16 @@ private:
                                       const std::string& idempotency_digest,
                                       lumin::trading::v1::TradeCommandAck& response);
     static bool valid_side(lumin::trading::v1::Side side);
+    bool authorized(const grpc::ServerContext* context) const;
 
     TradeManagerCore& core_;
+    std::string auth_token_;
     std::mutex mutex_;
 };
 
 class TradeHistoryGrpcService final : public lumin::trading::v1::TradeHistoryService::Service {
 public:
-    explicit TradeHistoryGrpcService(std::shared_ptr<TradeRepository> repository);
+    explicit TradeHistoryGrpcService(std::shared_ptr<TradeRepository> repository, std::string auth_token = {});
 
     grpc::Status GetOrders(grpc::ServerContext* context,
                            const lumin::trading::v1::TradeOrderQuery* request,
@@ -56,7 +59,10 @@ public:
                           grpc::ServerWriter<lumin::trading::v1::TradeFillRow>* writer) override;
 
 private:
+    bool authorized(const grpc::ServerContext* context) const;
+
     std::shared_ptr<TradeRepository> repository_;
+    std::string auth_token_;
 };
 
 }  // namespace lumin::trade_manager

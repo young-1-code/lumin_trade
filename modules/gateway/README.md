@@ -36,6 +36,10 @@ modules/gateway/
 Web → BFF → trade-manager，trade-manager 再通过 `lumin.tm.*` byte_channel
 投递到网关。查询侧的 gRPC 只由独立的 `lumin-query-gw` 提供，监听地址配置在
 `config/query_gateway.toml`，不通过启动参数传入。
+部署到非本机地址时，同时设置 `grpc_token`（或环境变量
+`LUMIN_QUERY_GATEWAY_GRPC_TOKEN`）；BFF 通过 `query_gateway_grpc_token` 或
+`QUERY_GATEWAY_GRPC_TOKEN` 发送 `x-lumin-service-token` 元数据。未配置 token
+的 gRPC 仅允许监听回环地址。
 
 同一地址上的 `lumin-query-gw` 同时提供查询侧的
 `ReportStream.Subscribe` 和 `QueryService.GetFills`。`GetFills` 从最近 1024

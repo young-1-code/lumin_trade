@@ -196,17 +196,19 @@ class GrpcFrameDecoder {
 /** Dependency-free plaintext gRPC server-streaming client for query_gateway. */
 export class TradeGatewayReportStream implements GatewayReportSource {
   private readonly origin: string;
+  private readonly serviceToken: string;
   private stopped = true;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private session: http2.ClientHttp2Session | undefined;
   private request: http2.ClientHttp2Stream | undefined;
   private onReport: ((report: GatewayReportEvent) => void) | undefined;
 
-  constructor(address: string, private readonly reconnectMs = 500) {
+  constructor(address: string, private readonly reconnectMs = 500, serviceToken = '') {
     const normalized = address.includes('://') ? address : `http://${address}`;
     const url = new URL(normalized);
     if (url.protocol !== 'http:') throw new Error('QUERY_GATEWAY_GRPC_ADDR must use plaintext http:// for MVP');
     this.origin = url.origin;
+    this.serviceToken = serviceToken.trim();
   }
 
   start(onReport: (report: GatewayReportEvent) => void): void {
@@ -244,6 +246,7 @@ export class TradeGatewayReportStream implements GatewayReportSource {
       'content-type': 'application/grpc',
       te: 'trailers',
       'grpc-encoding': 'identity',
+      ...(this.serviceToken ? { 'x-lumin-service-token': this.serviceToken } : {}),
     });
     this.request = request;
     const decoder = new GrpcFrameDecoder();

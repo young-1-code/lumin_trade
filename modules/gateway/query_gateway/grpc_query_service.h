@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <utility>
 
 #include <grpcpp/grpcpp.h>
 
@@ -19,14 +21,18 @@ lumin::trading::v1::ReportEvent to_ctrl_ack_event(const wire::CtrlAck& ack);
 // while the step loop is mutating it.
 class QueryGatewayReportService final : public lumin::trading::v1::ReportStream::Service {
  public:
-    explicit QueryGatewayReportService(QueryGwApp& app) : app_(app) {}
+    explicit QueryGatewayReportService(QueryGwApp& app, std::string auth_token = {})
+        : app_(app), auth_token_(std::move(auth_token)) {}
 
     grpc::Status Subscribe(grpc::ServerContext* context,
                            const lumin::trading::v1::ReportSub* request,
                            grpc::ServerWriter<lumin::trading::v1::ReportEvent>* writer) override;
 
  private:
+    bool authorized(const grpc::ServerContext* context) const;
+
     QueryGwApp& app_;
+    std::string auth_token_;
 };
 
 // Unary read-side adapter for bounded fill history. The service returns a
@@ -34,14 +40,18 @@ class QueryGatewayReportService final : public lumin::trading::v1::ReportStream:
 // the fanout consumer.
 class QueryGatewayQueryService final : public lumin::trading::v1::QueryService::Service {
  public:
-    explicit QueryGatewayQueryService(QueryGwApp& app) : app_(app) {}
+    explicit QueryGatewayQueryService(QueryGwApp& app, std::string auth_token = {})
+        : app_(app), auth_token_(std::move(auth_token)) {}
 
     grpc::Status GetFills(grpc::ServerContext* context,
                           const lumin::trading::v1::FillQueryReq* request,
                           lumin::trading::v1::FillQueryRsp* response) override;
 
  private:
+    bool authorized(const grpc::ServerContext* context) const;
+
     QueryGwApp& app_;
+    std::string auth_token_;
 };
 
 }  // namespace lumin::gw

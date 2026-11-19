@@ -7,4 +7,6 @@ require_real_data = true
 market_replay = false
 market_replay_interval_ms = 3000
 trade_manager_grpc_addr = "127.0.0.1:55052"
+trade_manager_grpc_token = ""
 query_gateway_grpc_addr = "127.0.0.1:55054"
+query_gateway_grpc_token = ""

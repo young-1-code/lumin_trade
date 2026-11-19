@@ -3,6 +3,7 @@
 #include "lumin/config/env.hpp"
 
 #include <cstring>
+#include <cstdlib>
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -104,19 +105,30 @@ int self_check()
     return 0;
 }
 
+bool grpc_address_is_loopback(const std::string& address)
+{
+    const auto separator = address.rfind(':');
+    std::string host = separator == std::string::npos ? address : address.substr(0, separator);
+    if (host.size() >= 2 && host.front() == '[' && host.back() == ']') {
+        host = host.substr(1, host.size() - 2);
+    }
+    return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
+
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
 int serve_grpc(const std::string& address,
                const lumin::trade_manager::IpcConfig& config,
                lumin::trade_manager::IpcTransport& transport,
-               std::shared_ptr<TradeRepository> repository)
+               std::shared_ptr<TradeRepository> repository,
+               const std::string& auth_token)
 {
     TradeManagerCore manager(repository);
     lumin::trade_manager::IpcEventConsumer event_consumer;
     if (event_consumer.init(config) != 0) return 1;
     lumin::trade_manager::TradeProjector projector(repository);
 
-    lumin::trade_manager::TradeManagerGrpcService service(manager);
-    lumin::trade_manager::TradeHistoryGrpcService history_service(repository);
+    lumin::trade_manager::TradeManagerGrpcService service(manager, auth_token);
+    lumin::trade_manager::TradeHistoryGrpcService history_service(repository, auth_token);
     grpc::ServerBuilder builder;
     builder.AddListeningPort(address, grpc::InsecureServerCredentials());
     builder.RegisterService(&service);
@@ -176,6 +188,7 @@ int run_worker(const lumin::trade_manager::IpcConfig& config,
 struct RuntimeConfig {
     lumin::trade_manager::IpcConfig ipc;
     std::string grpc_addr;
+    std::string grpc_token;
     std::string storage_mode = "memory";
     std::string env_file = "config/env.toml";
     bool require_persistent_storage = false;
@@ -191,6 +204,10 @@ bool load_config(const std::string& path, RuntimeConfig& runtime, std::string& e
     }
     runtime.ipc.topic_suffix = lumin::config::string_value(*document, "topic_suffix");
     runtime.grpc_addr = lumin::config::string_value(*document, "grpc_addr");
+    runtime.grpc_token = lumin::config::string_value(*document, "grpc_token");
+    if (const char* token = std::getenv("LUMIN_TRADE_MANAGER_GRPC_TOKEN"); token != nullptr) {
+        runtime.grpc_token = token;
+    }
     runtime.storage_mode = lumin::config::string_value(*document, "storage_mode", "memory");
     runtime.env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
     runtime.require_persistent_storage = lumin::config::boolean_value(*document, "require_persistent_storage", false);
@@ -269,9 +286,29 @@ int main(int argc, char** argv)
     }
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);
+#ifndef LUMIN_TRADE_MANAGER_HAS_GRPC
+    // A configured gRPC address is part of the northbound contract.  Do not
+    // silently fall back to a worker-only process when this build lacks the
+    // gRPC runtime: the BFF would otherwise see a healthy process while every
+    // order request fails at the connection boundary.
+    if (!runtime.grpc_addr.empty()) {
+        FLUX_ERROR(flux::get("trade-manager"),
+                   "gRPC address {} is configured but this build has no gRPC support",
+                   runtime.grpc_addr);
+        flux::shutdown();
+        return 2;
+    }
+#endif
+    if (!runtime.grpc_addr.empty() && !grpc_address_is_loopback(runtime.grpc_addr) && runtime.grpc_token.empty()) {
+        FLUX_ERROR(flux::get("trade-manager"),
+                   "gRPC address {} is not loopback; set grpc_token before exposing the service",
+                   runtime.grpc_addr);
+        flux::shutdown();
+        return 2;
+    }
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
     if (!runtime.grpc_addr.empty()) {
-        const int result = serve_grpc(runtime.grpc_addr, runtime.ipc, transport, repository);
+        const int result = serve_grpc(runtime.grpc_addr, runtime.ipc, transport, repository, runtime.grpc_token);
         flux::shutdown();
         return result;
     }

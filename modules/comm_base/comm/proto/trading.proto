@@ -136,6 +136,8 @@ message TradeCancelOrderReq {
   uint64 client_order_id = 4;
   uint64 cl_ord_id = 5;
   uint32 reason = 6;
+  // Account namespace used for ownership checks and idempotency scoping.
+  uint64 account_id = 7;
 }
 
 message TradeCreateParentReq {
@@ -159,6 +161,8 @@ message TradeParentActionReq {
   uint32 action = 4;
   int64 remaining_qty = 5;
   int64 price_limit_e4 = 6;
+  // Account namespace used for ownership checks and action idempotency.
+  uint64 account_id = 7;
 }
 
 message TradeOrderQuery {

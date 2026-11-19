@@ -11,6 +11,7 @@
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -64,7 +65,7 @@ void print_help()
         lumin::gw::kTopicGwFanout);
 }
 
-bool load_runtime_config(const std::string& path, std::string& topic_suffix, std::string& grpc_addr,
+bool load_runtime_config(const std::string& path, std::string& topic_suffix, std::string& grpc_addr, std::string& grpc_token,
                          lumin::gw::Timing& timing, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
@@ -75,6 +76,10 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, std
     }
     topic_suffix = lumin::config::string_value(*document, "topic_suffix");
     grpc_addr = lumin::config::string_value(*document, "grpc_addr");
+    grpc_token = lumin::config::string_value(*document, "grpc_token");
+    if (const char* token = std::getenv("LUMIN_QUERY_GATEWAY_GRPC_TOKEN"); token != nullptr) {
+        grpc_token = token;
+    }
     if (const auto* table = lumin::config::table_value(*document, "timing")) {
         timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
         timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", timing.silence_ms);
@@ -92,8 +97,21 @@ void init_logging()
     flux::init(std::move(config));
 }
 
-int run_default(const std::string& topic_suffix, const std::string& grpc_addr, const lumin::gw::Timing& timing)
+bool grpc_address_is_loopback(const std::string& address)
 {
+    const auto separator = address.rfind(':');
+    std::string host = separator == std::string::npos ? address : address.substr(0, separator);
+    if (host.size() >= 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
+    return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
+
+int run_default(const std::string& topic_suffix, const std::string& grpc_addr, const std::string& grpc_token,
+                const lumin::gw::Timing& timing)
+{
+    if (!grpc_addr.empty() && !grpc_address_is_loopback(grpc_addr) && grpc_token.empty()) {
+        log_line("query-gateway", "refusing non-loopback gRPC without grpc_token");
+        return 2;
+    }
     lumin::gw::QueryGwConfig cfg;
     cfg.type = MemoryType::Shared;
     cfg.topic_suffix = topic_suffix;
@@ -114,8 +132,8 @@ int run_default(const std::string& topic_suffix, const std::string& grpc_addr, c
     std::unique_ptr<lumin::gw::QueryGatewayQueryService> grpc_query_service;
     std::unique_ptr<grpc::Server> grpc_server;
     if (!grpc_addr.empty()) {
-        grpc_service = std::make_unique<lumin::gw::QueryGatewayReportService>(app);
-        grpc_query_service = std::make_unique<lumin::gw::QueryGatewayQueryService>(app);
+        grpc_service = std::make_unique<lumin::gw::QueryGatewayReportService>(app, grpc_token);
+        grpc_query_service = std::make_unique<lumin::gw::QueryGatewayQueryService>(app, grpc_token);
         grpc::ServerBuilder builder;
         builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
         builder.RegisterService(grpc_service.get());
@@ -209,9 +227,10 @@ int main(int argc, char** argv)
     }
     std::string topic_suffix;
     std::string grpc_addr;
+    std::string grpc_token;
     lumin::gw::Timing timing;
     std::string config_error;
-    if (!load_runtime_config(config_file, topic_suffix, grpc_addr, timing, config_error)) {
+    if (!load_runtime_config(config_file, topic_suffix, grpc_addr, grpc_token, timing, config_error)) {
         FLUX_ERROR(flux::get("query-gateway"), "invalid config {}: {}", config_file, config_error);
         flux::shutdown();
         return 2;
@@ -219,7 +238,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, grpc_addr, timing);
+    const int result = run_default(topic_suffix, grpc_addr, grpc_token, timing);
     flux::shutdown();
     return result;
 }

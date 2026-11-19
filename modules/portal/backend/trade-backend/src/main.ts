@@ -29,7 +29,9 @@ export interface AppOptions {
   gatewayReports?: GatewayReportSource;
   /** Preferred northbound trade-manager command endpoint. */
   tradeManagerAddress?: string;
+  tradeManagerToken?: string;
   gatewayReportsAddress?: string;
+  gatewayReportsToken?: string;
   /** `mysql`/`database` loads admin accounts and users from config/env.toml. */
   storageMode?: 'memory' | 'mysql' | 'database';
   /** Reject local write fallbacks when no trade-manager/gateway is configured. */
@@ -97,11 +99,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   const auth = options.auth ?? new AuthService(storedUsers);
   const idempotency = new IdempotencyStore();
   const tradeManager = options.tradeManager ?? (
-    options.tradeManagerAddress ? new TradeManagerGrpcClient(options.tradeManagerAddress) : undefined
+    options.tradeManagerAddress ? new TradeManagerGrpcClient(options.tradeManagerAddress, options.tradeManagerToken) : undefined
   );
   const gatewayReports = options.gatewayReports ?? (
     options.gatewayReportsAddress
-      ? new TradeGatewayReportStream(options.gatewayReportsAddress)
+      ? new TradeGatewayReportStream(options.gatewayReportsAddress, 500, options.gatewayReportsToken)
       : undefined
   );
   gatewayReports?.start((report) => {
@@ -147,7 +149,9 @@ async function main(): Promise<void> {
     marketReplay: config.market_replay,
     marketReplayIntervalMs: config.market_replay_interval_ms,
     tradeManagerAddress: config.trade_manager_grpc_addr || undefined,
+    tradeManagerToken: config.trade_manager_grpc_token || undefined,
     gatewayReportsAddress: config.query_gateway_grpc_addr || undefined,
+    gatewayReportsToken: config.query_gateway_grpc_token || undefined,
     storageMode: config.storage_mode as 'memory' | 'mysql' | 'database',
     requireRealData: config.require_real_data,
     envFile: config.env_file,

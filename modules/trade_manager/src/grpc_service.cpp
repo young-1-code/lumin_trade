@@ -4,6 +4,7 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <utility>
 
 namespace lumin::trade_manager {
 namespace {
@@ -29,9 +30,24 @@ std::string digest(uint64_t value)
 
 uint8_t order_type(const std::string& value)
 {
+    if (value == "limit") return static_cast<uint8_t>(wire::OrdType::kLimit);
     if (value == "market_opponent") return static_cast<uint8_t>(wire::OrdType::kMarketOpponent);
     if (value == "market_own_best") return static_cast<uint8_t>(wire::OrdType::kMarketOwnBest);
-    return static_cast<uint8_t>(wire::OrdType::kLimit);
+    // Keep the BFF's public aliases explicit at the service boundary rather
+    // than silently treating an unknown order type as a limit order.
+    if (value == "counterparty" || value == "market") {
+        return static_cast<uint8_t>(wire::OrdType::kMarketOpponent);
+    }
+    if (value == "queue") return static_cast<uint8_t>(wire::OrdType::kMarketOwnBest);
+    return 0;
+}
+
+uint8_t biz_type(const std::string& value)
+{
+    if (value.empty() || value == "spot") return static_cast<uint8_t>(wire::Biz::kSpot);
+    if (value == "margin") return static_cast<uint8_t>(wire::Biz::kFinBuy);
+    if (value == "future") return static_cast<uint8_t>(wire::Biz::kFuture);
+    return 0;
 }
 
 uint8_t action_type(uint32_t action)
@@ -43,16 +59,31 @@ uint8_t action_type(uint32_t action)
 
 }  // namespace
 
-TradeManagerGrpcService::TradeManagerGrpcService(TradeManagerCore& core) : core_(core) {}
+TradeManagerGrpcService::TradeManagerGrpcService(TradeManagerCore& core, std::string auth_token)
+    : core_(core), auth_token_(std::move(auth_token)) {}
+
+bool TradeManagerGrpcService::authorized(const grpc::ServerContext* context) const
+{
+    if (auth_token_.empty()) return true;
+    if (context == nullptr) return false;
+    const auto metadata = context->client_metadata();
+    const auto it = metadata.find("x-lumin-service-token");
+    if (it == metadata.end()) return false;
+    return std::string(it->second.data(), it->second.size()) == auth_token_;
+}
 
 grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
                                                  const lumin::trading::v1::TradePlaceOrderReq* request,
                                                  lumin::trading::v1::TradeCommandAck* response)
 {
-    (void)context;
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    const uint8_t mapped_order_type = request == nullptr ? 0 : order_type(request->order_type());
+    const uint8_t mapped_biz_type = request == nullptr ? 0 : biz_type(request->biz_type());
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
         request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
-        request->symbol().empty() || request->quantity() <= 0 || !valid_side(request->side())) {
+        request->symbol().empty() || request->symbol().size() >= 16 || request->quantity() <= 0 ||
+        request->price_e4() <= 0 || mapped_order_type == 0 || mapped_biz_type == 0 ||
+        !valid_side(request->side())) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid trade order");
     }
     std::lock_guard<std::mutex> lock(mutex_);
@@ -70,8 +101,8 @@ grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
     std::strncpy(command.symbol, request->symbol().c_str(), sizeof(command.symbol) - 1);
     command.side = request->side() == lumin::trading::v1::SELL ? static_cast<uint8_t>(wire::Side::kSell)
                                                                 : static_cast<uint8_t>(wire::Side::kBuy);
-    command.type = order_type(request->order_type());
-    command.biz = static_cast<uint8_t>(wire::Biz::kSpot);
+    command.type = mapped_order_type;
+    command.biz = mapped_biz_type;
     command.source = request->source() == 2 ? static_cast<uint8_t>(wire::TradeCommandSource::kExternal)
                                             : static_cast<uint8_t>(wire::TradeCommandSource::kWeb);
     command.price = request->price_e4();
@@ -87,19 +118,28 @@ grpc::Status TradeManagerGrpcService::CancelOrder(grpc::ServerContext* context,
                                                   const lumin::trading::v1::TradeCancelOrderReq* request,
                                                   lumin::trading::v1::TradeCommandAck* response)
 {
-    (void)context;
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
+        request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
         request->client_order_id() == 0) {
-        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "client_order_id and idempotency_key are required");
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
+                            "account_id, client_order_id and idempotency_key are required");
+    }
+    TradeOrder order{};
+    const auto repository = core_.repository();
+    if (!repository || !repository->get_order(request->order_id() == 0 ? request->client_order_id() : request->order_id(), order) ||
+        order.acct_id != request->account_id()) {
+        return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, "order account ownership check failed");
     }
     std::lock_guard<std::mutex> lock(mutex_);
     wire::TradeCancelCommand command{};
-    command.command_id = hash_key("cancel-command:" + request->idempotency_key());
+    command.command_id = hash_key("cancel-command:" + std::to_string(request->account_id()) + ":" +
+                                 request->idempotency_key());
     command.order_id = request->order_id();
     command.client_order_id = request->client_order_id();
     command.cl_ord_id = request->cl_ord_id();
     command.request_id = hash_key(request->request_id());
-    command.idempotency_hash = hash_key(request->idempotency_key());
+    command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
     command.reason = static_cast<uint8_t>(request->reason());
     CommandAck ack{};
     const int result = core_.submit_cancel(command, ack);
@@ -111,10 +151,12 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
                                                    const lumin::trading::v1::TradeCreateParentReq* request,
                                                    lumin::trading::v1::TradeCommandAck* response)
 {
-    (void)context;
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
         request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
-        request->symbol().empty() || request->target_qty() <= 0 || request->time_end_ns() <= request->time_start_ns() ||
+        request->symbol().empty() || request->symbol().size() >= 16 || request->target_qty() <= 0 ||
+        request->price_limit_e4() < 0 || request->time_start_ns() <= 0 ||
+        request->time_end_ns() <= request->time_start_ns() ||
         !valid_side(request->side()) || (request->algo() != 1 && request->algo() != 2)) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid parent order");
     }
@@ -149,20 +191,32 @@ grpc::Status TradeManagerGrpcService::ParentAction(grpc::ServerContext* context,
                                                    const lumin::trading::v1::TradeParentActionReq* request,
                                                    lumin::trading::v1::TradeCommandAck* response)
 {
-    (void)context;
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
-        request->parent_id() == 0 || action_type(request->action()) == 0) {
+        request->account_id() == 0 || request->account_id() > std::numeric_limits<uint32_t>::max() ||
+        request->parent_id() == 0 || action_type(request->action()) == 0 ||
+        request->remaining_qty() < 0 || request->price_limit_e4() < 0 ||
+        (request->action() == 6 && request->remaining_qty() == 0)) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid parent action");
+    }
+    TradeOrder parent{};
+    const auto repository = core_.repository();
+    if (!repository || !repository->get_order(request->parent_id(), parent) ||
+        parent.acct_id != request->account_id()) {
+        return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, "parent account ownership check failed");
     }
     std::lock_guard<std::mutex> lock(mutex_);
     wire::TradeEntityCommand command{};
     command.request_id = hash_key(request->request_id());
-    command.idempotency_hash = hash_key(std::to_string(request->parent_id()) + ":" + request->idempotency_key());
-    command.command_id = hash_key("parent-action:" + std::to_string(request->parent_id()) + ":" + request->idempotency_key());
+    command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" +
+                                        std::to_string(request->parent_id()) + ":" + request->idempotency_key());
+    command.command_id = hash_key("parent-action:" + std::to_string(request->account_id()) + ":" +
+                                  std::to_string(request->parent_id()) + ":" + request->idempotency_key());
     command.control.ctrl_id = command.command_id;
     command.control.entity_id = request->parent_id();
     command.control.entity = 1;
     command.control.action = action_type(request->action());
+    command.control.acct_id = static_cast<uint32_t>(request->account_id());
     command.control.total_qty = request->remaining_qty();
     command.control.price_lo = request->price_limit_e4();
     command.control.price_hi = request->price_limit_e4();
@@ -204,9 +258,19 @@ bool TradeManagerGrpcService::valid_side(lumin::trading::v1::Side side)
     return side == lumin::trading::v1::BUY || side == lumin::trading::v1::SELL;
 }
 
-TradeHistoryGrpcService::TradeHistoryGrpcService(std::shared_ptr<TradeRepository> repository)
-    : repository_(std::move(repository))
+TradeHistoryGrpcService::TradeHistoryGrpcService(std::shared_ptr<TradeRepository> repository, std::string auth_token)
+    : repository_(std::move(repository)), auth_token_(std::move(auth_token))
 {
+}
+
+bool TradeHistoryGrpcService::authorized(const grpc::ServerContext* context) const
+{
+    if (auth_token_.empty()) return true;
+    if (context == nullptr) return false;
+    const auto metadata = context->client_metadata();
+    const auto it = metadata.find("x-lumin-service-token");
+    if (it == metadata.end()) return false;
+    return std::string(it->second.data(), it->second.size()) == auth_token_;
 }
 
 grpc::Status TradeHistoryGrpcService::GetOrders(
@@ -214,6 +278,7 @@ grpc::Status TradeHistoryGrpcService::GetOrders(
     const lumin::trading::v1::TradeOrderQuery* request,
     grpc::ServerWriter<lumin::trading::v1::TradeOrderRow>* writer)
 {
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (context == nullptr || request == nullptr || writer == nullptr || repository_ == nullptr) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid order query");
     }
@@ -250,6 +315,7 @@ grpc::Status TradeHistoryGrpcService::GetFills(
     const lumin::trading::v1::TradeFillQuery* request,
     grpc::ServerWriter<lumin::trading::v1::TradeFillRow>* writer)
 {
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
     if (context == nullptr || request == nullptr || writer == nullptr || repository_ == nullptr) {
         return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid fill query");
     }

@@ -190,7 +190,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
           ? keyHeader
           : `cancel-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-        await deps.tradeManager.cancelOrder(orderId, commandKey, session.name);
+        await deps.tradeManager.cancelOrder(orderId, commandKey, session.name, current.acctId);
       }
       ledger.cancelOrder(orderId, session.name);
       void reply.status(200).send(remember(idempotency, request, null, scope));
@@ -218,13 +218,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           .filter((order) => !filter.bizType || order.bizType === filter.bizType)
           .filter((order) => !filter.code || order.code === filter.code)
           .filter((order) => order.orderId.startsWith('GW-'))
-          .map((order) => order.orderId);
+          .map((order) => ({ orderId: order.orderId, acctId: order.acctId }));
         if (candidates.length > 0) {
           const keyHeader = request.headers['idempotency-key'];
           const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
             ? keyHeader
             : `cancel-batch-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          const managerResult = await deps.tradeManager.cancelBatch(candidates, commandKey, session.name);
+          const managerResult = await deps.tradeManager.cancelBatch(
+            candidates.map((candidate) => candidate.orderId),
+            commandKey,
+            session.name,
+            Object.fromEntries(candidates.map((candidate) => [candidate.orderId, candidate.acctId])),
+          );
           if (managerResult.cancelled !== candidates.length) {
             throw new ApiError(20002, '交易管理器未能撤销全部委托', 502);
           }

@@ -1,6 +1,8 @@
 mode = "shared"
 topic_suffix = ""
 grpc_addr = "127.0.0.1:55052"
+# Optional shared-secret metadata for non-loopback gRPC deployments.
+grpc_token = ""
 # 本地开发默认使用内存仓储；生产环境应改为 mysql 并设置
 # require_persistent_storage=true，防止命令和投影在重启后丢失。
 storage_mode = "memory"
