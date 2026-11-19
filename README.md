@@ -212,7 +212,7 @@ bash scripts/start_portal.sh         # trade/admin BFF、ops agent、两个 Web
 bash scripts/start_t0_strategy.sh    # T0 策略进程（按需）
 ```
 
-端口、地址、Shared topic 后缀、回放文件和 gRPC 监听地址直接编辑对应的配置文件。启动脚本只传入 `--config FILE`（Node/Python 通过 `LUMIN_CONFIG_FILE` 选择文件），不再通过 `PORT`、`HOST` 或 `VITE_*` 传入业务参数；临时切换配置时设置 `LUMIN_CONFIG_FILE`。
+端口、地址、Shared topic 后缀、回放文件和 gRPC 监听地址直接编辑对应的配置文件。启动脚本只传入 `--config FILE`（Node/Python 通过 `LUMIN_CONFIG_FILE` 选择文件），不再通过 `PORT`、`HOST` 或 `VITE_*` 传入业务参数；单独启动组件时临时切换配置可设置 `LUMIN_CONFIG_FILE`。编排全部交易核心时，可用 `LUMIN_TRADE_MANAGER_CONFIG_FILE`、`LUMIN_MARKET_DATA_CONFIG_FILE`、`LUMIN_STRATEGY_CONFIG_FILE`、`LUMIN_T0_CONFIG_FILE`、`LUMIN_TRADE_GATEWAY_CONFIG_FILE` 和 `LUMIN_QUERY_GATEWAY_CONFIG_FILE` 分别选择配置。
 
 逐个启动时可使用 `scripts/README.md` 中的组件脚本。交易终端默认访问 `http://localhost:9990`，管理后台默认访问 `http://localhost:9991`，实际地址以 `config/trade_web.toml` 和 `config/admin_web.toml` 为准。
 

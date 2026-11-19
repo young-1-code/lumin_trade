@@ -13,9 +13,9 @@ bash scripts/start_admin_web.sh           # 管理后台，读取 config/admin_w
 bash scripts/start_portal.sh              # 一次启动以上五个组件
 ```
 
-组件端口、BFF 地址、API 模式和 Agent 参数统一编辑对应的 `config/*.toml`。启动脚本只传入配置文件，不再接受 `PORT`、`HOST` 或 `VITE_*` 业务参数。需要临时选择另一份配置时设置 `LUMIN_CONFIG_FILE=/绝对或相对路径`。
+组件端口、BFF 地址、API 模式和 Agent 参数统一编辑对应的 `config/*.toml`。启动脚本只传入配置文件，不再接受 `PORT`、`HOST` 或 `VITE_*` 业务参数。单独启动组件时需要临时选择另一份配置，可设置 `LUMIN_CONFIG_FILE=/绝对或相对路径`。
 
-Agent 默认使用配置文件中的本地开发凭证 `ops-agent-local-dev`；部署时直接修改 `config/ops_monitor_agent.toml` 和 `config/admin_backend.toml` 中的服务认证配置。
+`ops-monitor-agent` 与 `admin-backend` 的服务认证必须显式提供 `OPS_AGENT_SERVICE_TOKEN`；持久化模式不会接受空值或公开开发默认值。仅 `ADMIN_BACKEND_STORAGE=memory` 的本地测试保留 fixture 兼容。
 
 ## 交易核心
 
@@ -29,7 +29,7 @@ bash scripts/start_t0_strategy.sh       # T0 策略进程
 bash scripts/start_trading_core.sh      # 核心组件按依赖顺序一起启动
 ```
 
-所有组件的运行参数集中在根目录 `config/*.toml`。启动脚本只选择默认配置文件并传给组件；不再通过启动参数或环境变量覆盖业务参数。需要临时使用另一份配置时，仅设置 `LUMIN_CONFIG_FILE=/绝对或相对路径`。
+所有组件的运行参数集中在根目录 `config/*.toml`。启动脚本只选择默认配置文件并传给组件；不再通过启动参数或环境变量覆盖业务参数。单独启动组件时可设置 `LUMIN_CONFIG_FILE=/绝对或相对路径`。编排全部交易核心时，可用 `LUMIN_TRADE_MANAGER_CONFIG_FILE`、`LUMIN_MARKET_DATA_CONFIG_FILE`、`LUMIN_STRATEGY_CONFIG_FILE`、`LUMIN_T0_CONFIG_FILE`、`LUMIN_TRADE_GATEWAY_CONFIG_FILE` 和 `LUMIN_QUERY_GATEWAY_CONFIG_FILE` 分别选择配置；未设置时使用根目录默认文件，`LUMIN_CONFIG_FILE` 作为统一覆盖兼容。
 
 核心配置文件：`market_data.toml`、`strategy_engine.toml`、`trade_gateway.toml`、`query_gateway.toml`、`trade_manager.toml`、`t0_strategy.toml`。
 
