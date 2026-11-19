@@ -5,7 +5,7 @@ import { loadDatabaseConfig, redactDatabaseConfig } from './database-config.mjs'
 
 // 管理域迁移统一放在仓库根目录的 db_migrate，和其他服务的数据库迁移集中管理。
 const migrationDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../db_migrate');
-const migrationFiles = ['001_admin_domain.sql', '002_admin_user_root.sql'];
+const migrationFiles = ['001_admin_domain.sql', '002_admin_user_root.sql', '003_admin_idempotency.sql'];
 
 const json = (value, fallback = {}) => JSON.stringify(value ?? fallback);
 const parseJson = (value, fallback) => {
@@ -41,6 +41,12 @@ function rowsToState(state, users, rows) {
   state.dispatches = rows.dispatches.map((row) => ({ id: row.id, type: row.config_type, version: row.version, target: row.target, state: row.state, latencyMs: row.latency_ms, errorCode: row.error_code, time: row.time?.toISOString?.() || row.time }));
   state.audits = rows.audits.map((row) => ({ id: row.id, time: row.created_at?.toISOString?.() || row.created_at, actor: row.actor_id, role: row.actor_role, ip: row.source_ip, action: row.action, target: row.target_id, result: row.result, before: parseJson(row.before_json, null), after: parseJson(row.after_json, null) }));
   state.outbox = rows.outbox.map((row) => ({ id: row.id, type: row.event_type, aggregateType: row.aggregate_type, aggregateId: row.aggregate_id, actorId: row.actor_id, payload: parseJson(row.payload_json, {}), state: row.state, publishedAt: row.published_at?.toISOString?.() || row.published_at, createdAt: row.created_at?.toISOString?.() || row.created_at }));
+  state.idempotency.clear();
+  for (const row of rows.idempotency || []) {
+    const key = row.idempotency_key;
+    const value = parseJson(row.response_json, null);
+    if (key && value !== null) state.idempotency.set(key, value);
+  }
   users.clear();
   rows.users.forEach((row) => users.set(row.id, { id: row.id, role: row.role, passwordHash: row.password_hash, totp: row.totp || '000000', status: row.status, passwordChangeRequired: Boolean(row.password_change_required), createdAt: row.created_at?.toISOString?.() || row.created_at, lastLoginAt: row.last_login_at?.toISOString?.() || row.last_login_at }));
 }
@@ -113,10 +119,10 @@ export async function createMysqlRepository({ config = loadDatabaseConfig(), aut
     },
     async hydrateState(state, users) {
       const query = async (table) => { const [result] = await pool.query(`SELECT * FROM ${table}`); return result; };
-      const [products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, adminUsers] = await Promise.all([
-        query('product'), query('strategy'), query('strategy_product'), query('trading_account'), query('trading_account_fund'), query('broker_template'), query('connection_config'), query('fund_account'), query('account_binding'), query('account_opening_request'), query('approval_record'), query('config_version'), query('dispatch_record'), query('audit_event'), query('outbox_event'), query('admin_user'),
+      const [products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, idempotency, adminUsers] = await Promise.all([
+        query('product'), query('strategy'), query('strategy_product'), query('trading_account'), query('trading_account_fund'), query('broker_template'), query('connection_config'), query('fund_account'), query('account_binding'), query('account_opening_request'), query('approval_record'), query('config_version'), query('dispatch_record'), query('audit_event'), query('outbox_event'), query('idempotency_record'), query('admin_user'),
       ]);
-      rowsToState(state, users, { products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, users: adminUsers });
+      rowsToState(state, users, { products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, idempotency, users: adminUsers });
     },
     async persistState(state, users) {
       const connection = await pool.getConnection();
@@ -144,6 +150,9 @@ export async function createMysqlRepository({ config = loadDatabaseConfig(), aut
         for (const dispatch of state.dispatches) await connection.execute(`INSERT INTO dispatch_record (id, config_type, version, target, state, latency_ms, error_code, time) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE state=VALUES(state), latency_ms=VALUES(latency_ms), error_code=VALUES(error_code), time=VALUES(time)`, [dispatch.id, dispatch.type || 'unknown', dispatch.version || '', dispatch.target || '', dispatch.state || 'PENDING', dispatch.latencyMs || null, dispatch.errorCode || null, dispatch.time || new Date()]);
         for (const event of state.outbox) await connection.execute(`INSERT IGNORE INTO outbox_event (id, event_type, aggregate_type, aggregate_id, actor_id, payload_json, state, published_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, [event.id, event.type, event.aggregateType, event.aggregateId, event.actorId || null, json(event.payload), event.state || 'PENDING', event.publishedAt || null, event.createdAt || new Date()]);
         for (const entry of state.audits) await connection.execute(`INSERT IGNORE INTO audit_event (id, actor_id, actor_role, source_ip, action, target_id, result, before_json, after_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [entry.id, entry.actor, entry.role, entry.ip || null, entry.action, entry.target, entry.result, entry.before ? json(entry.before) : null, entry.after ? json(entry.after) : null, entry.time || new Date()]);
+        for (const [key, value] of state.idempotency.entries()) {
+          await connection.execute(`INSERT INTO idempotency_record (idempotency_hash, idempotency_key, response_json, created_at, updated_at) VALUES (SHA2(?, 256), ?, ?, ?, ?) ON DUPLICATE KEY UPDATE idempotency_key=VALUES(idempotency_key), response_json=VALUES(response_json), updated_at=VALUES(updated_at)`, [key, key, json(value, null), new Date(), new Date()]);
+        }
         await connection.commit();
       } catch (error) { await connection.rollback(); throw error; } finally { connection.release(); }
     },
