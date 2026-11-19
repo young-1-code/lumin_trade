@@ -227,6 +227,14 @@ int main() {
     assert(decoded_event.report.parent_id == persisted_event.report.parent_id);
     assert(decoded_event.report.client_order_id == persisted_event.report.client_order_id);
     assert(decoded_event.report.filled_qty == persisted_event.report.filled_qty);
+    Event timer_event;
+    timer_event.type = lumin::t0::EventType::Timer;
+    std::string encoded_timer;
+    assert(lumin::t0::encode_event(timer_event, encoded_timer));
+    assert(encoded_timer == "v1|T");
+    Event decoded_timer;
+    assert(lumin::t0::decode_event(encoded_timer, decoded_timer));
+    assert(decoded_timer.type == lumin::t0::EventType::Timer);
     const char* corrupt_path = "/tmp/lumin_t0_strategy_corrupt.wal";
     {
         std::ofstream corrupt(corrupt_path);
