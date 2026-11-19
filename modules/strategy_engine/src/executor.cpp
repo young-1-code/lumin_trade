@@ -30,6 +30,26 @@ int64_t safe_add(int64_t a, int64_t b)
     return a + b;
 }
 
+// Scale a non-negative quantity by a parts-per-million factor without
+// overflowing before the division.  Market feeds are cumulative counters and
+// can legitimately be close to INT64_MAX in long-running replay tests, so a
+// direct `value * factor / kPpm` is not safe here.
+int64_t scale_ppm(int64_t value, int64_t factor)
+{
+    if (value <= 0 || factor <= 0) return 0;
+    const int64_t whole = value / kPpm;
+    const int64_t remainder = value % kPpm;
+    if (whole > std::numeric_limits<int64_t>::max() / factor) {
+        return std::numeric_limits<int64_t>::max();
+    }
+    const int64_t scaled_whole = whole * factor;
+    const int64_t scaled_remainder = remainder * factor / kPpm;
+    if (scaled_whole > std::numeric_limits<int64_t>::max() - scaled_remainder) {
+        return std::numeric_limits<int64_t>::max();
+    }
+    return scaled_whole + scaled_remainder;
+}
+
 template <typename Message>
 void encode_output_message(const Message& message, StrategySnapshot::PendingOutput& output)
 {
@@ -645,9 +665,9 @@ protected:
         }
         last_volume_ = market().total_volume;
         const int64_t volume_delta = std::max<int64_t>(0, market().total_volume - previous);
-        const int64_t target = volume_delta * static_cast<int64_t>(config_.participation_ppm) / kPpm;
+        const int64_t target = scale_ppm(volume_delta, config_.participation_ppm);
         const int64_t visible = config_.side == static_cast<uint8_t>(lumin::wire::Side::kBuy) ? market().ask_depth : market().bid_depth;
-        const int64_t depth_cap = visible > 0 ? visible * static_cast<int64_t>(config_.depth_cap_ppm) / kPpm : 0;
+        const int64_t depth_cap = visible > 0 ? scale_ppm(visible, config_.depth_cap_ppm) : 0;
         if (target <= 0 || depth_cap <= 0) return 0;
         return std::min({remaining, target, depth_cap});
     }
@@ -691,9 +711,16 @@ protected:
             return 0;
         }
         const int64_t previous = last_volume_;
-        last_volume_ = std::max(last_volume_, market().total_volume);
+        // A cumulative volume feed may reset at a session boundary. Treat the
+        // first tick after the reset as a new baseline instead of waiting for
+        // the new counter to catch up with the previous session.
+        if (market().total_volume < previous) {
+            last_volume_ = std::max<int64_t>(0, market().total_volume);
+            return 0;
+        }
+        last_volume_ = market().total_volume;
         const int64_t volume_delta = std::max<int64_t>(0, market().total_volume - previous);
-        const int64_t volume_target = volume_delta * static_cast<int64_t>(config_.participation_ppm) / kPpm;
+        const int64_t volume_target = scale_ppm(volume_delta, config_.participation_ppm);
         const int64_t time_floor = std::max<int64_t>(1, (remaining + slices_left - 1) / slices_left);
         return std::min(remaining, std::max(volume_target, time_floor));
     }
@@ -736,7 +763,11 @@ protected:
             return 0;
         }
         const int64_t previous = last_volume_;
-        last_volume_ = std::max(last_volume_, market().total_volume);
+        if (market().total_volume < previous) {
+            last_volume_ = std::max<int64_t>(0, market().total_volume);
+            return 0;
+        }
+        last_volume_ = market().total_volume;
         const int64_t volume_delta = std::max<int64_t>(0, market().total_volume - previous);
         const int64_t visible = config_.side == static_cast<uint8_t>(lumin::wire::Side::kBuy)
                                     ? market().ask_depth
@@ -745,10 +776,12 @@ protected:
                                       ? market().bid_depth
                                       : market().ask_depth;
         const int64_t imbalance = visible > 0 && same_side > 0
-                                      ? std::clamp<int64_t>(visible * kPpm / same_side, 500'000, 2'000'000)
+                                      ? std::clamp<int64_t>(static_cast<int64_t>(
+                                                                  static_cast<long double>(visible) * kPpm /
+                                                                  static_cast<long double>(same_side)),
+                                                            500'000, 2'000'000)
                                       : kPpm;
-        const int64_t volume_target = volume_delta * static_cast<int64_t>(config_.participation_ppm) * imbalance /
-                                      (kPpm * kPpm);
+        const int64_t volume_target = scale_ppm(scale_ppm(volume_delta, config_.participation_ppm), imbalance);
         const int64_t urgency = std::max<int64_t>(1, (remaining + slices_left - 1) / slices_left);
         return std::min(remaining, std::max(volume_target, urgency));
     }
