@@ -1,6 +1,8 @@
 #include "lumin/t0_strategy/process.hpp"
 
 #include <chrono>
+#include <algorithm>
+#include <cstring>
 #include <thread>
 
 namespace lumin::t0 {
@@ -10,7 +12,15 @@ size_t T0Process::run_once(int64_t now_ns) {
         Event event;
         size_t polled = 0;
         while (polled < 1024 && transport_->poll(event)) {
-            runtime_.submit(std::move(event));
+            if (event.type == EventType::EntityControl) {
+                if (!handle_control(event.control, now_ns)) {
+                    // A rejected control is reported by handle_control. Keep
+                    // consuming frames so one malformed request cannot wedge
+                    // the process.
+                }
+            } else {
+                runtime_.submit(std::move(event));
+            }
             event = Event{};
             ++polled;
         }
@@ -23,6 +33,95 @@ size_t T0Process::run_once(int64_t now_ns) {
         }
     }
     return events;
+}
+
+namespace {
+int64_t param(const lumin::wire::EntityCtrl& control, uint16_t key, int64_t fallback) {
+    for (const auto& slot : control.params) if (slot.key == key) return slot.value;
+    return fallback;
+}
+}
+
+bool T0Process::publish_cancels(const std::vector<lumin::wire::ChildCancelMsg>& cancels) {
+    if (!transport_) return true;
+    for (const auto& cancel : cancels) if (!transport_->publish_cancel(cancel)) return false;
+    return true;
+}
+
+bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t now_ns) {
+    const bool valid_entity = control.entity == 2 && control.entity_id != 0;
+    auto ack = [&](bool accepted, uint32_t error) {
+        if (!transport_) return;
+        lumin::wire::CtrlAck response{};
+        response.ctrl_id = control.ctrl_id;
+        response.entity_id = control.entity_id;
+        response.accepted = accepted ? 1 : 0;
+        response.err_code = error;
+        (void)transport_->publish_ack(response);
+    };
+    if (!valid_entity) { ack(false, 42201); return false; }
+    const auto action = control.action;
+    if (action == 1) {
+        Config config;
+        config.t0_instance_id = control.entity_id;
+        config.acct_id = control.acct_id;
+        config.prod_id = control.prod_id;
+        config.symbol.assign(control.symbol, strnlen(control.symbol, sizeof(control.symbol)));
+        config.base_qty = param(control, 2001, 0);
+        config.anchor_e4 = control.price_lo;
+        config.band_step_ppm = std::max<int64_t>(1, param(control, 2002, 10'000));
+        config.qty_per_level = std::max<int64_t>(1, param(control, 2003, 1));
+        config.max_deviation_qty = std::max<int64_t>(1, param(control, 2004, control.total_qty));
+        config.band_levels = static_cast<uint32_t>(std::max<int64_t>(1, param(control, 2005, 3)));
+        config.confidence_lo_ppm = static_cast<uint32_t>(std::clamp<int64_t>(param(control, 2006, 600'000), 0, 1'000'000));
+        config.confidence_hi_ppm = static_cast<uint32_t>(std::clamp<int64_t>(param(control, 2007, 750'000), 0, 1'000'000));
+        config.trading_day = param(control, 2008, 0);
+        if (config.symbol.empty() || config.acct_id == 0 || config.trading_day <= 0 ||
+            config.anchor_e4 <= 0 || config.qty_per_level <= 0 || config.max_deviation_qty <= 0 ||
+            config.confidence_hi_ppm < config.confidence_lo_ppm || runtime_.find(config.t0_instance_id) != nullptr) {
+            ack(false, 42201); return false;
+        }
+        if (!runtime_.create(std::make_unique<T0Instance>(config))) { ack(false, 40003); return false; }
+        ack(true, 0);
+        return true;
+    }
+    T0Instance* instance = runtime_.find(control.entity_id);
+    if (instance == nullptr) { ack(false, 40404); return false; }
+    bool accepted = false;
+    switch (action) {
+        case 2: {
+            // Reserve is handled by the gateway. A retry is harmless because
+            // request_id is stable for the control frame.
+            if (!instance->start(now_ns, control.price_lo > 0 ? control.price_lo : instance->config().anchor_e4)) {
+                const auto request = instance->make_reserve_request(control.ctrl_id, now_ns);
+                if (transport_ && transport_->publish_reservation(request)) {
+                    instance->set_reservation_result(control.ctrl_id, true);
+                    accepted = instance->start(now_ns, request.price_ref);
+                }
+            } else accepted = true;
+            break;
+        }
+        case 3:
+            accepted = instance->pause();
+            if (accepted) accepted = publish_cancels(instance->cancel_orders(2));
+            break;
+        case 4: accepted = instance->resume(); break;
+        case 5:
+            accepted = instance->stop();
+            if (accepted) {
+                accepted = publish_cancels(instance->cancel_orders(3));
+                if (accepted && transport_) {
+                    auto release = instance->make_reserve_request(control.ctrl_id, now_ns);
+                    release.op = 2;
+                    release.reason = 2;
+                    accepted = transport_->publish_reservation(release);
+                }
+            }
+            break;
+        default: ack(false, 42201); return false;
+    }
+    ack(accepted, accepted ? 0 : 40003);
+    return accepted;
 }
 
 int T0Process::run() {

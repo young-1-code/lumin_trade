@@ -1,4 +1,5 @@
 #include "lumin/t0_strategy/process.hpp"
+#include "lumin/t0_strategy/shared_transport.hpp"
 #include "lumin/config/env.hpp"
 
 #include <csignal>
@@ -36,8 +37,21 @@ int main(int argc, char** argv) {
         std::cerr << "T0 strategy mode must be shared\n";
         return 2;
     }
-    // 生产启动时在此注入 byte_channel 适配器；策略核心不直接依赖传输实现。
-    lumin::t0::T0Process process;
+    lumin::t0::SharedTransport::Config transport_config;
+    transport_config.topic_suffix = lumin::config::string_value(*document, "topic_suffix");
+    if (const auto* timing = lumin::config::table_value(*document, "timing")) {
+        transport_config.timing.heartbeat_ms = lumin::config::integer_value(*timing, "heartbeat_ms", transport_config.timing.heartbeat_ms);
+        transport_config.timing.silence_ms = lumin::config::integer_value(*timing, "silence_ms", transport_config.timing.silence_ms);
+        transport_config.timing.push_timeout_ms = lumin::config::integer_value(*timing, "push_timeout_ms", transport_config.timing.push_timeout_ms);
+        transport_config.timing.retry_ms = lumin::config::integer_value(*timing, "retry_ms", transport_config.timing.retry_ms);
+        transport_config.timing.probe_silence_ms = lumin::config::integer_value(*timing, "probe_silence_ms", transport_config.timing.probe_silence_ms);
+    }
+    auto transport = std::make_unique<lumin::t0::SharedTransport>(transport_config);
+    if (transport->init(&error) != 0) {
+        std::cerr << "T0 shared transport init failed: " << error << '\n';
+        return 1;
+    }
+    lumin::t0::T0Process process(std::move(transport));
     g_process = &process;
     std::signal(SIGINT, handle_signal);
     std::signal(SIGTERM, handle_signal);

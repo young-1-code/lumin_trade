@@ -72,6 +72,7 @@ void print_help()
 
 bool load_runtime_config(const std::string& path, std::string& topic_suffix, bool& demo,
                          std::string& env_file, bool& use_memory_state,
+                         bool& t0_enabled,
                          lumin::gw::Timing& timing, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
@@ -83,6 +84,7 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, boo
     }
     topic_suffix = lumin::config::string_value(*document, "topic_suffix");
     demo = lumin::config::boolean_value(*document, "demo_mode", false);
+    t0_enabled = lumin::config::boolean_value(*document, "t0_enabled", false);
     env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
     // Redis is the durable production backend. Keep the explicit memory switch
     // for local smoke runs, but default to Redis when the option is omitted.
@@ -105,12 +107,13 @@ void init_logging()
 }
 
 int run_default(const std::string& topic_suffix, bool demo, const std::string& config_path,
-                bool use_memory_state, const lumin::gw::Timing& timing)
+                bool use_memory_state, bool t0_enabled, const lumin::gw::Timing& timing)
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
     cfg.topic_suffix = topic_suffix;
     cfg.demo_mode = demo;
+    cfg.t0_enabled = t0_enabled;
     cfg.resequence_external_reports = true;
     cfg.timing = timing;
 
@@ -325,9 +328,10 @@ int main(int argc, char** argv)
     bool demo = false;
     std::string env_file;
     bool use_memory_state = false;
+    bool t0_enabled = false;
     lumin::gw::Timing timing;
     std::string config_error;
-    if (!load_runtime_config(config_file, topic_suffix, demo, env_file, use_memory_state, timing, config_error)) {
+    if (!load_runtime_config(config_file, topic_suffix, demo, env_file, use_memory_state, t0_enabled, timing, config_error)) {
         FLUX_ERROR(flux::get("trade-gateway"), "invalid config {}: {}", config_file, config_error);
         flux::shutdown();
         return 2;
@@ -335,7 +339,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, demo, env_file, use_memory_state, timing);
+    const int result = run_default(topic_suffix, demo, env_file, use_memory_state, t0_enabled, timing);
     flux::shutdown();
     return result;
 }

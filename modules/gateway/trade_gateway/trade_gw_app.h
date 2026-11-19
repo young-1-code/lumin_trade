@@ -46,6 +46,7 @@ struct TradeGwConfig {
     MemoryType type = MemoryType::Shared;
     std::string topic_suffix;  // Shared 测试防串台(主进程留空)
     bool demo_mode = false;    // MVP: inject one parent order and fill child orders
+    bool t0_enabled = false;   // subscribe to standalone T0 engine event stream
     // Re-sequence reports queued by business bridges at this single gateway
     // ingress so reports/fanout expose one monotonic report sequence.
     bool resequence_external_reports = false;
@@ -66,6 +67,7 @@ class TradeGwApp {
         const std::string reports_topic = std::string(kTopicGwReports) + cfg.topic_suffix;
         const std::string fanout_topic = std::string(kTopicGwFanout) + cfg.topic_suffix;
         const std::string engine_topic = std::string(kTopicEngEvt) + cfg.topic_suffix;
+        const std::string t0_engine_topic = std::string(kTopicT0Evt) + cfg.topic_suffix;
         const std::string md_topic = std::string(kTopicMdSnapshot) + cfg.topic_suffix;
         const std::string trade_manager_topic = std::string(kTopicTmGatewayCmd) + cfg.topic_suffix;
 
@@ -97,6 +99,10 @@ class TradeGwApp {
         result = engine_.subscribe_retry(engine_topic, PopMode::kCopy, cfg.timing);
         if (result != 0) {
             return result;
+        }
+        if (cfg.t0_enabled) {
+            result = t0_engine_.subscribe_retry(t0_engine_topic, PopMode::kCopy, cfg.timing);
+            if (result != 0) return result;
         }
         result = md_.subscribe_retry(md_topic, PopMode::kPopLock, cfg.timing);
         if (result != 0) {
@@ -343,25 +349,30 @@ class TradeGwApp {
 
     int drain_engine()
     {
-        Frame frame{};
-        for (;;) {
-            const int result = engine_.pop_frame(frame);
-            if (result == channel_status::kWouldBlock) {
-                break;
+        auto drain = [this](auto& subscriber) {
+            Frame frame{};
+            for (;;) {
+                const int result = subscriber.pop_frame(frame);
+                if (result == channel_status::kWouldBlock) break;
+                if (result != 0) return result;
+                const int handled = handle_engine_frame(frame);
+                if (handled != 0) return handled;
             }
-            if (result != 0) {
-                return result;
-            }
-            const int handled = handle_engine_frame(frame);
-            if (handled != 0) {
-                return handled;
-            }
+            return 0;
+        };
+        int result = drain(engine_);
+        if (result != 0) return result;
+        if (cfg_.type == MemoryType::Shared && cfg_.t0_enabled) {
+            result = drain(t0_engine_);
+            if (result != 0) return result;
         }
         // take_boot_changed 读后清:每轮只触发一次 RESYNC,避免重复风暴。
         if (engine_.take_boot_changed()) {
             ++engine_boot_changes_;
             return send_resync(engine_.boot_id());
         }
+        if (cfg_.type == MemoryType::Shared && cfg_.t0_enabled && t0_engine_.take_boot_changed())
+            return send_resync(t0_engine_.boot_id());
         return 0;
     }
 
@@ -632,6 +643,7 @@ class TradeGwApp {
     FramePublisher<Pulisher, Subscriber> reports_;
     FramePublisher<Pulisher, Subscriber> fanout_;
     FrameSubscriber<Subscriber> engine_;
+    FrameSubscriber<Subscriber> t0_engine_;
     FrameSubscriber<Subscriber> md_;
     FrameSubscriber<SpscSubscriber> trade_manager_;
     bool trade_manager_ready_ = false;

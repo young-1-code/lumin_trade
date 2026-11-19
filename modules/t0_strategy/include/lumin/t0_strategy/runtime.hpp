@@ -13,7 +13,15 @@
 
 namespace lumin::t0 {
 
-enum class EventType : uint8_t { Market, Signal, Availability, ExecutionReport, Timer };
+enum class EventType : uint8_t {
+    Market,
+    Signal,
+    Availability,
+    ExecutionReport,
+    ReservationEvent,
+    EntityControl,
+    Timer,
+};
 
 struct Event {
     uint64_t t0_instance_id{0};
@@ -23,6 +31,8 @@ struct Event {
     Signal signal{};
     Availability availability{};
     lumin::wire::ExecutionReport report{};
+    lumin::wire::ResvEvent reservation{};
+    lumin::wire::EntityCtrl control{};
 };
 
 class IntentSender final {
@@ -50,6 +60,7 @@ public:
     bool add(std::unique_ptr<T0Instance> instance);
     T0Instance* find(uint64_t t0_instance_id);
     bool submit(Event event);
+    bool create(std::unique_ptr<T0Instance> instance);
     size_t dispatch_all();
     size_t decide_all(int64_t now_ns);
     std::vector<lumin::wire::ChildOrderMsg> drain_orders();

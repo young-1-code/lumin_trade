@@ -32,12 +32,28 @@ bool T0Runtime::add(std::unique_ptr<T0Instance> instance) {
     return instances_.emplace(id, std::move(instance)).second;
 }
 
+bool T0Runtime::create(std::unique_ptr<T0Instance> instance) {
+    return add(std::move(instance));
+}
+
 T0Instance* T0Runtime::find(uint64_t t0_instance_id) {
     const auto it = instances_.find(t0_instance_id);
     return it == instances_.end() ? nullptr : it->second.get();
 }
 
 bool T0Runtime::submit(Event event) {
+    if (event.type == EventType::Market || event.type == EventType::Signal) {
+        const std::string& symbol = event.type == EventType::Market ? event.market.symbol : event.signal.symbol;
+        bool accepted = false;
+        for (const auto& item : instances_) {
+            if (item.second->config().symbol != symbol) continue;
+            Event routed = event;
+            routed.t0_instance_id = item.first;
+            pump_.push(std::move(routed));
+            accepted = true;
+        }
+        return accepted;
+    }
     return find(event.t0_instance_id) != nullptr && (pump_.push(std::move(event)), true);
 }
 
@@ -55,6 +71,14 @@ void T0Runtime::handle(const Event& event) {
         case EventType::Signal: instance->on_signal(event.signal); break;
         case EventType::Availability: instance->on_availability(event.availability); break;
         case EventType::ExecutionReport: instance->on_execution_report(event.report); break;
+        case EventType::ReservationEvent:
+            instance->set_reservation_result(event.reservation.request_id, event.reservation.err_code == 0);
+            break;
+        case EventType::EntityControl:
+            // Controls are consumed by T0Process, where acknowledgements and
+            // cancel/reservation outputs can be emitted through the process
+            // transport.  Keep this branch for forward-compatible transports.
+            break;
         case EventType::Timer: break;
     }
 }

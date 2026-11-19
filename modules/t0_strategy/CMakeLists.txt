@@ -16,6 +16,7 @@ add_library(lumin_t0_strategy STATIC
     src/intent_guard.cpp
     src/process.cpp
     src/runtime.cpp
+    src/shared_transport.cpp
     src/t0_instance.cpp
     src/wire_adapter.cpp
 )
@@ -23,7 +24,9 @@ add_library(lumin::t0_strategy ALIAS lumin_t0_strategy)
 target_compile_features(lumin_t0_strategy PUBLIC cxx_std_17)
 target_include_directories(lumin_t0_strategy
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
 )
 target_link_libraries(lumin_t0_strategy PUBLIC lumin::comm)
 target_compile_options(lumin_t0_strategy PRIVATE -Wall -Wextra -Wpedantic -Werror)
