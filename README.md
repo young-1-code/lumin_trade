@@ -29,7 +29,7 @@
 
 ## 架构
 
-交易核心是五个 C++ 进程，热路径走 `byte_channel`（同机共享内存），进程诊断统一写入 `flux-log`，周边用 gRPC / REST / WebSocket。`trade-manager` 负责北向订单入口、订单记录、南向 IPC 路由和交易后处理；查询和页面推送从交易进程拆出，避免拖慢下单和回报。
+交易核心基线由五个 C++ 进程组成，T0 策略作为可选第六个进程；热路径走 `byte_channel`（同机共享内存），进程诊断统一写入 `flux-log`，周边用 gRPC / REST / WebSocket。`trade-manager` 负责北向订单入口、订单记录、南向 IPC 路由和交易后处理；查询和页面推送从交易进程拆出，避免拖慢下单和回报。
 
 ```text
   trade-web (React)                 admin-web (React, 内网独立域名)

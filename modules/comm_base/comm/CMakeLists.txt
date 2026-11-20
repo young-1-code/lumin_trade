@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 project(lumin_comm LANGUAGES CXX)
 
-# 契约模块 header-only:五个核心进程以 -I modules/comm_base 共享,include 根上移一级,
+# 契约模块 header-only:五个基线核心进程及可选 T0 策略以 -I modules/comm_base 共享,include 根上移一级,
 # 头文件一律以 "comm/xxx.h" 引用,避免与未来其他 core 模块的相对路径混淆
 add_library(lumin_comm INTERFACE)
 add_library(lumin::comm ALIAS lumin_comm)

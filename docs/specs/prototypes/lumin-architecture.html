@@ -101,7 +101,7 @@ footer { margin-top: 48px; border-top: 1px solid var(--line2); padding-top: 14px
 <header>
   <div class="eyebrow">lumin · A 股量化交易系统 · 现货 / 两融 / 期货</div>
   <h1>总体架构</h1>
-  <p class="lead">一套面向机构投资者的量化交易终端：核心交易链路由五个 C++ 进程组成（trade-manager、trade_gateway、query_gateway、策略引擎、行情与信号网关），以 byte_channel 共享内存 IPC 承载微秒级热路径；trade-manager 统一承接订单命令、历史交易数据和交易后处理，Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与集成配置中心、监控聚合和审计能力的 admin-backend 构成接入与管控外围。</p>
+  <p class="lead">一套面向机构投资者的量化交易终端：核心交易链路基线由五个 C++ 进程组成（trade-manager、trade_gateway、query_gateway、策略引擎、行情与信号网关），T0 策略按需作为第六个进程启用，以 byte_channel 共享内存 IPC 承载微秒级热路径；trade-manager 统一承接订单命令、历史交易数据和交易后处理，Python AI 模型服务独立部署，经行情与信号网关交付信号；Node.js BFF 与集成配置中心、监控聚合和审计能力的 admin-backend 构成接入与管控外围。</p>
   <div class="meta">
     <span><b>架构形态</b> 核心单体 + 周边服务</span>
     <span><b>中间件</b> byte_channel · Redis · MySQL · gRPC</span>
