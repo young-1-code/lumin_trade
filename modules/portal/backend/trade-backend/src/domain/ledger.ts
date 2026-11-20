@@ -26,7 +26,9 @@ import {
   type GatewayParentProgress,
   type GatewayParentState,
   type GatewayControlAck,
+  type GatewayReservationEvent,
   type GatewayReportEvent,
+  type GatewayT0Event,
   type MarginType,
   type Order,
   type ParentAction,
@@ -170,6 +172,17 @@ function stateToParentStatus(state: number): ParentStatus {
   }
 }
 
+function stateToT0Status(state: number): T0Instance['status'] | undefined {
+  switch (state) {
+    case 0: return 'LOADED';
+    case 1: return 'RUNNING';
+    case 2: return 'PAUSED';
+    case 3:
+    case 4: return 'FINISHED';
+    default: return undefined;
+  }
+}
+
 function clockSeconds(value: string): number | null {
   const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value ?? '');
   if (!match) return null;
@@ -254,6 +267,7 @@ export class Ledger {
   private readonly pendingParentControls = new Map<string, ParentOrder>();
   /** A create-parent CtrlAck can beat the local row creation; hold it briefly. */
   private readonly pendingGatewayControlAcks = new Map<string, GatewayControlAck[]>();
+  private readonly pendingT0ControlAcks = new Map<string, GatewayControlAck[]>();
   /**
    * CtrlAck is delivered through a replayable report stream. Keep the
    * strategy control id so a retried stream frame cannot emit a second
@@ -263,6 +277,9 @@ export class Ledger {
   /** Highest numeric CtrlAck id applied for each parent. */
   private readonly latestControlAckIds = new Map<string, bigint>();
   private readonly latestParentEventNs = new Map<string, bigint>();
+  private readonly pendingT0Controls = new Map<string, T0Action | 'create'>();
+  private readonly processedT0Events = new Map<string, string>();
+  private readonly latestT0EventNs = new Map<string, bigint>();
 
   constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
     this.replay = options.replay;
@@ -510,6 +527,14 @@ export class Ledger {
     if ('eventKind' in event) {
       if (event.eventKind === 'parent_state') return this.ingestGatewayParentState(event);
       if (event.eventKind === 'control_ack') return this.ingestGatewayControlAck(event);
+      if (event.eventKind === 't0_event') {
+        this.ingestGatewayT0Event(event);
+        return null;
+      }
+      if (event.eventKind === 'reservation') {
+        this.ingestGatewayReservation(event);
+        return null;
+      }
       return this.ingestGatewayParentProgress(event);
     }
     const report = event;
@@ -660,6 +685,18 @@ export class Ledger {
   }
 
   ingestGatewayParentState(event: GatewayParentState): ParentOrder | null {
+    const t0 = this.findT0ByGatewayId(event.parentId);
+    if (t0) {
+      const state = stateToT0Status(event.state);
+      if (state !== undefined) {
+        t0.status = state;
+        t0.controlPending = false;
+        delete t0.controlErrorCode;
+        t0.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
+        this.emit(`t0:${t0.instanceId}`, 't0.updated', { ...t0 });
+      }
+      return null;
+    }
     const parent = this.findParentByGatewayId(event.parentId);
     if (!parent) return null;
     const eventKey = `${event.state}:${event.filledQty}:${event.avgFillPrice ?? ''}:${event.tsNs ?? ''}`;
@@ -714,6 +751,28 @@ export class Ledger {
 
   /** Apply an asynchronous strategy control acknowledgement to the optimistic parent mirror. */
   ingestGatewayControlAck(event: GatewayControlAck): ParentOrder | null {
+    const t0 = this.findT0ByGatewayId(event.parentId);
+    if (t0) {
+      const pending = this.pendingT0Controls.get(t0.instanceId);
+      if (!event.accepted) {
+        t0.controlPending = false;
+        t0.controlErrorCode = event.errorCode || 40003;
+        this.pendingT0Controls.delete(t0.instanceId);
+      } else if (pending === 'create') {
+        t0.controlPending = false;
+        delete t0.controlErrorCode;
+        this.pendingT0Controls.delete(t0.instanceId);
+      }
+      t0.updatedAt = Date.now();
+      this.emit(`t0:${t0.instanceId}`, 't0.updated', { ...t0 });
+      return null;
+    }
+    if (this.isT0GatewayId(event.parentId)) {
+      const queued = this.pendingT0ControlAcks.get(event.parentId) ?? [];
+      if (!queued.some((item) => item.ctrlId === event.ctrlId)) queued.push(event);
+      this.pendingT0ControlAcks.set(event.parentId, queued);
+      return null;
+    }
     const parent = this.findParentByGatewayId(event.parentId);
     if (!parent) {
       this.queueGatewayControlAck(event);
@@ -760,6 +819,65 @@ export class Ledger {
     parent.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
     this.emit(`parent:${parent.parentId}`, 'parent.updated', { ...parent, signalParams: { ...parent.signalParams } });
     return { ...parent, signalParams: { ...parent.signalParams } };
+  }
+
+  private findT0ByGatewayId(value: string): T0Instance | undefined {
+    const numeric = value.match(/(?:T0-)?(\d+)$/i)?.[1];
+    if (!numeric) return undefined;
+    return this.instances.find((item) => item.instanceId === value || item.instanceId === `T0-${numeric}`);
+  }
+
+  private isT0GatewayId(value: string): boolean {
+    if (/^T0-/i.test(value)) return true;
+    try { return BigInt(value) >= (1n << 63n); } catch { return false; }
+  }
+
+  private ingestGatewayT0Event(event: GatewayT0Event): T0Instance | null {
+    const instance = this.findT0ByGatewayId(event.parentId);
+    if (!instance) return null;
+    const eventKey = `${event.event}:${event.signalId ?? ''}:${event.deviationQty}:${event.carryQty}:${event.confidencePpm}:${event.armedMask}:${event.tsNs ?? ''}`;
+    if (this.processedT0Events.get(instance.instanceId) === eventKey) return { ...instance };
+    this.processedT0Events.set(instance.instanceId, eventKey);
+    if (event.tsNs) {
+      try {
+        const ts = BigInt(event.tsNs);
+        const previous = this.latestT0EventNs.get(instance.instanceId);
+        if (previous !== undefined && ts < previous) return { ...instance };
+        this.latestT0EventNs.set(instance.instanceId, ts);
+      } catch {
+        // Keep compatibility with older producers that omit/garble timestamps.
+      }
+    }
+    if (event.event === 2) instance.signalCount += 1;
+    if (event.event === 3) instance.netExposure = Math.trunc(event.deviationQty);
+    instance.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
+    this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
+    return { ...instance };
+  }
+
+  private ingestGatewayReservation(event: GatewayReservationEvent): T0Instance | null {
+    const instance = this.findT0ByGatewayId(event.parentId);
+    if (!instance) return null;
+    if (event.errorCode && event.errorCode > 0) {
+      instance.controlPending = false;
+      instance.controlErrorCode = event.errorCode;
+      this.pendingT0Controls.delete(instance.instanceId);
+    } else if (event.event === 1 && this.pendingT0Controls.get(instance.instanceId) === 'start') {
+      // Reserve confirmation is the authority that allows a T0 start.
+      instance.status = 'RUNNING';
+      instance.controlPending = false;
+      delete instance.controlErrorCode;
+      this.pendingT0Controls.delete(instance.instanceId);
+    } else if ((event.event === 3 || event.event === 4) &&
+               this.pendingT0Controls.get(instance.instanceId) === 'stop') {
+      instance.status = 'FINISHED';
+      instance.controlPending = false;
+      delete instance.controlErrorCode;
+      this.pendingT0Controls.delete(instance.instanceId);
+    }
+    instance.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
+    this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
+    return { ...instance };
   }
 
   private acceptParentEvent(parentId: string, tsNs?: string): boolean {
@@ -1273,12 +1391,22 @@ export class Ledger {
     return { ...instance };
   }
 
+  drainT0ControlAcks(instanceId: string): void {
+    const numeric = instanceId.replace(/^T0-/i, '');
+    const queued = this.pendingT0ControlAcks.get(instanceId) ?? this.pendingT0ControlAcks.get(numeric);
+    if (!queued) return;
+    this.pendingT0ControlAcks.delete(instanceId);
+    this.pendingT0ControlAcks.delete(numeric);
+    for (const ack of queued) this.ingestGatewayControlAck(ack);
+  }
+
   /** Mark a command as dispatched without claiming that the strategy accepted it. */
-  markT0ControlPending(instanceId: string): T0Instance {
+  markT0ControlPending(instanceId: string, action: T0Action | 'create' = 'start'): T0Instance {
     const instance = this.instances.find((item) => item.instanceId === instanceId);
     if (!instance) throw new ApiError(20002, 'T0 实例不存在', 404);
     instance.controlPending = true;
     delete instance.controlErrorCode;
+    this.pendingT0Controls.set(instanceId, action);
     instance.updatedAt = Date.now();
     this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
     return { ...instance };
@@ -1290,6 +1418,7 @@ export class Ledger {
     if (!instance) throw new ApiError(20002, 'T0 实例不存在', 404);
     delete instance.controlPending;
     delete instance.controlErrorCode;
+    this.pendingT0Controls.delete(instanceId);
     instance.updatedAt = Date.now();
     this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
     return { ...instance };

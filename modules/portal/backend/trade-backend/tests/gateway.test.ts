@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/main.js';
 import type { TradeManagerClient } from '../src/gateway/tradeManagerGrpc.js';
 import { Ledger } from '../src/domain/ledger.js';
-import type { GatewayControlAck, GatewayExecutionReport, GatewayParentProgress, GatewayParentState, GatewayReportEvent, Order } from '../src/domain/types.js';
+import type { GatewayControlAck, GatewayExecutionReport, GatewayParentProgress, GatewayParentState, GatewayReportEvent, GatewayReservationEvent, GatewayT0Event, Order } from '../src/domain/types.js';
 import { decodeGatewayReport } from '../src/gateway/tradeGatewayReports.js';
 import type { GatewayReportSource } from '../src/gateway/tradeGatewayReports.js';
 import { PushGateway } from '../src/push/gateway.js';
@@ -432,6 +432,27 @@ describe('trade-manager gRPC write adapter', () => {
     };
     expect(ledger.ingestGatewayReport(stale)).toMatchObject({ status: 'PENDING' });
     expect(events.filter((event) => event.topic === 'parent:P-91' && event.type === 'parent.updated')).toHaveLength(3);
+  });
+
+  test('projects T0 signal and reservation events into the private T0 topic', () => {
+    const events: Array<{ topic: string; type: string }> = [];
+    const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));
+    ledger.markT0ControlPending('T0-3001', 'start');
+    const signal: GatewayT0Event = {
+      eventKind: 't0_event', parentId: '3001', event: 3, deviationQty: 25, carryQty: 5,
+      confidencePpm: 800000, armedMask: 3, tsNs: '1730000000000000000',
+    };
+    ledger.ingestGatewayReport(signal);
+    expect(ledger.getInstance('T0-3001').instance.netExposure).toBe(25);
+    const reservation: GatewayReservationEvent = {
+      eventKind: 'reservation', parentId: '3001', kind: 1, event: 1,
+      delta: 100, balance: 100, requestId: '9', tsNs: '1730000000000000001',
+    };
+    ledger.ingestGatewayReport(reservation);
+    expect(ledger.getInstance('T0-3001').instance)
+      .toMatchObject({ status: 'RUNNING', controlPending: false });
+    expect(events.filter((event) => event.topic === 't0:T0-3001' && event.type === 't0.updated').length)
+      .toBeGreaterThanOrEqual(3);
   });
 
   test('buildApp wires an injected report stream into the ledger', async () => {

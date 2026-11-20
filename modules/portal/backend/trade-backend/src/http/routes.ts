@@ -449,7 +449,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         };
         const created = await deps.tradeManager.createT0(managerInput, commandKey, session.name);
         instance = ledger.createInstance(managerInput, session.name, created.instanceId);
-        instance = ledger.markT0ControlPending(instance.instanceId);
+        instance = ledger.markT0ControlPending(instance.instanceId, 'create');
+        ledger.drainT0ControlAcks(instance.instanceId);
       } else {
         instance = ledger.createInstance(input, session.name);
       }
@@ -481,11 +482,19 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         : `t0-action-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       let instance;
       if (deps.tradeManager?.t0Action) {
-        await deps.tradeManager.t0Action(instanceId, action, { ...body, acctId: current.instance.acctId }, commandKey, session.name);
+        // Register the pending operation before the RPC so a fast strategy
+        // event cannot arrive between durable dispatch and local projection.
+        ledger.markT0ControlPending(instanceId, action);
+        try {
+          await deps.tradeManager.t0Action(instanceId, action, { ...body, acctId: current.instance.acctId }, commandKey, session.name);
+        } catch (caught) {
+          ledger.rollbackT0Control(instanceId);
+          throw caught;
+        }
         // A manager ACK confirms durable dispatch only. T0 RUNNING/PAUSED/
         // FINISHED is established by strategy events, so expose pending state
         // instead of fabricating a lifecycle transition in the BFF.
-        instance = ledger.markT0ControlPending(instanceId);
+        instance = ledger.getInstance(instanceId).instance;
       } else {
         instance = ledger.instanceAction(instanceId, action, session.name);
       }

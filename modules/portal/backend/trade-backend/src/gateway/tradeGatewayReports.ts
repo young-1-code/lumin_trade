@@ -5,6 +5,8 @@ import type {
   GatewayControlAck,
   GatewayReportEvent,
   GatewayReportType,
+  GatewayT0Event,
+  GatewayReservationEvent,
 } from '../domain/types.js';
 
 export interface GatewayReportSource {
@@ -148,6 +150,37 @@ export function decodeGatewayReport(message: Buffer): GatewayReportEvent {
       ctrlId: bigintField(fields, 29).toString(),
       accepted: bigintField(fields, 30) !== 0n,
       tsNs: fixed(signedBigintField(fields, 23)),
+    };
+    if (errorCode > 0) event.errorCode = errorCode;
+    return event;
+  }
+  if (eventKind === 5 && parentId !== 0n) {
+    const event: GatewayT0Event = {
+      eventKind: 't0_event',
+      parentId: parentId.toString(),
+      event: Number(bigintField(fields, 32)),
+      signalId: stringField(fields, 33) || undefined,
+      deviationQty: Number(signedBigintField(fields, 34)),
+      carryQty: Number(signedBigintField(fields, 35)),
+      confidencePpm: Number(bigintField(fields, 36)),
+      armedMask: Number(bigintField(fields, 37)),
+      tsNs: fixed(signedBigintField(fields, 38)),
+    };
+    const symbol = stringField(fields, 5);
+    if (symbol) event.symbol = symbol;
+    return event;
+  }
+  if (eventKind === 6 && parentId !== 0n) {
+    const errorCode = Number(bigintField(fields, 43));
+    const event: GatewayReservationEvent = {
+      eventKind: 'reservation',
+      parentId: parentId.toString(),
+      kind: Number(bigintField(fields, 39)),
+      event: Number(bigintField(fields, 40)),
+      delta: Number(signedBigintField(fields, 41)),
+      balance: Number(signedBigintField(fields, 42)),
+      requestId: bigintField(fields, 44).toString(),
+      tsNs: fixed(signedBigintField(fields, 45)),
     };
     if (errorCode > 0) event.errorCode = errorCode;
     return event;

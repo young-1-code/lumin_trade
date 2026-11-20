@@ -150,7 +150,38 @@ export interface GatewayControlAck {
   tsNs?: string;
 }
 
-export type GatewayReportEvent = GatewayExecutionReport | GatewayParentState | GatewayParentProgress | GatewayControlAck;
+/** T0EventMsg projection (ReportEvent.event_kind=5). */
+export interface GatewayT0Event {
+  eventKind: 't0_event';
+  /** Common optional field retained for callers that inspect all events. */
+  price?: string;
+  parentId: string;
+  event: number;
+  signalId?: string;
+  symbol?: string;
+  deviationQty: number;
+  carryQty: number;
+  confidencePpm: number;
+  armedMask: number;
+  tsNs?: string;
+}
+
+/** ResvEvent projection (ReportEvent.event_kind=6). */
+export interface GatewayReservationEvent {
+  eventKind: 'reservation';
+  /** Common optional field retained for callers that inspect all events. */
+  price?: string;
+  parentId: string;
+  kind: number;
+  event: number;
+  delta: number;
+  balance: number;
+  errorCode?: number;
+  requestId?: string;
+  tsNs?: string;
+}
+
+export type GatewayReportEvent = GatewayExecutionReport | GatewayParentState | GatewayParentProgress | GatewayControlAck | GatewayT0Event | GatewayReservationEvent;
 
 export interface Position {
   acctId: string;
