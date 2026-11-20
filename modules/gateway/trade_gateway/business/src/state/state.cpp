@@ -221,6 +221,11 @@ bool RedisStateStore::load(StateSnapshot& snapshot)
 {
     std::string encoded;
     if (!cache_.get(key_, encoded)) {
+        // RedisCache cannot encode a missing key separately from a failed
+        // GET.  A ping after the miss keeps a transient Redis outage from
+        // being mistaken for a first start and accidentally enabling an empty
+        // gateway state.
+        if (!cache_.ping()) return false;
         // 首次启动时没有快照是合法的空状态；之后的 SET 失败由 commit 返回 false。
         snapshot = StateSnapshot{};
         return true;

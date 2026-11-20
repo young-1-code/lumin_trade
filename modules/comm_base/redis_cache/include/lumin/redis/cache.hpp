@@ -65,6 +65,11 @@ class RedisCache {
 
     ~RedisCache() { stop(); }
 
+    // Probe the backing client without changing the local cache.  Stateful
+    // recovery paths use this to distinguish an absent key from a Redis read
+    // failure; a failed GET must never be treated as an empty durable state.
+    bool ping() { return client_.ping(); }
+
     // 启动后台写线程，并从 Redis 加载前缀下的所有数据到本地。
     // 应在进程接受请求前调用；重复调用是安全的。
     void start()

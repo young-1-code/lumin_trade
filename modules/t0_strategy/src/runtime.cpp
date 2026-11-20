@@ -272,8 +272,13 @@ bool Journal::replay(const std::function<void(uint64_t, const std::string&, int6
 }
 
 bool RedisJournal::append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns) {
+    // RedisCache::get returns false both for a missing key and for a failed
+    // command.  Probe the connection first and again after a failed read so a
+    // transient outage cannot make us overwrite the durable journal with a
+    // newly created empty value.
+    if (!cache_.ping()) return false;
     std::string current;
-    if (!cache_.get(key_, current) && !current.empty()) return false;
+    if (!cache_.get(key_, current) && !cache_.ping()) return false;
     std::ostringstream line;
     line << t0_instance_id << '\t' << ts_ns << '\t' << event << '\n';
     current += line.str();
@@ -282,7 +287,11 @@ bool RedisJournal::append(uint64_t t0_instance_id, const std::string& event, int
 
 bool RedisJournal::replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const {
     std::string current;
-    if (!cache_.get(key_, current)) return true;
+    if (!cache_.get(key_, current)) {
+        // An absent journal is a valid first start, but an unavailable Redis
+        // store must fail recovery closed.
+        return cache_.ping();
+    }
     return replay_text(current, handler);
 }
 

@@ -354,6 +354,10 @@ bool RedisStrategyStateStore::load(uint64_t parent_id, StrategySnapshot& snapsho
     if (parent_id == 0) return false;
     std::string encoded;
     if (!cache_.get(key(parent_id), encoded)) {
+        // RedisCache reports both a missing key and a failed GET as false.
+        // A failed health probe must stop recovery instead of silently
+        // starting an empty strategy set.
+        if (!cache_.ping()) return false;
         snapshot = StrategySnapshot{};
         return true;
     }
@@ -366,6 +370,7 @@ bool RedisStrategyStateStore::load(uint64_t parent_id, StrategySnapshot& snapsho
 bool RedisStrategyStateStore::load_all(std::vector<StrategySnapshot>& snapshots)
 {
     snapshots.clear();
+    if (!cache_.ping()) return false;
     const std::string prefix = std::string(cache_.key_prefix()) + key_prefix_;
     for (const auto& entry : cache_.local_snapshot()) {
         if (entry.first.rfind(prefix, 0) != 0 || entry.first.size() == prefix.size()) continue;
