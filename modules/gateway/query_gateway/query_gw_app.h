@@ -49,6 +49,7 @@ class QueryGwApp {
         std::vector<wire::ParentStateMsg> parent_states;
         std::vector<wire::ProgressSnapshotMsg> progress_snapshots;
         std::vector<wire::CtrlAck> ctrl_acks;
+        std::vector<wire::T0EventMsg> t0_events;
         std::vector<wire::ResvEvent> reservation_events;
     };
 
@@ -162,6 +163,7 @@ class QueryGwApp {
             result.parent_states = replica_.parent_states();
             result.progress_snapshots = replica_.progress_snapshots();
             result.ctrl_acks = replica_.ctrl_acks();
+            result.t0_events = replica_.t0_events();
             result.reservation_events = replica_.reservation_events();
         } else {
             for (const auto& state : replica_.parent_states()) {
@@ -180,6 +182,12 @@ class QueryGwApp {
                 if (authorized_parents.contains(ack.entity_id) ||
                     replica_.parent_account_id(ack.entity_id) == account_id) {
                     result.ctrl_acks.push_back(ack);
+                }
+            }
+            for (const auto& event : replica_.t0_events()) {
+                if (authorized_parents.contains(event.instance_id) ||
+                    replica_.parent_account_id(event.instance_id) == account_id) {
+                    result.t0_events.push_back(event);
                 }
             }
             for (const auto& event : replica_.reservation_events()) {

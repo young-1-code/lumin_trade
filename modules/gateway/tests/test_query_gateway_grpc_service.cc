@@ -28,6 +28,8 @@ using lumin::gw::QueryGwConfig;
 using lumin::gw::to_parent_event;
 using lumin::gw::to_progress_event;
 using lumin::gw::to_ctrl_ack_event;
+using lumin::gw::to_t0_event;
+using lumin::gw::to_reservation_event;
 using lumin::wire::ExecutionReport;
 using lumin::wire::ParentStateMsg;
 using lumin::wire::ProgressSnapshotMsg;
@@ -180,6 +182,50 @@ void test_ctrl_ack_event_mapping()
     assert(event.ctrl_error_code() == 40003);
 }
 
+void test_t0_and_reservation_event_mapping()
+{
+    lumin::wire::T0EventMsg t0{};
+    t0.instance_id = (uint64_t{1} << 63) | 99;
+    t0.evt = 2;
+    t0.ts_ns = 1730000000000000000LL;
+    t0.signal_id[0] = 0xab;
+    t0.signal_id[15] = 0xcd;
+    std::strncpy(t0.symbol, "600519", sizeof(t0.symbol) - 1);
+    t0.direction = 1;
+    t0.confidence_ppm = 800000;
+    t0.armed_mask = 3;
+    const auto t0_event = to_t0_event(t0);
+    assert(t0_event.event_kind() == 5);
+    assert(t0_event.parent_id() == t0.instance_id);
+    assert(t0_event.t0_event() == 2);
+    assert(t0_event.t0_direction() == 1);
+    assert(t0_event.t0_signal_id().size() == 32);
+    assert(t0_event.t0_signal_id().substr(0, 2) == "ab");
+    assert(t0_event.t0_signal_id().substr(30) == "cd");
+    assert(t0_event.t0_confidence_ppm() == 800000);
+    assert(t0_event.t0_armed_mask() == 3);
+    assert(t0_event.t0_ts_ns() == t0.ts_ns);
+
+    lumin::wire::ResvEvent reservation{};
+    reservation.parent_id = t0.instance_id;
+    reservation.kind = 1;
+    reservation.evt = 1;
+    reservation.delta = 100;
+    reservation.balance = 100;
+    reservation.err_code = 0;
+    reservation.request_id = 1234;
+    reservation.ts_ns = t0.ts_ns + 1;
+    const auto reservation_event = to_reservation_event(reservation);
+    assert(reservation_event.event_kind() == 6);
+    assert(reservation_event.parent_id() == reservation.parent_id);
+    assert(reservation_event.reservation_kind() == 1);
+    assert(reservation_event.reservation_event() == 1);
+    assert(reservation_event.reservation_delta() == 100);
+    assert(reservation_event.reservation_balance() == 100);
+    assert(reservation_event.reservation_request_id() == 1234);
+    assert(reservation_event.reservation_ts_ns() == reservation.ts_ns);
+}
+
 }  // namespace
 
 int main()
@@ -187,5 +233,6 @@ int main()
     test_fill_query_pagination_and_account_filter();
     test_parent_event_mapping();
     test_ctrl_ack_event_mapping();
+    test_t0_and_reservation_event_mapping();
     return 0;
 }

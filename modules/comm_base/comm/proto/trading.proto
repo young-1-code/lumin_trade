@@ -64,10 +64,29 @@ message ReportEvent {
   int64 progress_avg_fill_price_e4 = 26;
   uint32 progress_ppm = 27;
   int64 progress_ts_ns = 28;
-  // 4=control acknowledgement from strategy_engine.
+  // 4=control acknowledgement from strategy_engine, 5=T0 signal/exposure,
+  // 6=authoritative reservation ledger event.
   uint64 ctrl_id = 29;
   bool ctrl_accepted = 30;
   uint32 ctrl_error_code = 31;
+  // T0EventMsg (event_kind=5). parent_id carries the T0 instance id for
+  // compatibility with the existing event envelope.
+  uint32 t0_event = 32;
+  string t0_signal_id = 33;
+  int64 t0_deviation_qty = 34;
+  int64 t0_carry_qty = 35;
+  uint32 t0_confidence_ppm = 36;
+  uint32 t0_armed_mask = 37;
+  int64 t0_ts_ns = 38;
+  // ResvEvent (event_kind=6). parent_id carries the reservation owner.
+  uint32 reservation_kind = 39;
+  uint32 reservation_event = 40;
+  int64 reservation_delta = 41;
+  int64 reservation_balance = 42;
+  uint32 reservation_error_code = 43;
+  uint64 reservation_request_id = 44;
+  int64 reservation_ts_ns = 45;
+  int32 t0_direction = 46;
 }
 
 message FillQueryReq {

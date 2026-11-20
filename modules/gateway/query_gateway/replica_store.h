@@ -94,6 +94,13 @@ class ReplicaStore {
         return result;
     }
 
+    std::vector<wire::T0EventMsg> t0_events() const {
+        std::vector<wire::T0EventMsg> result;
+        result.reserve(t0_events_.size());
+        for (const auto& entry : t0_events_) result.push_back(entry.second);
+        return result;
+    }
+
     std::vector<wire::ResvEvent> reservation_events() const {
         std::vector<wire::ResvEvent> result;
         for (const auto& parent : reservations_) {

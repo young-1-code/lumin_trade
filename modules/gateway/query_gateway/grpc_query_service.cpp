@@ -19,6 +19,18 @@ bool has_service_token(const grpc::ServerContext* context, const std::string& ex
     return it != metadata.end() && std::string(it->second.data(), it->second.size()) == expected;
 }
 
+std::string hex_signal_id(const uint8_t* value, size_t size)
+{
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(size * 2);
+    for (size_t i = 0; i < size; ++i) {
+        result.push_back(kHex[(value[i] >> 4) & 0x0f]);
+        result.push_back(kHex[value[i] & 0x0f]);
+    }
+    return result;
+}
+
 }  // namespace
 
 bool QueryGatewayReportService::authorized(const grpc::ServerContext* context) const
@@ -47,6 +59,8 @@ grpc::Status QueryGatewayReportService::Subscribe(
     std::unordered_map<uint64_t, wire::ParentStateMsg> sent_states;
     std::unordered_map<uint64_t, wire::ProgressSnapshotMsg> sent_progress;
     std::unordered_map<uint64_t, wire::CtrlAck> sent_ctrl_acks;
+    std::unordered_map<uint64_t, wire::T0EventMsg> sent_t0_events;
+    std::unordered_map<uint64_t, wire::ResvEvent> sent_reservations;
     while (!context->IsCancelled()) {
         const QueryGwApp::ReportSnapshot snapshot = app_.reports_snapshot(account_id);
         if (snapshot.epoch != report_epoch) {
@@ -55,6 +69,8 @@ grpc::Status QueryGatewayReportService::Subscribe(
             sent_states.clear();
             sent_progress.clear();
             sent_ctrl_acks.clear();
+            sent_t0_events.clear();
+            sent_reservations.clear();
         }
         for (const auto& state : snapshot.parent_states) {
             const auto found = sent_states.find(state.parent_id);
@@ -73,6 +89,19 @@ grpc::Status QueryGatewayReportService::Subscribe(
             if (found != sent_ctrl_acks.end() && std::memcmp(&found->second, &ack, sizeof(ack)) == 0) continue;
             if (!writer->Write(to_ctrl_ack_event(ack))) return grpc::Status::OK;
             sent_ctrl_acks[ack.ctrl_id] = ack;
+        }
+        for (const auto& event : snapshot.t0_events) {
+            const auto found = sent_t0_events.find(event.instance_id);
+            if (found != sent_t0_events.end() && std::memcmp(&found->second, &event, sizeof(event)) == 0) continue;
+            if (!writer->Write(to_t0_event(event))) return grpc::Status::OK;
+            sent_t0_events[event.instance_id] = event;
+        }
+        for (const auto& event : snapshot.reservation_events) {
+            const uint64_t key = event.parent_id ^ (static_cast<uint64_t>(event.kind) << 56);
+            const auto found = sent_reservations.find(key);
+            if (found != sent_reservations.end() && std::memcmp(&found->second, &event, sizeof(event)) == 0) continue;
+            if (!writer->Write(to_reservation_event(event))) return grpc::Status::OK;
+            sent_reservations[key] = event;
         }
         for (const auto& report : snapshot.reports) {
             // report_seq is the ordered idempotency key defined by the wire
@@ -155,6 +184,38 @@ lumin::trading::v1::ReportEvent to_ctrl_ack_event(const wire::CtrlAck& ack)
     result.set_parent_id(ack.entity_id);
     result.set_ctrl_accepted(ack.accepted != 0);
     result.set_ctrl_error_code(ack.err_code);
+    return result;
+}
+
+lumin::trading::v1::ReportEvent to_t0_event(const wire::T0EventMsg& event)
+{
+    lumin::trading::v1::ReportEvent result;
+    result.set_event_kind(5);
+    result.set_parent_id(event.instance_id);
+    result.set_symbol(std::string(event.symbol, strnlen(event.symbol, sizeof(event.symbol))));
+    result.set_t0_event(event.evt);
+    result.set_t0_signal_id(hex_signal_id(event.signal_id, sizeof(event.signal_id)));
+    result.set_t0_direction(event.direction);
+    result.set_t0_deviation_qty(event.deviation_qty);
+    result.set_t0_carry_qty(event.carry_qty);
+    result.set_t0_confidence_ppm(event.confidence_ppm);
+    result.set_t0_armed_mask(event.armed_mask);
+    result.set_t0_ts_ns(event.ts_ns);
+    return result;
+}
+
+lumin::trading::v1::ReportEvent to_reservation_event(const wire::ResvEvent& event)
+{
+    lumin::trading::v1::ReportEvent result;
+    result.set_event_kind(6);
+    result.set_parent_id(event.parent_id);
+    result.set_reservation_kind(event.kind);
+    result.set_reservation_event(event.evt);
+    result.set_reservation_delta(event.delta);
+    result.set_reservation_balance(event.balance);
+    result.set_reservation_error_code(event.err_code);
+    result.set_reservation_request_id(event.request_id);
+    result.set_reservation_ts_ns(event.ts_ns);
     return result;
 }
 
