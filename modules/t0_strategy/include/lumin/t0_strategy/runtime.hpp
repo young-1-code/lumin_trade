@@ -47,6 +47,10 @@ class IntentSender final {
 public:
     void enqueue(const Intent& intent, const Config& config);
     std::vector<lumin::wire::ChildOrderMsg> drain_orders();
+    // Put a drained batch back at the front when the process transport cannot
+    // accept it. The caller can then fail closed and let its supervisor retry
+    // without silently losing the generated child intents.
+    void requeue_orders(std::vector<lumin::wire::ChildOrderMsg> orders);
     size_t size() const { return orders_.size(); }
 
 private:
@@ -75,6 +79,8 @@ public:
     size_t dispatch_all();
     size_t decide_all(int64_t now_ns);
     std::vector<lumin::wire::ChildOrderMsg> drain_orders();
+    void requeue_orders(std::vector<lumin::wire::ChildOrderMsg> orders);
+    size_t pending_orders() const { return sender_.size(); }
     EventPump& pump() { return pump_; }
     const EventPump& pump() const { return pump_; }
 

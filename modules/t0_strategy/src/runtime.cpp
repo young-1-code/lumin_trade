@@ -3,8 +3,11 @@
 #include <bit>
 #include <cstring>
 #include <filesystem>
+#include <fcntl.h>
+#include <iterator>
 #include <sstream>
 #include <type_traits>
+#include <unistd.h>
 
 #include "lumin/t0_strategy/wire_adapter.hpp"
 
@@ -140,6 +143,13 @@ std::vector<lumin::wire::ChildOrderMsg> IntentSender::drain_orders() {
     return result;
 }
 
+void IntentSender::requeue_orders(std::vector<lumin::wire::ChildOrderMsg> orders) {
+    if (orders.empty()) return;
+    orders.insert(orders.end(), std::make_move_iterator(orders_.begin()),
+                  std::make_move_iterator(orders_.end()));
+    orders_.swap(orders);
+}
+
 void EventPump::push(Event event) { queue_.push_back(std::move(event)); }
 
 bool EventPump::dispatch_one(const std::function<void(const Event&)>& handler) {
@@ -235,6 +245,10 @@ size_t T0Runtime::decide_all(int64_t now_ns) {
 
 std::vector<lumin::wire::ChildOrderMsg> T0Runtime::drain_orders() { return sender_.drain_orders(); }
 
+void T0Runtime::requeue_orders(std::vector<lumin::wire::ChildOrderMsg> orders) {
+    sender_.requeue_orders(std::move(orders));
+}
+
 bool Journal::append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns) {
     const std::filesystem::path path(path_);
     if (path.has_parent_path()) {
@@ -246,7 +260,15 @@ bool Journal::append(uint64_t t0_instance_id, const std::string& event, int64_t 
     if (!output) return false;
     output << t0_instance_id << '\t' << ts_ns << '\t' << event << '\n';
     output.flush();
-    return static_cast<bool>(output);
+    if (!output) return false;
+    // flush() only transfers bytes to the kernel. Force the append to stable
+    // storage before acknowledging the input event so a host crash cannot
+    // lose a command that the process has already consumed.
+    const int fd = ::open(path_.c_str(), O_WRONLY | O_APPEND);
+    if (fd < 0) return false;
+    const int result = ::fsync(fd);
+    (void)::close(fd);
+    return result == 0;
 }
 
 bool Journal::replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const {

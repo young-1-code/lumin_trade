@@ -24,6 +24,9 @@ public:
     std::vector<lumin::t0::Event> events;
     std::vector<lumin::wire::ChildOrderMsg> orders;
     std::vector<lumin::wire::T0EventMsg> t0_events;
+    bool fail_publish = false;
+    size_t publish_attempts = 0;
+    size_t fail_on_publish = 0;
 
     bool poll(lumin::t0::Event& event) override {
         if (events.empty()) return false;
@@ -33,6 +36,8 @@ public:
     }
 
     bool publish(const lumin::wire::ChildOrderMsg& order) override {
+        ++publish_attempts;
+        if (fail_publish || (fail_on_publish != 0 && publish_attempts == fail_on_publish)) return false;
         orders.push_back(order);
         return true;
     }
@@ -360,6 +365,49 @@ int main() {
     assert(recovered_instance != nullptr);
     assert(recovered_instance->lifecycle() == lumin::t0::LifecycleState::Running);
     std::remove(process_wal);
+
+    // A full/downstream-failed channel must never make a generated child
+    // order disappear. The process requeues the batch and fails closed so a
+    // supervisor can restart it after the transport is healthy.
+    auto failed_transport = std::make_unique<FakeTransport>();
+    Event failed_signal;
+    failed_signal.t0_instance_id = config().t0_instance_id;
+    failed_signal.type = lumin::t0::EventType::Signal;
+    failed_signal.signal = signal(1, -1, 800'000);
+    Event failed_market;
+    failed_market.t0_instance_id = config().t0_instance_id;
+    failed_market.type = lumin::t0::EventType::Market;
+    failed_market.now_ns = 2;
+    failed_market.market = market(2, 99'000);
+    failed_transport->events.push_back(failed_signal);
+    failed_transport->events.push_back(failed_market);
+    auto second_config = config();
+    second_config.t0_instance_id += 1;
+    failed_signal.t0_instance_id = second_config.t0_instance_id;
+    failed_market.t0_instance_id = second_config.t0_instance_id;
+    failed_transport->events.push_back(failed_signal);
+    failed_transport->events.push_back(failed_market);
+    failed_transport->fail_on_publish = 2;
+    auto* failed_transport_ptr = failed_transport.get();
+    auto failed_instance = std::make_unique<T0Instance>(config());
+    failed_instance->set_reservation_result(8, true);
+    assert(failed_instance->start(1, 100'000));
+    assert(failed_instance->on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    auto second_instance = std::make_unique<T0Instance>(second_config);
+    second_instance->set_reservation_result(9, true);
+    assert(second_instance->start(1, 100'000));
+    assert(second_instance->on_availability({second_config.t0_instance_id, 10'000, 1, 1, 20'000}));
+    T0Process failed_process(std::move(failed_transport));
+    assert(failed_process.runtime().add(std::move(failed_instance)));
+    assert(failed_process.runtime().add(std::move(second_instance)));
+    assert(failed_process.run_once(2) == 8);
+    assert(!failed_process.persistence_failed());
+    assert(!failed_process.stopping());
+    assert(failed_process.pending_orders() == 1);
+    failed_transport_ptr->fail_on_publish = 0;
+    assert(failed_process.run_once(3) == 0);
+    assert(failed_transport_ptr->orders.size() == 2);
+    assert(failed_process.pending_orders() == 0);
 
     return 0;
 }

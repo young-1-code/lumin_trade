@@ -94,8 +94,24 @@ size_t T0Process::run_once(int64_t now_ns) {
         return events;
     }
     if (transport_) {
-        for (const auto& order : runtime_.drain_orders()) {
-            if (transport_->publish(order)) ++published_orders_;
+        auto orders = runtime_.drain_orders();
+        for (size_t index = 0; index < orders.size(); ++index) {
+            if (transport_->publish(orders[index])) {
+                ++published_orders_;
+                continue;
+            }
+            // Keep the failed and not-yet-attempted outputs available for an
+            // in-process retry. The next loop iteration will drain this
+            // durable-in-memory outbox before creating more intents; dropping
+            // the batch here would silently lose a child order at the IPC
+            // boundary.
+            std::vector<lumin::wire::ChildOrderMsg> remaining;
+            remaining.reserve(orders.size() - index);
+            for (size_t i = index; i < orders.size(); ++i) {
+                remaining.push_back(std::move(orders[i]));
+            }
+            runtime_.requeue_orders(std::move(remaining));
+            return events;
         }
     }
     return events;

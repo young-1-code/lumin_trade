@@ -171,7 +171,7 @@ void GatewayCore::on_report(const ExecutionReport& report)
     auto i = next.orders.find(report.cl_ord_id);
     if (i == next.orders.end()) {
         next.last_event = StateEvent::kNone;
-        if (commit(next)) processed_reports_.insert(report.report_seq);
+        if (!commit(next)) processed_reports_.erase(report.report_seq);
         return;
     }
     if (!can_apply_report(i->second.status, report.type)) {

@@ -59,6 +59,33 @@ class MemoryRedis final : public lumin::redis::Client {
     std::unordered_map<std::string, std::string> values;
 };
 
+class ManualAdapter final : public ITradingAdapter {
+ public:
+    void start() override { state_ = AdapterState::kConnected; }
+    void stop() override { state_ = AdapterState::kDisconnected; }
+    AdapterState state() const override { return state_; }
+    SendResult place(const OrderRequest&, uint64_t) override { return SendResult::kAccepted; }
+    SendResult cancel(uint64_t) override { return SendResult::kAccepted; }
+    void set_report_sink(ReportSink sink) override { sink_ = std::move(sink); }
+    void emit(ExecutionReport report) { if (sink_) sink_(report); }
+
+ private:
+    AdapterState state_{AdapterState::kDisconnected};
+    ReportSink sink_;
+};
+
+class FailNextStateStore final : public IStateStore {
+ public:
+    bool load(StateSnapshot& value) override { value = snapshot; return true; }
+    bool commit(const StateSnapshot& value) override {
+        if (fail_next) { fail_next = false; return false; }
+        snapshot = value;
+        return true;
+    }
+    StateSnapshot snapshot;
+    bool fail_next = false;
+};
+
 static OrderRequest request(const char* key)
 {
     return OrderRequest{1, key, 7, "600000", Side::kBuy, 100000, 100};
@@ -135,6 +162,19 @@ void test_memory_store_restart_preserves_order_and_sequence()
     }
 }
 
+void test_unknown_report_commit_failure_does_not_persist_dedup_marker()
+{
+    auto store = std::make_shared<FailNextStateStore>();
+    auto adapter = std::make_shared<ManualAdapter>();
+    GatewayCore gateway(adapter, store);
+    gateway.start();
+    assert(gateway.place(request("manual")) == 1);
+    store->fail_next = true;
+    adapter->emit({ReportType::kAck, 9001, 7, 100000, 1, 0, {}});
+    assert(!gateway.persistence_healthy());
+    assert(store->snapshot.processed_reports.empty());
+}
+
 }  // namespace
 
 int main()
@@ -142,6 +182,7 @@ int main()
     test_redis_recovery();
     test_corrupt_redis_state_is_read_only();
     test_memory_store_restart_preserves_order_and_sequence();
+    test_unknown_report_commit_failure_does_not_persist_dedup_marker();
 
     auto adapter = std::make_shared<MockAdapter>();
     auto state = std::make_shared<MemoryStateStore>();

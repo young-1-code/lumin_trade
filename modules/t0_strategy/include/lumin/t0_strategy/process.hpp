@@ -45,6 +45,7 @@ public:
     bool persistence_failed() const { return persistence_failed_; }
     void set_transport(std::unique_ptr<IProcessTransport> transport) { transport_ = std::move(transport); }
     size_t pending_events() const { return runtime_.pump().size(); }
+    size_t pending_orders() const { return runtime_.pending_orders(); }
     size_t published_orders() const { return published_orders_; }
 
 private:
