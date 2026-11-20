@@ -5,7 +5,7 @@ import { loadDatabaseConfig, redactDatabaseConfig } from './database-config.mjs'
 
 // 管理域迁移统一放在仓库根目录的 db_migrate，和其他服务的数据库迁移集中管理。
 const migrationDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../db_migrate');
-const migrationFiles = ['001_admin_domain.sql', '002_admin_user_root.sql', '003_admin_idempotency.sql'];
+const migrationFiles = ['001_admin_domain.sql', '002_admin_user_root.sql', '003_admin_idempotency.sql', '004_admin_runtime_config.sql'];
 
 const json = (value, fallback = {}) => JSON.stringify(value ?? fallback);
 const parseJson = (value, fallback) => {
@@ -41,6 +41,13 @@ function rowsToState(state, users, rows) {
   state.dispatches = rows.dispatches.map((row) => ({ id: row.id, type: row.config_type, version: row.version, target: row.target, state: row.state, latencyMs: row.latency_ms, errorCode: row.error_code, time: row.time?.toISOString?.() || row.time }));
   state.audits = rows.audits.map((row) => ({ id: row.id, time: row.created_at?.toISOString?.() || row.created_at, actor: row.actor_id, role: row.actor_role, ip: row.source_ip, action: row.action, target: row.target_id, result: row.result, before: parseJson(row.before_json, null), after: parseJson(row.after_json, null) }));
   state.outbox = rows.outbox.map((row) => ({ id: row.id, type: row.event_type, aggregateType: row.aggregate_type, aggregateId: row.aggregate_id, actorId: row.actor_id, payload: parseJson(row.payload_json, {}), state: row.state, publishedAt: row.published_at?.toISOString?.() || row.published_at, createdAt: row.created_at?.toISOString?.() || row.created_at }));
+  const runtimeConfig = new Map((rows.runtimeConfig || []).map((row) => [row.config_key, parseJson(row.payload_json, null)]));
+  if (runtimeConfig.has('settings')) state.settings = runtimeConfig.get('settings');
+  if (runtimeConfig.has('risk_versions')) state.riskVersions = runtimeConfig.get('risk_versions');
+  if (runtimeConfig.has('blacklist')) state.blacklist = runtimeConfig.get('blacklist');
+  if (runtimeConfig.has('codes')) state.codes = runtimeConfig.get('codes');
+  if (runtimeConfig.has('margin_pool')) state.marginPool = runtimeConfig.get('margin_pool');
+  if (runtimeConfig.has('approval_config')) state.approvals = runtimeConfig.get('approval_config');
   state.idempotency.clear();
   for (const row of rows.idempotency || []) {
     const key = row.idempotency_key;
@@ -119,10 +126,10 @@ export async function createMysqlRepository({ config = loadDatabaseConfig(), aut
     },
     async hydrateState(state, users) {
       const query = async (table) => { const [result] = await pool.query(`SELECT * FROM ${table}`); return result; };
-      const [products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, idempotency, adminUsers] = await Promise.all([
-        query('product'), query('strategy'), query('strategy_product'), query('trading_account'), query('trading_account_fund'), query('broker_template'), query('connection_config'), query('fund_account'), query('account_binding'), query('account_opening_request'), query('approval_record'), query('config_version'), query('dispatch_record'), query('audit_event'), query('outbox_event'), query('idempotency_record'), query('admin_user'),
+      const [products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, idempotency, adminUsers, runtimeConfig] = await Promise.all([
+        query('product'), query('strategy'), query('strategy_product'), query('trading_account'), query('trading_account_fund'), query('broker_template'), query('connection_config'), query('fund_account'), query('account_binding'), query('account_opening_request'), query('approval_record'), query('config_version'), query('dispatch_record'), query('audit_event'), query('outbox_event'), query('idempotency_record'), query('admin_user'), query('admin_runtime_config'),
       ]);
-      rowsToState(state, users, { products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, idempotency, users: adminUsers });
+      rowsToState(state, users, { products, strategies, strategyProducts, tradingAccounts, tradingAccountFunds, templates, connectionConfigs, fundAccounts, bindings, openingRequests, approvals, configVersions, dispatches, audits, outbox, idempotency, users: adminUsers, runtimeConfig });
     },
     async persistState(state, users) {
       const connection = await pool.getConnection();
@@ -180,6 +187,18 @@ export async function createMysqlRepository({ config = loadDatabaseConfig(), aut
         await deleteMissing('broker_template', 'id', templateIds);
         await deleteMissing('strategy', 'id', strategyIds);
         await deleteMissing('product', 'id', productIds);
+
+        await connection.execute('DELETE FROM admin_runtime_config WHERE config_key IN (?, ?, ?, ?, ?, ?)', ['settings', 'risk_versions', 'blacklist', 'codes', 'margin_pool', 'approval_config']);
+        for (const [configKey, payload] of [
+          ['settings', state.settings],
+          ['risk_versions', state.riskVersions],
+          ['blacklist', state.blacklist],
+          ['codes', state.codes],
+          ['margin_pool', state.marginPool],
+          ['approval_config', state.approvals],
+        ]) {
+          await connection.execute('INSERT INTO admin_runtime_config (config_key, payload_json, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP(6))', [configKey, json(payload)]);
+        }
 
         for (const user of users.values()) await connection.execute(`INSERT INTO admin_user (id, role, password_hash, totp, status, password_change_required, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE role=VALUES(role), password_hash=VALUES(password_hash), totp=VALUES(totp), status=VALUES(status), password_change_required=VALUES(password_change_required), last_login_at=VALUES(last_login_at)`, [user.id, user.role, user.passwordHash, user.totp || '000000', user.status, user.passwordChangeRequired ? 1 : 0, user.createdAt || new Date(), user.lastLoginAt || null]);
         for (const product of state.products) await connection.execute(`INSERT INTO product (id, name, type, nav_value, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name=VALUES(name), type=VALUES(type), nav_value=VALUES(nav_value), status=VALUES(status), updated_at=VALUES(updated_at)`, [product.id, product.name, product.type, product.nav || '0', product.status || 'active', product.createdAt || new Date(), product.updatedAt || new Date()]);

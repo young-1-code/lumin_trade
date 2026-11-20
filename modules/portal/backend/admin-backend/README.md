@@ -16,7 +16,7 @@ lumin 管理后台服务（`admin-backend`），向 `modules/portal/frontend/adm
 
 ## 运行
 
-当前提供 Node.js 实现，启动参数统一读取根目录的 `config/admin_backend.toml`，其中的 `env_file` 指向 `config/env.toml`，使用 `data_base` 连接 MySQL；管理域启动时自动执行仓库根目录 `db_migrate/001_admin_domain.sql`、`002_admin_user_root.sql` 和 `003_admin_idempotency.sql`，并通过 MySQL 事务保存账户、开户、绑定、审批、审计、配置版本、outbox 和写请求幂等响应。MySQL 模式下管理账号、管理域账户和幂等回放记录均以数据库为事实来源，不使用内存默认数据覆盖数据库。存储模式、迁移开关和 API/worker 角色都在该 TOML 文件中配置。`admin-backend` 支持 API 与控制面 worker 两种角色。
+当前提供 Node.js 实现，启动参数统一读取根目录的 `config/admin_backend.toml`，其中的 `env_file` 指向 `config/env.toml`，使用 `data_base` 连接 MySQL；管理域启动时自动执行仓库根目录 `db_migrate/001_admin_domain.sql` 至 `004_admin_runtime_config.sql`，并通过 MySQL 事务保存账户、开户、绑定、审批、审计、配置版本、运行配置、outbox 和写请求幂等响应。MySQL 模式下管理账号、管理域账户、风控/代码表/审批配置和幂等回放记录均以数据库为事实来源，不使用内存默认数据覆盖数据库。存储模式、迁移开关和 API/worker 角色都在该 TOML 文件中配置。`admin-backend` 支持 API 与控制面 worker 两种角色。
 
 开发模式拆分运行时各自使用独立内存状态；需要 API 与 worker 共享数据时使用同一个 MySQL 管理库，或把 `storage_mode = "memory"` 写入配置做无数据库联调。`mysql://user:password@host:port/database` 和仓库历史配置使用的 `mysql://user@password:host:port/database` 两种格式都支持。
 
@@ -39,7 +39,7 @@ bash scripts/start_admin_backend.sh
 
 ## 管理域数据所有权
 
-`admin-backend` 拥有管理域数据的写权限。生产环境通过 repository/storage 适配器访问管理域 MySQL；HTTP handler 不直接拼接 SQL。管理域包括 `account_opening_request`、`trading_account`、`fund_account`、`account_binding`、`strategy`、`strategy_product`、`broker_template`、`connection_config`、`approval_record`、`audit_event`、`config_version`、`outbox_event` 和 `idempotency_record`。对应的 MySQL 8 迁移位于仓库根目录 `db_migrate/001_admin_domain.sql`，root 初始化在 `002_admin_user_root.sql`，写请求幂等回放表在 `003_admin_idempotency.sql`。
+`admin-backend` 拥有管理域数据的写权限。生产环境通过 repository/storage 适配器访问管理域 MySQL；HTTP handler 不直接拼接 SQL。管理域包括 `account_opening_request`、`trading_account`、`fund_account`、`account_binding`、`strategy`、`strategy_product`、`broker_template`、`connection_config`、`approval_record`、`audit_event`、`config_version`、`admin_runtime_config`、`outbox_event` 和 `idempotency_record`。对应的 MySQL 8 迁移位于仓库根目录 `db_migrate/001_admin_domain.sql`，root 初始化在 `002_admin_user_root.sql`，写请求幂等回放表在 `003_admin_idempotency.sql`，运行配置快照表在 `004_admin_runtime_config.sql`。
 
 `trade-manager` 独占订单、成交、账务、结算和对账事实表；`trade_gateway` 独占盘中运行态和 Redis 账本。`admin-backend` 通过 outbox、配置中心或正式服务接口通知这些组件，不直接修改交易事实表或网关 Redis。MySQL 写入成功只表示管理记录已保存，不代表柜台开户或连接已经成功。
 
