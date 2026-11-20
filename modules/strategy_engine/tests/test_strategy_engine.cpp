@@ -550,6 +550,8 @@ void test_strategy_process_commit_failure_is_fail_closed()
     StrategyProcess process(std::move(transport), store);
     assert(!process.submit(Input{InputKind::EntityControl, control(51, AlgoKind::Twap, Action::Create), {}, {}}));
     assert(process.durable_failure());
+    assert(process.stopping());
+    assert(process.run() == 1);
     assert(output->outputs.empty());
 }
 

@@ -148,7 +148,7 @@ int StrategyProcess::run()
         run_once(now_ns);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return 0;
+    return durable_failure_ ? 1 : 0;
 }
 
 bool StrategyProcess::handle_control(const lumin::wire::EntityCtrl& control)
