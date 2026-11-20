@@ -128,6 +128,56 @@ export async function createMysqlRepository({ config = loadDatabaseConfig(), aut
       const connection = await pool.getConnection();
       try {
         await connection.beginTransaction();
+        // The management state is a snapshot, while the SQL writes below are
+        // mostly upserts. Remove rows that no longer exist in the snapshot
+        // before writing it, otherwise a deleted account/product/binding is
+        // loaded back on the next restart. Keep audit, approval, outbox and
+        // config history append-only; those tables intentionally outlive the
+        // current projection.
+        const notIn = (column, values, nullable = false) => {
+          if (!values.length) return { sql: nullable ? `${column} IS NOT NULL` : '1=1', params: [] };
+          const clause = `${column} NOT IN (${values.map(() => '?').join(',')})`;
+          return { sql: nullable ? `${column} IS NOT NULL AND ${clause}` : clause, params: values };
+        };
+        const deleteMissing = async (table, column, values) => {
+          const condition = notIn(column, values);
+          await connection.execute(`DELETE FROM ${table} WHERE ${condition.sql}`, condition.params);
+        };
+        const deleteOrphans = async (table, columns) => {
+          const conditions = columns.map(([column, values, nullable]) => notIn(column, values, nullable));
+          await connection.execute(
+            `DELETE FROM ${table} WHERE ${conditions.map((condition) => condition.sql).join(' OR ')}`,
+            conditions.flatMap((condition) => condition.params),
+          );
+        };
+        const productIds = state.products.map((item) => item.id);
+        const strategyIds = state.strategies.map((item) => item.id);
+        const tradingAccountIds = state.tradingAccounts.map((item) => item.id);
+        const fundAccountIds = state.accounts.map((item) => item.id);
+        const templateIds = state.templates.map((item) => item.id);
+        const connectionConfigIds = state.connectionConfigs.map((item) => item.id);
+
+        await deleteMissing('admin_user', 'id', [...users.keys()]);
+        await deleteOrphans('strategy_product', [['strategy_id', strategyIds], ['product_id', productIds]]);
+        await deleteOrphans('trading_account_fund', [['trading_account_id', tradingAccountIds], ['fund_account_id', fundAccountIds]]);
+        await deleteOrphans('account_binding', [
+          ['id', state.accountBindings.map((item) => item.id)],
+          ['product_id', productIds, true],
+          ['strategy_id', strategyIds, true],
+        ]);
+        await deleteOrphans('account_opening_request', [
+          ['id', state.openingApplications.map((item) => item.id)],
+          ['product_id', productIds, true],
+          ['template_id', templateIds, true],
+          ['connection_config_id', connectionConfigIds, true],
+        ]);
+        await deleteMissing('fund_account', 'id', fundAccountIds);
+        await deleteMissing('trading_account', 'id', tradingAccountIds);
+        await deleteOrphans('connection_config', [['id', connectionConfigIds], ['template_id', templateIds]]);
+        await deleteMissing('broker_template', 'id', templateIds);
+        await deleteMissing('strategy', 'id', strategyIds);
+        await deleteMissing('product', 'id', productIds);
+
         for (const user of users.values()) await connection.execute(`INSERT INTO admin_user (id, role, password_hash, totp, status, password_change_required, created_at, last_login_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE role=VALUES(role), password_hash=VALUES(password_hash), totp=VALUES(totp), status=VALUES(status), password_change_required=VALUES(password_change_required), last_login_at=VALUES(last_login_at)`, [user.id, user.role, user.passwordHash, user.totp || '000000', user.status, user.passwordChangeRequired ? 1 : 0, user.createdAt || new Date(), user.lastLoginAt || null]);
         for (const product of state.products) await connection.execute(`INSERT INTO product (id, name, type, nav_value, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE name=VALUES(name), type=VALUES(type), nav_value=VALUES(nav_value), status=VALUES(status), updated_at=VALUES(updated_at)`, [product.id, product.name, product.type, product.nav || '0', product.status || 'active', product.createdAt || new Date(), product.updatedAt || new Date()]);
         for (const strategy of state.strategies) {

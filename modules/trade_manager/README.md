@@ -24,8 +24,9 @@ ctest --test-dir /tmp/lumin_trade_manager_build --output-on-failure
 /tmp/lumin_trade_manager_build/lumin-trade-manager --self-check
 ~~~
 
-真实 MySQL 集成测试是显式 opt-in 的，不会自动创建数据库或表。先在隔离库执行
-`migrations/001_trade_manager.sql`，再使用标准 URL 运行：
+真实 MySQL 集成测试是显式 opt-in 的，不会自动创建数据库或表。启动时会先检查
+`trade_command` 表；如果迁移未执行会 fail-closed，并提示执行
+`migrations/001_trade_manager.sql`。请先在隔离库执行该迁移，再使用标准 URL 运行：
 
 ~~~bash
 cmake -S modules/trade_manager -B /tmp/lumin_trade_manager_mysql_build \

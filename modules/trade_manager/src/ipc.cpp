@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <thread>
 
 #include "comm/id_registry.h"
 #include "comm/wire/engine_gateway_msgs.h"
@@ -74,18 +75,34 @@ IpcEventConsumer::~IpcEventConsumer() = default;
 int IpcEventConsumer::init(const IpcConfig& config)
 {
     if (initialized_) return kTmErrConflict;
+    for (;;) {
+        const int result = try_init(config);
+        if (result == 0) return 0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::max<int64_t>(config.timing.retry_ms, 1)));
+    }
+}
+
+int IpcEventConsumer::try_init(const IpcConfig& config)
+{
+    if (initialized_) return kTmErrConflict;
     config_ = config;
     t0_enabled_ = config.enable_t0;
     engine_topic_ = std::string(gw::kTopicEngEvt) + config.topic_suffix;
     t0_topic_ = std::string(gw::kTopicT0Evt) + config.topic_suffix;
     gateway_topic_ = std::string(gw::kTopicGwReports) + config.topic_suffix;
-    if (engine_subscriber_.subscribe_retry(engine_topic_, gw::PopMode::kCopy, config.timing) != 0) {
+    // A failed partial attempt must not leave one subscriber attached.  The
+    // next supervisor retry starts from a clean subscription set.
+    engine_subscriber_.unsubscribe();
+    t0_subscriber_.unsubscribe();
+    gateway_subscriber_.unsubscribe();
+    if (engine_subscriber_.subscribe_once(engine_topic_, gw::PopMode::kCopy, config.timing) != 0) return kTmErrRepository;
+    if (t0_enabled_ && t0_subscriber_.subscribe_once(t0_topic_, gw::PopMode::kCopy, config.timing) != 0) {
+        engine_subscriber_.unsubscribe();
         return kTmErrRepository;
     }
-    if (t0_enabled_ && t0_subscriber_.subscribe_retry(t0_topic_, gw::PopMode::kCopy, config.timing) != 0) {
-        return kTmErrRepository;
-    }
-    if (gateway_subscriber_.subscribe_retry(gateway_topic_, gw::PopMode::kCopy, config.timing) != 0) {
+    if (gateway_subscriber_.subscribe_once(gateway_topic_, gw::PopMode::kCopy, config.timing) != 0) {
+        engine_subscriber_.unsubscribe();
+        t0_subscriber_.unsubscribe();
         return kTmErrRepository;
     }
     initialized_ = true;

@@ -96,6 +96,10 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, boo
         timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", timing.retry_ms);
         timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", timing.probe_silence_ms);
     }
+    if (!timing.valid()) {
+        error = "timing values must be positive";
+        return false;
+    }
     return true;
 }
 
@@ -106,7 +110,7 @@ void init_logging()
     flux::init(std::move(config));
 }
 
-int run_default(const std::string& topic_suffix, bool demo, const std::string& config_path,
+int run_default(const std::string& topic_suffix, bool demo, const std::string& env_file,
                 bool use_memory_state, bool t0_enabled, const lumin::gw::Timing& timing)
 {
     lumin::gw::TradeGwConfig cfg;
@@ -134,14 +138,14 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& c
     std::shared_ptr<lumin::trade_gateway::RedisStateStore> redis_child_state;
 #endif
     if (!use_memory_state) {
-        std::ifstream config_probe(config_path);
+        std::ifstream config_probe(env_file);
         if (!config_probe.good()) {
-            log_line("trade-gateway", "Redis state requested but env file is unavailable: " + config_path);
+            log_line("trade-gateway", "Redis state requested but env file is unavailable: " + env_file);
             return 2;
         }
-        const auto config = lumin::config::load_env(config_path);
+        const auto config = lumin::config::load_env(env_file);
         if (!config) {
-            log_line("trade-gateway", "invalid config: " + config_path);
+            log_line("trade-gateway", "invalid Redis env config: " + env_file);
             return 2;
         }
         const auto& settings = config->redis;

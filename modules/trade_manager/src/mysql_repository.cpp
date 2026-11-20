@@ -282,6 +282,17 @@ std::shared_ptr<MysqlTradeRepository> MysqlTradeRepository::open(const Config& i
         impl->db = nullptr;
         return {};
     }
+    // Fail with an actionable message when the deployment connected to the
+    // server but never applied the trade-manager schema.  The repository does
+    // not run DDL implicitly because production migration ownership and
+    // privileges are separate from the order service.
+    if (!exec_sql(impl->db, "SELECT 1 FROM trade_command LIMIT 0")) {
+        error = "trade-manager schema is unavailable; apply modules/trade_manager/migrations/001_trade_manager.sql: " +
+                mysql_error_text(impl->db);
+        mysql_close(impl->db);
+        impl->db = nullptr;
+        return {};
+    }
     return std::shared_ptr<MysqlTradeRepository>(new MysqlTradeRepository(std::move(impl)));
 }
 

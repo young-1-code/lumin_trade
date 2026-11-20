@@ -67,6 +67,10 @@ bool load_config(const std::string& path, lumin::market_data::ReplayConfig& conf
         config.timing.retry_ms = lumin::config::integer_value(*timing, "retry_ms", config.timing.retry_ms);
         config.timing.probe_silence_ms = lumin::config::integer_value(*timing, "probe_silence_ms", config.timing.probe_silence_ms);
     }
+    if (!config.timing.valid()) {
+        error = "timing values must be positive";
+        return false;
+    }
     if (config.snapshot_path.empty()) {
         error = "snapshot_file is required";
         return false;

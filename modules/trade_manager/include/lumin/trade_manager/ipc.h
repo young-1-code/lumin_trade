@@ -56,6 +56,11 @@ public:
     ~IpcEventConsumer();
 
     int init(const IpcConfig& config);
+    // Non-blocking variant used by process supervisors.  It lets the
+    // northbound gRPC service come up while downstream Shared channels are
+    // still starting; callers can retry until it returns 0.
+    int try_init(const IpcConfig& config);
+    bool initialized() const { return initialized_; }
     size_t poll(TradeProjector& projector, size_t max_frames);
     uint64_t engine_holes() const { return engine_subscriber_.holes(); }
     uint64_t gateway_holes() const { return gateway_subscriber_.holes(); }

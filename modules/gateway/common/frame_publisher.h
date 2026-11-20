@@ -38,6 +38,16 @@ struct Timing {
     int64_t push_timeout_ms = 200;    // 推送拥塞自旋上限(§2.2)
     int64_t retry_ms = 100;           // 订阅重试周期(§2.5)
     int64_t probe_silence_ms = 3000;  // 陈旧 shm 探测窗口(§2.5)
+
+    // Configuration values are converted to unsigned nanoseconds by the
+    // channel helpers.  Reject zero/negative values at process startup so a
+    // malformed TOML cannot turn a retry loop into a busy spin or disable a
+    // congestion timeout through integer wraparound.
+    bool valid() const
+    {
+        return heartbeat_ms > 0 && silence_ms > 0 && push_timeout_ms > 0 &&
+               retry_ms > 0 && probe_silence_ms > 0;
+    }
 };
 
 namespace detail {
@@ -70,6 +80,9 @@ class FramePublisher {
     // Thread 模式不会返回 kAlreadyExists,直接成功。
     int create_or_recover(int buffer_size, const std::string& topic, MemoryType type, const Timing& timing)
     {
+        if (!timing.valid()) {
+            return comm::kErrInvalidSubscription;
+        }
         timing_ = timing;
         if (boot_id_ == 0) {
             boot_id_ = generate_boot_id();

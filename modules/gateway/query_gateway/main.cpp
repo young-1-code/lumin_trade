@@ -88,6 +88,10 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, std
         timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", timing.retry_ms);
         timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", timing.probe_silence_ms);
     }
+    if (!timing.valid()) {
+        error = "timing values must be positive";
+        return false;
+    }
     return true;
 }
 

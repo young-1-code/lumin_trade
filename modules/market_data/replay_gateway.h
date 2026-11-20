@@ -30,6 +30,10 @@ class ReplayGateway {
     int init(const ReplayConfig& config, std::string* error)
     {
         config_ = config;
+        if (!config.timing.valid()) {
+            if (error != nullptr) *error = "timing values must be positive";
+            return 1;
+        }
         if (source_.load_snapshots(config.snapshot_path, error) != 0) return 1;
         if (!config.signal_path.empty() && source_.load_signals(config.signal_path, error) != 0) return 1;
         const auto boot = lumin::gw::generate_boot_id();

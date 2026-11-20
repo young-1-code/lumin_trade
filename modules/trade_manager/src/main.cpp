@@ -4,6 +4,7 @@
 
 #include <cstring>
 #include <cstdlib>
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <iostream>
@@ -124,7 +125,6 @@ int serve_grpc(const std::string& address,
 {
     TradeManagerCore manager(repository);
     lumin::trade_manager::IpcEventConsumer event_consumer;
-    if (event_consumer.init(config) != 0) return 1;
     lumin::trade_manager::TradeProjector projector(repository);
 
     lumin::trade_manager::TradeManagerGrpcService service(manager, auth_token);
@@ -142,6 +142,13 @@ int serve_grpc(const std::string& address,
     std::atomic<bool> stop{false};
     std::thread dispatcher([&]() {
         while (!stop.load(std::memory_order_acquire)) {
+            if (!event_consumer.initialized()) {
+                if (event_consumer.try_init(config) != 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(std::max<int64_t>(config.timing.retry_ms, 1)));
+                    continue;
+                }
+                FLUX_INFO(flux::get("trade-manager"), "downstream Shared event channels ready");
+            }
             const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                  std::chrono::system_clock::now().time_since_epoch())
                                  .count();
@@ -171,10 +178,16 @@ int run_worker(const lumin::trade_manager::IpcConfig& config,
 {
     TradeManagerCore manager(repository);
     lumin::trade_manager::IpcEventConsumer event_consumer;
-    if (event_consumer.init(config) != 0) return 1;
     lumin::trade_manager::TradeProjector projector(repository);
 
     while (!g_stop.load(std::memory_order_acquire)) {
+        if (!event_consumer.initialized()) {
+            if (event_consumer.try_init(config) != 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(std::max<int64_t>(config.timing.retry_ms, 1)));
+                continue;
+            }
+            FLUX_INFO(flux::get("trade-manager"), "downstream Shared event channels ready");
+        }
         const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                              std::chrono::system_clock::now().time_since_epoch())
                              .count();
@@ -222,6 +235,10 @@ bool load_config(const std::string& path, RuntimeConfig& runtime, std::string& e
         runtime.ipc.timing.push_timeout_ms = lumin::config::integer_value(*table, "push_timeout_ms", runtime.ipc.timing.push_timeout_ms);
         runtime.ipc.timing.retry_ms = lumin::config::integer_value(*table, "retry_ms", runtime.ipc.timing.retry_ms);
         runtime.ipc.timing.probe_silence_ms = lumin::config::integer_value(*table, "probe_silence_ms", runtime.ipc.timing.probe_silence_ms);
+    }
+    if (!runtime.ipc.timing.valid()) {
+        error = "timing values must be positive";
+        return false;
     }
     return true;
 }

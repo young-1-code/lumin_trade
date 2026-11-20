@@ -50,12 +50,17 @@ class FrameSubscriber {
  public:
     static constexpr int kMaxFrameSize = wire::kFrameHeaderSize + kMaxFrameBody;
 
+    void unsubscribe() { sub_.unsubscribe(); }
+
     // Thread 模式接线:调用方把生产者的 shared_memory() 指针注入。
     // 计划 Task 3 Interfaces 原文写的是 attach(ChannelSub&, topic, ...),
     // 但 Thread 模式按指针订阅、没有 topic 语义,Task 4 的 attach_engine(void*)
     // 也按指针注入 —— 这里以可实现的契约为准(见 ledger 裁决)。
     int attach(void* shared_memory, PopMode mode, const Timing& timing)
     {
+        if (!timing.valid()) {
+            return comm::kErrInvalidSubscription;
+        }
         timing_ = timing;
         mode_ = mode;
         // 支持重订阅:先解除旧接线,失败不影响后续 subscribe(默认构造也安全)。
@@ -69,17 +74,29 @@ class FrameSubscriber {
     // Shared 模式:topic 尚未出现时按 retry_ms 周期重试,不设上限
     // (锚 §2.5「重试直至出现」)。返回 0 表示已订阅;pop-lock 启用失败
     // 返回 kErrInvalidSubscription。
-    int subscribe_retry(const std::string& topic, PopMode mode, const Timing& timing)
+    int subscribe_once(const std::string& topic, PopMode mode, const Timing& timing)
     {
+        if (!timing.valid()) {
+            return comm::kErrInvalidSubscription;
+        }
         timing_ = timing;
         mode_ = mode;
-        for (;;) {
-            if (sub_.subscribe(topic) == channel_status::kOk) {
-                break;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(timing_.retry_ms));
+        sub_.unsubscribe();
+        if (sub_.subscribe(topic) != channel_status::kOk) {
+            return comm::kErrInvalidSubscription;
         }
         return enable_mode_and_reset();
+    }
+
+    int subscribe_retry(const std::string& topic, PopMode mode, const Timing& timing)
+    {
+        if (!timing.valid()) {
+            return comm::kErrInvalidSubscription;
+        }
+        for (;;) {
+            if (subscribe_once(topic, mode, timing) == 0) return 0;
+            std::this_thread::sleep_for(std::chrono::milliseconds(timing_.retry_ms));
+        }
     }
 
     // 取一帧:0 取到;channel_status::kWouldBlock 无完整帧(可重试);
