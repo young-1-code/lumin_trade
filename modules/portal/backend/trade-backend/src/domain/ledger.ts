@@ -280,6 +280,8 @@ export class Ledger {
   private readonly pendingT0Controls = new Map<string, T0Action | 'create'>();
   private readonly processedT0Events = new Map<string, string>();
   private readonly latestT0EventNs = new Map<string, bigint>();
+  private readonly processedT0States = new Map<string, string>();
+  private readonly latestT0StateNs = new Map<string, bigint>();
 
   constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
     this.replay = options.replay;
@@ -687,8 +689,23 @@ export class Ledger {
   ingestGatewayParentState(event: GatewayParentState): ParentOrder | null {
     const t0 = this.findT0ByGatewayId(event.parentId);
     if (t0) {
+      const eventKey = `${event.state}:${event.filledQty}:${event.avgFillPrice ?? ''}:${event.tsNs ?? ''}`;
+      if (this.processedT0States.get(t0.instanceId) === eventKey) return null;
+      this.processedT0States.set(t0.instanceId, eventKey);
+      if (event.tsNs) {
+        try {
+          const ts = BigInt(event.tsNs);
+          const previous = this.latestT0StateNs.get(t0.instanceId);
+          if (previous !== undefined && ts < previous) return null;
+          this.latestT0StateNs.set(t0.instanceId, ts);
+        } catch {
+          // Keep compatibility with older producers that omit timestamps.
+        }
+      }
       const state = stateToT0Status(event.state);
-      if (state !== undefined) {
+      // A create snapshot can arrive after a start command was dispatched;
+      // it must not regress the pending start back to LOADED.
+      if (state !== undefined && !(state === 'LOADED' && this.pendingT0Controls.get(t0.instanceId) === 'start')) {
         t0.status = state;
         t0.controlPending = false;
         delete t0.controlErrorCode;
