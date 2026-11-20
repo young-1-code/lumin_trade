@@ -196,7 +196,7 @@ void T0Runtime::handle(const Event& event) {
         case EventType::Availability: instance->on_availability(event.availability); break;
         case EventType::ExecutionReport: instance->on_execution_report(event.report); break;
         case EventType::ReservationEvent:
-            instance->set_reservation_result(event.reservation.request_id, event.reservation.err_code == 0);
+            instance->set_reservation_result(event.reservation.request_id, event.reservation.err_code == 0, event.now_ns);
             break;
         case EventType::EntityControl:
             // Controls are consumed by T0Process, where acknowledgements and

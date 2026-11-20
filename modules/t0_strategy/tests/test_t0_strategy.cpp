@@ -72,6 +72,12 @@ Market market(int64_t ts, int64_t price) {
 }
 
 int main() {
+    T0Instance pending_start(config());
+    assert(pending_start.request_start(99, 100'000));
+    assert(pending_start.lifecycle() == lumin::t0::LifecycleState::Loaded);
+    pending_start.set_reservation_result(99, true, 1);
+    assert(pending_start.lifecycle() == lumin::t0::LifecycleState::Running);
+
     T0Instance instance(config());
     instance.set_reservation_result(1, true);
     assert(instance.start(1, 100'000));
@@ -293,15 +299,35 @@ int main() {
     create_event.control.params[4] = {2005, 1, 0, 3};
     create_event.control.params[5] = {2008, 1, 0, 20'000};
     control_transport->events.push_back(create_event);
+    Event start_event = create_event;
+    start_event.now_ns = 2;
+    start_event.control.ctrl_id = 101;
+    start_event.control.action = 2;
+    control_transport->events.push_back(start_event);
+    auto* control_transport_ptr = control_transport.get();
     T0Process persistent_process(std::move(control_transport));
     assert(persistent_process.configure_wal(process_wal, false));
     assert(persistent_process.run_once(1) == 0);
-    assert(persistent_process.runtime().find(config().t0_instance_id) != nullptr);
+    auto* pending_instance = persistent_process.runtime().find(config().t0_instance_id);
+    assert(pending_instance != nullptr);
+    assert(pending_instance->lifecycle() == lumin::t0::LifecycleState::Loaded);
+    Event reservation_event;
+    reservation_event.t0_instance_id = config().t0_instance_id;
+    reservation_event.type = lumin::t0::EventType::ReservationEvent;
+    reservation_event.now_ns = 3;
+    reservation_event.reservation.parent_id = config().t0_instance_id;
+    reservation_event.reservation.request_id = 101;
+    reservation_event.reservation.err_code = 0;
+    control_transport_ptr->events.push_back(reservation_event);
+    assert(persistent_process.run_once(3) == 1);
+    assert(pending_instance->lifecycle() == lumin::t0::LifecycleState::Running);
     T0Process recovered_process;
     std::string recovery_error;
     assert(recovered_process.configure_wal(process_wal, true, &recovery_error));
     assert(recovery_error.empty());
-    assert(recovered_process.runtime().find(config().t0_instance_id) != nullptr);
+    auto* recovered_instance = recovered_process.runtime().find(config().t0_instance_id);
+    assert(recovered_instance != nullptr);
+    assert(recovered_instance->lifecycle() == lumin::t0::LifecycleState::Running);
     std::remove(process_wal);
 
     return 0;

@@ -39,8 +39,23 @@ bool T0Instance::start(int64_t now_ns, int64_t anchor_e4) {
         return false;
     }
     config_.anchor_e4 = anchor_e4;
+    start_pending_ = false;
+    pending_start_anchor_e4_ = 0;
     lifecycle_ = LifecycleState::Running;
     mode_ = RuntimeMode::Normal;
+    return true;
+}
+
+bool T0Instance::request_start(uint64_t request_id, int64_t anchor_e4) {
+    if (lifecycle_ != LifecycleState::Loaded || request_id == 0 || anchor_e4 <= 0 ||
+        config_.base_qty < 0 || config_.qty_per_level <= 0 || config_.max_deviation_qty <= 0) {
+        return false;
+    }
+    reservation_.request_id = request_id;
+    reservation_.confirmed = false;
+    reservation_.failed = false;
+    start_pending_ = true;
+    pending_start_anchor_e4_ = anchor_e4;
     return true;
 }
 
@@ -83,12 +98,23 @@ void T0Instance::begin_resync() {
     if (lifecycle_ != LifecycleState::Stopped) mode_ = RuntimeMode::Resyncing;
 }
 
-void T0Instance::set_reservation_result(uint64_t request_id, bool accepted) {
+void T0Instance::set_reservation_result(uint64_t request_id, bool accepted, int64_t now_ns) {
     if (request_id != 0 && reservation_.request_id != 0 && request_id != reservation_.request_id) return;
     reservation_.request_id = request_id;
     reservation_.confirmed = accepted;
     reservation_.failed = !accepted;
-    if (!accepted && lifecycle_ == LifecycleState::Running) mode_ = RuntimeMode::Safe;
+    if (!accepted) {
+        start_pending_ = false;
+        pending_start_anchor_e4_ = 0;
+        if (lifecycle_ == LifecycleState::Running) mode_ = RuntimeMode::Safe;
+        return;
+    }
+    if (start_pending_) {
+        const int64_t anchor = pending_start_anchor_e4_;
+        start_pending_ = false;
+        pending_start_anchor_e4_ = 0;
+        (void)start(now_ns, anchor);
+    }
 }
 
 bool T0Instance::on_signal(const Signal& signal) {

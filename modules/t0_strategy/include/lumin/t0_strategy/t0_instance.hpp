@@ -14,12 +14,16 @@ class T0Instance final {
 public:
     explicit T0Instance(Config config);
     bool start(int64_t now_ns, int64_t anchor_e4);
+    // Mark a start request as waiting for the authoritative reservation
+    // response. The instance remains Loaded until set_reservation_result()
+    // receives the matching accepted event.
+    bool request_start(uint64_t request_id, int64_t anchor_e4);
     bool pause();
     bool resume();
     bool stop();
     void enter_day_end();
     void begin_resync();
-    void set_reservation_result(uint64_t request_id, bool accepted);
+    void set_reservation_result(uint64_t request_id, bool accepted, int64_t now_ns = 0);
     bool on_signal(const Signal& signal);
     void on_market(const Market& market, int64_t now_ns);
     bool on_availability(const Availability& availability);
@@ -62,6 +66,8 @@ private:
     std::unordered_map<uint64_t, Child> children_;
     bool pause_requested_{false};
     bool stop_requested_{false};
+    bool start_pending_{false};
+    int64_t pending_start_anchor_e4_{0};
 };
 
 }  // namespace lumin::t0

@@ -145,9 +145,15 @@ bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t n
             // request_id is stable for the control frame.
             if (!instance->start(now_ns, control.price_lo > 0 ? control.price_lo : instance->config().anchor_e4)) {
                 const auto request = instance->make_reserve_request(control.ctrl_id, now_ns);
-                if (replaying_ || (transport_ && transport_->publish_reservation(request))) {
-                    instance->set_reservation_result(control.ctrl_id, true);
-                    accepted = instance->start(now_ns, request.price_ref);
+                if (instance->request_start(request.request_id, request.price_ref)) {
+                    if (replaying_ || (transport_ && transport_->publish_reservation(request))) {
+                        // The request has been accepted for delivery, but the
+                        // instance must remain Loaded until the authoritative
+                        // ResvEvent arrives from the reservation ledger.
+                        accepted = true;
+                    } else {
+                        instance->set_reservation_result(request.request_id, false, now_ns);
+                    }
                 }
             } else accepted = true;
             break;
