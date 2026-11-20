@@ -341,8 +341,16 @@ export class Ledger {
     const byId = new Map(this.orders.map((order) => [order.orderId, order]));
     for (const order of orders) {
       const existing = byId.get(order.orderId);
-      if (existing) Object.assign(existing, order);
-      else this.orders.push({ ...order });
+      // History can overlap with a live report during startup or be replayed
+      // after a reconnect. Never let an older durable row roll back a newer
+      // projection, and keep one row per gateway order id.
+      if (existing) {
+        if (order.updatedAt >= existing.updatedAt) Object.assign(existing, order);
+      } else {
+        const restored = { ...order };
+        this.orders.push(restored);
+        byId.set(restored.orderId, restored);
+      }
     }
     const knownFills = new Set(this.fills.map((fill) => fill.fillId));
     for (const fill of snapshot.fills) {
@@ -350,12 +358,20 @@ export class Ledger {
       this.fills.push({ ...fill });
       knownFills.add(fill.fillId);
     }
-    const parentsById = new Map(this.parents.map((parent) => [parent.parentId, parent]));
+    const parentsById = new Map(this.parents.map((parent) => [parentIdKey(parent.parentId), parent]));
     for (const parent of snapshot.parents ?? []) {
       if (!allowed.has(parent.acctId)) continue;
-      const existing = parentsById.get(parent.parentId) ?? this.parents.find((item) => parentIdKey(item.parentId) === parentIdKey(parent.parentId));
-      if (existing) Object.assign(existing, parent, { signalParams: { ...parent.signalParams } });
-      else this.parents.push({ ...parent, signalParams: { ...parent.signalParams } });
+      const key = parentIdKey(parent.parentId);
+      const existing = parentsById.get(key);
+      if (existing) {
+        if (parent.updatedAt >= existing.updatedAt) {
+          Object.assign(existing, parent, { signalParams: { ...parent.signalParams } });
+        }
+      } else {
+        const restored = { ...parent, signalParams: { ...parent.signalParams } };
+        this.parents.push(restored);
+        parentsById.set(key, restored);
+      }
     }
     this.orders.sort((a, b) => b.updatedAt - a.updatedAt);
     this.fills.sort((a, b) => b.tradedAt - a.tradedAt);
