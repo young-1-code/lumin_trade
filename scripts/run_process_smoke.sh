@@ -4,6 +4,7 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${LUMIN_PROCESS_SMOKE_BUILD_DIR:-/tmp/lumin_process_smoke_build}"
+LOCK_DIR="${LUMIN_PROCESS_SMOKE_LOCK_DIR:-${BUILD_DIR}.lock}"
 MARKET_BUILD="${BUILD_DIR}/market_data"
 GATEWAY_BUILD="${BUILD_DIR}/gateway"
 STRATEGY_BUILD="${BUILD_DIR}/strategy_engine"
@@ -18,6 +19,36 @@ BFF_SUMMARY=""
 if [[ "$BFF_ENABLED" == "1" ]]; then
   BFF_SUMMARY="trade-backend REST/WS parent-order smoke enabled"
 fi
+
+# The smoke chain rewrites its build, config, and log directories.  Refuse a
+# second run against the same directory instead of letting concurrent runs
+# overwrite each other's binaries and fixtures.  Callers that need parallel
+# runs can provide distinct LUMIN_PROCESS_SMOKE_BUILD_DIR values (or a custom
+# lock path).
+acquire_lock() {
+  mkdir -p "$(dirname "$LOCK_DIR")"
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    printf '%s\n' "$$" >"$LOCK_DIR/pid"
+    return 0
+  fi
+  local owner_pid=""
+  if [[ -f "$LOCK_DIR/pid" ]]; then
+    owner_pid="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+  fi
+  if [[ "$owner_pid" =~ ^[0-9]+$ ]] && kill -0 "$owner_pid" 2>/dev/null; then
+    echo "error: process smoke is already running for $BUILD_DIR (pid $owner_pid); set LUMIN_PROCESS_SMOKE_BUILD_DIR for a separate run" >&2
+  else
+    echo "error: process smoke lock exists at $LOCK_DIR; remove it if no smoke process is running" >&2
+  fi
+  exit 2
+}
+
+release_lock() {
+  rm -rf "$LOCK_DIR"
+}
+
+acquire_lock
+trap release_lock EXIT
 
 # byte_channel maps Shared channels through regular files. Linux keeps the
 # historical /dev/shm location; macOS uses a writable temporary directory.
@@ -121,6 +152,7 @@ cleanup() {
   for pid in "${pids[@]:-}"; do
     wait "$pid" 2>/dev/null || true
   done
+  release_lock
 }
 trap cleanup EXIT INT TERM
 

@@ -23,6 +23,9 @@
 `/tmp/lumin_process_smoke_build`，可通过 `LUMIN_PROCESS_SMOKE_BUILD_DIR`
 覆盖；行情、信号和 topic suffix 可分别用 `LUMIN_MVP_SNAPSHOTS`、
 `LUMIN_MVP_SIGNALS`、`LUMIN_MVP_TOPIC_SUFFIX` 覆盖。
+脚本会锁定该构建目录，避免并发运行覆盖配置、日志和可执行文件；需要并行
+冒烟时为每次运行设置不同的 `LUMIN_PROCESS_SMOKE_BUILD_DIR`（也可用
+`LUMIN_PROCESS_SMOKE_LOCK_DIR` 指定锁目录）。
 
 需要同时验证 query_gateway 的回报 gRPC 监听时，可传入一个可用地址；脚本会把它
 写入临时 `query_gateway.toml`：
