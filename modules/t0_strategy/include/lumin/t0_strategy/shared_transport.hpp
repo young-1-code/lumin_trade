@@ -27,6 +27,7 @@ public:
     bool publish_cancel(const lumin::wire::ChildCancelMsg& cancel) override;
     bool publish_ack(const lumin::wire::CtrlAck& ack) override;
     bool publish_reservation(const lumin::wire::ResvRequest& request) override;
+    bool publish_t0_event(const lumin::wire::T0EventMsg& event) override;
     bool closed() const { return closed_; }
     const std::string& error() const { return error_; }
 

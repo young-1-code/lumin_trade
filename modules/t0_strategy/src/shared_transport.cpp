@@ -140,6 +140,9 @@ bool SharedTransport::publish_ack(const wire::CtrlAck& ack) {
 bool SharedTransport::publish_reservation(const wire::ResvRequest& request) {
     return push(static_cast<uint16_t>(comm::MsgType::kResvRequest), &request, sizeof(request));
 }
+bool SharedTransport::publish_t0_event(const wire::T0EventMsg& event) {
+    return push(static_cast<uint16_t>(comm::MsgType::kT0Event), &event, sizeof(event));
+}
 bool SharedTransport::fail(const std::string& message) { error_ = message; closed_ = true; return false; }
 
 }  // namespace lumin::t0

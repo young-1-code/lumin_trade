@@ -53,6 +53,7 @@ bool T0Process::configure_redis(RedisJournal* journal, bool recover, std::string
 }
 
 size_t T0Process::run_once(int64_t now_ns) {
+    std::vector<Event> signals;
     if (transport_) {
         Event event;
         size_t polled = 0;
@@ -70,6 +71,7 @@ size_t T0Process::run_once(int64_t now_ns) {
                     // the process.
                 }
             } else {
+                if (event.type == EventType::Signal) signals.push_back(event);
                 runtime_.submit(std::move(event));
             }
             event = Event{};
@@ -77,7 +79,9 @@ size_t T0Process::run_once(int64_t now_ns) {
         }
     }
     const size_t events = runtime_.dispatch_all();
+    (void)publish_signal_events(signals);
     runtime_.decide_all(now_ns);
+    (void)publish_exposure_events(now_ns);
     if (transport_) {
         for (const auto& order : runtime_.drain_orders()) {
             if (transport_->publish(order)) ++published_orders_;
@@ -96,6 +100,57 @@ int64_t param(const lumin::wire::EntityCtrl& control, uint16_t key, int64_t fall
 bool T0Process::publish_cancels(const std::vector<lumin::wire::ChildCancelMsg>& cancels) {
     if (!transport_ || replaying_) return true;
     for (const auto& cancel : cancels) if (!transport_->publish_cancel(cancel)) return false;
+    return true;
+}
+
+bool T0Process::publish_signal_events(const std::vector<Event>& signals) {
+    if (!transport_ || replaying_) return true;
+    for (const auto& signal : signals) {
+        for (const auto* instance : runtime_.instances_for_symbol(signal.signal.symbol)) {
+            lumin::wire::T0EventMsg event{};
+            event.instance_id = instance->config().t0_instance_id;
+            event.evt = 2;
+            event.ts_ns = signal.signal.ts_ns > 0 ? signal.signal.ts_ns : signal.now_ns;
+            std::memcpy(event.signal_id, signal.signal.signal_id.data(), sizeof(event.signal_id));
+            std::strncpy(event.symbol, instance->config().symbol.c_str(), sizeof(event.symbol) - 1);
+            event.direction = signal.signal.direction;
+            event.confidence_ppm = signal.signal.confidence_ppm;
+            const auto& states = instance->level_states();
+            const size_t count = std::min<size_t>(states.size(), 32);
+            for (size_t i = 0; i < count; ++i) {
+                if (states[i] == LevelState::Armed) event.armed_mask |= (uint32_t{1} << i);
+            }
+            if (!transport_->publish_t0_event(event)) return false;
+        }
+    }
+    return true;
+}
+
+bool T0Process::publish_exposure_events(int64_t now_ns) {
+    if (!transport_ || replaying_) return true;
+    for (const auto* instance : runtime_.instances()) {
+        const uint64_t id = instance->config().t0_instance_id;
+        const int64_t deviation = instance->deviation_qty();
+        const auto previous = published_deviation_.find(id);
+        if (previous != published_deviation_.end() && previous->second == deviation) continue;
+        // Establish a zero baseline without emitting a noisy event for every
+        // newly created instance. A transition back to zero is emitted.
+        if (previous == published_deviation_.end() && deviation == 0) {
+            published_deviation_.emplace(id, deviation);
+            continue;
+        }
+        lumin::wire::T0EventMsg event{};
+        event.instance_id = id;
+        event.evt = 3;
+        event.ts_ns = now_ns;
+        std::strncpy(event.symbol, instance->config().symbol.c_str(), sizeof(event.symbol) - 1);
+        event.deviation_qty = deviation;
+        // Carry is not modeled separately by the MVP runtime. Keep the field
+        // explicit and zero until a T+1 carry ledger is introduced.
+        event.carry_qty = 0;
+        if (!transport_->publish_t0_event(event)) return false;
+        published_deviation_[id] = deviation;
+    }
     return true;
 }
 

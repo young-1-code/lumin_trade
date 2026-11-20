@@ -160,6 +160,21 @@ bool T0Runtime::create(std::unique_ptr<T0Instance> instance) {
     return add(std::move(instance));
 }
 
+std::vector<T0Instance*> T0Runtime::instances_for_symbol(std::string_view symbol) {
+    std::vector<T0Instance*> result;
+    for (auto& item : instances_) {
+        if (item.second->config().symbol == symbol) result.push_back(item.second.get());
+    }
+    return result;
+}
+
+std::vector<T0Instance*> T0Runtime::instances() {
+    std::vector<T0Instance*> result;
+    result.reserve(instances_.size());
+    for (auto& item : instances_) result.push_back(item.second.get());
+    return result;
+}
+
 T0Instance* T0Runtime::find(uint64_t t0_instance_id) {
     const auto it = instances_.find(t0_instance_id);
     return it == instances_.end() ? nullptr : it->second.get();

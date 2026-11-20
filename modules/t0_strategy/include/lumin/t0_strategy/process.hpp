@@ -5,6 +5,7 @@
 #include <memory>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "lumin/t0_strategy/runtime.hpp"
@@ -19,6 +20,9 @@ public:
     virtual bool publish_cancel(const lumin::wire::ChildCancelMsg&) { return true; }
     virtual bool publish_ack(const lumin::wire::CtrlAck&) { return true; }
     virtual bool publish_reservation(const lumin::wire::ResvRequest&) { return true; }
+    // Optional T0 signal/exposure event stream. The default keeps existing
+    // embedders source compatible while the shared adapter publishes it.
+    virtual bool publish_t0_event(const lumin::wire::T0EventMsg&) { return true; }
 };
 
 // 独立 T0 进程宿主。传输层由进程边界适配器接入，核心策略不依赖网关实现。
@@ -46,6 +50,8 @@ public:
 private:
     bool handle_control(const lumin::wire::EntityCtrl& control, int64_t now_ns);
     bool publish_cancels(const std::vector<lumin::wire::ChildCancelMsg>& cancels);
+    bool publish_signal_events(const std::vector<Event>& signals);
+    bool publish_exposure_events(int64_t now_ns);
     bool recover_from(const std::function<bool(const std::function<void(uint64_t, const std::string&, int64_t)>&)>& replay,
                       std::string* error);
     bool append_event(const Event& event);
@@ -57,6 +63,7 @@ private:
     RedisJournal* redis_journal_{nullptr};
     bool replaying_{false};
     bool persistence_failed_{false};
+    std::unordered_map<uint64_t, int64_t> published_deviation_;
 };
 
 }  // namespace lumin::t0

@@ -69,6 +69,9 @@ public:
     T0Instance* find(uint64_t t0_instance_id);
     bool submit(Event event);
     bool create(std::unique_ptr<T0Instance> instance);
+    // Return live instances that consume a signal for the given symbol.
+    std::vector<T0Instance*> instances_for_symbol(std::string_view symbol);
+    std::vector<T0Instance*> instances();
     size_t dispatch_all();
     size_t decide_all(int64_t now_ns);
     std::vector<lumin::wire::ChildOrderMsg> drain_orders();

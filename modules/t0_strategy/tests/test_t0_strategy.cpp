@@ -23,6 +23,7 @@ class FakeTransport final : public lumin::t0::IProcessTransport {
 public:
     std::vector<lumin::t0::Event> events;
     std::vector<lumin::wire::ChildOrderMsg> orders;
+    std::vector<lumin::wire::T0EventMsg> t0_events;
 
     bool poll(lumin::t0::Event& event) override {
         if (events.empty()) return false;
@@ -33,6 +34,11 @@ public:
 
     bool publish(const lumin::wire::ChildOrderMsg& order) override {
         orders.push_back(order);
+        return true;
+    }
+
+    bool publish_t0_event(const lumin::wire::T0EventMsg& event) override {
+        t0_events.push_back(event);
         return true;
     }
 };
@@ -275,6 +281,24 @@ int main() {
     assert(process.run_once(2) == 2);
     assert(transport_ptr->orders.size() == 1);
     assert(process.published_orders() == 1);
+    assert(transport_ptr->t0_events.size() == 1);
+    assert(transport_ptr->t0_events[0].evt == 2);
+    assert(transport_ptr->t0_events[0].instance_id == config().t0_instance_id);
+    assert(transport_ptr->t0_events[0].armed_mask == 0x7U);
+
+    Event process_fill;
+    process_fill.t0_instance_id = config().t0_instance_id;
+    process_fill.type = lumin::t0::EventType::ExecutionReport;
+    process_fill.now_ns = 3;
+    process_fill.report.parent_id = config().t0_instance_id;
+    process_fill.report.client_order_id = transport_ptr->orders[0].client_order_id;
+    process_fill.report.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
+    process_fill.report.filled_qty = transport_ptr->orders[0].qty;
+    transport_ptr->events.push_back(process_fill);
+    assert(process.run_once(3) == 1);
+    assert(transport_ptr->t0_events.size() == 2);
+    assert(transport_ptr->t0_events[1].evt == 3);
+    assert(transport_ptr->t0_events[1].deviation_qty != 0);
 
     const char* process_wal = "/tmp/lumin_t0_process_recovery.wal";
     std::remove(process_wal);
