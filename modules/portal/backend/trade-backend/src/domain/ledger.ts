@@ -1429,6 +1429,11 @@ export class Ledger {
     return { ...instance };
   }
 
+  hasPendingT0Action(instanceId: string): boolean {
+    const action = this.pendingT0Controls.get(instanceId);
+    return action !== undefined && action !== 'create';
+  }
+
   /** Restore a T0 projection when the manager RPC itself failed. */
   rollbackT0Control(instanceId: string): T0Instance {
     const instance = this.instances.find((item) => item.instanceId === instanceId);

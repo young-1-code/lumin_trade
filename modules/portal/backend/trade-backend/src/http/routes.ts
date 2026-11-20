@@ -472,6 +472,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       if (!canTransitionT0(current.instance.status, action)) {
         throw new ApiError(40003, '非法状态迁移');
       }
+      if (ledger.hasPendingT0Action(instanceId)) {
+        throw new ApiError(40901, 'T0 上一个动作仍在等待策略确认', 409);
+      }
       const scope = operationScope(request, session.userId, current.instance.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
