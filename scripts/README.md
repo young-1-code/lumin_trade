@@ -33,6 +33,12 @@ bash scripts/start_trading_core.sh      # 核心组件按依赖顺序一起启�
 
 核心配置文件：`market_data.toml`、`strategy_engine.toml`、`trade_gateway.toml`、`query_gateway.toml`、`trade_manager.toml`、`t0_strategy.toml`。
 
+根目录核心配置按生产语义提供：`trade_manager` 使用 MySQL 持久化并要求
+`require_persistent_storage=true`，策略引擎和交易网关使用持久化状态。
+本地内存冒烟由 `scripts/run_process_smoke.sh` 自动生成隔离配置，不会修改这些默认值。
+`start_trading_core.sh` 启动前会校验所有进程的 `mode`、`topic_suffix` 和 T0 开关；
+设置 `LUMIN_CORE_REQUIRE_DURABLE=1` 时还会拒绝任何内存状态配置。
+
 核心配置中的常用字段：
 
 | 字段 | 默认值 | 用途 |

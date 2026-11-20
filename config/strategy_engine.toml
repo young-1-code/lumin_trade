@@ -1,8 +1,8 @@
 mode = "shared"
 topic_suffix = ""
-# This checked-in config is for local development. Production deployments
-# must set this to false and provide a hiredis-enabled build.
-memory_state = true
+# Core default uses the durable Redis snapshot backend. Local smoke tests
+# provide an isolated memory_state=true override in their temporary config.
+memory_state = false
 env_file = "config/env.toml"
 
 [timing]

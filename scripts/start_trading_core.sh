@@ -35,6 +35,10 @@ for config_file in \
   lumin_require_file "$config_file"
 done
 
+lumin_validate_core_configs \
+  "$TRADE_MANAGER_CONFIG_FILE" "$MARKET_DATA_CONFIG_FILE" "$STRATEGY_CONFIG_FILE" \
+  "$T0_CONFIG_FILE" "$TRADE_GATEWAY_CONFIG_FILE" "$QUERY_GATEWAY_CONFIG_FILE"
+
 cleanup() {
   trap - EXIT INT TERM
   for pid in "${pids[@]:-}"; do kill -TERM "$pid" 2>/dev/null || true; done
