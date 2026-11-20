@@ -143,6 +143,16 @@ private:
             int64_t time_start_ns = 0;
             int64_t time_end_ns = 0;
             if (!(stream >> id >> algo >> acct >> prod >> symbol >> side >> qty >> time_start_ns >> time_end_ns)) return false;
+            uint8_t algo_code = 0;
+            if (algo == "twap") algo_code = static_cast<uint8_t>(lumin::strategy::AlgoKind::Twap);
+            else if (algo == "pov") algo_code = static_cast<uint8_t>(lumin::strategy::AlgoKind::Pov);
+            else if (algo == "vwap") algo_code = static_cast<uint8_t>(lumin::strategy::AlgoKind::Vwap);
+            else if (algo == "smart") algo_code = static_cast<uint8_t>(lumin::strategy::AlgoKind::Smart);
+            else return false;
+            uint8_t side_code = 0;
+            if (side == "buy") side_code = static_cast<uint8_t>(lumin::wire::Side::kBuy);
+            else if (side == "sell") side_code = static_cast<uint8_t>(lumin::wire::Side::kSell);
+            else return false;
             ctrl = lumin::wire::EntityCtrl{};
             ctrl.ctrl_id = ++ctrl_seq_;
             ctrl.entity_id = id;
@@ -150,12 +160,8 @@ private:
             ctrl.prod_id = prod;
             ctrl.entity = 1;
             ctrl.action = static_cast<uint8_t>(lumin::strategy::Action::Create);
-            ctrl.algo = algo == "pov" ? static_cast<uint8_t>(lumin::strategy::AlgoKind::Pov)
-                                      : algo == "vwap" ? static_cast<uint8_t>(lumin::strategy::AlgoKind::Vwap)
-                                      : algo == "smart" ? static_cast<uint8_t>(lumin::strategy::AlgoKind::Smart)
-                                                         : static_cast<uint8_t>(lumin::strategy::AlgoKind::Twap);
-            ctrl.side = side == "sell" ? static_cast<uint8_t>(lumin::wire::Side::kSell)
-                                        : static_cast<uint8_t>(lumin::wire::Side::kBuy);
+            ctrl.algo = algo_code;
+            ctrl.side = side_code;
             ctrl.total_qty = qty;
             ctrl.time_start_ns = time_start_ns;
             ctrl.time_end_ns = time_end_ns;
