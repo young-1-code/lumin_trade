@@ -425,7 +425,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       let instance: ReturnType<Ledger['createInstance']>;
       if (deps.tradeManager?.createT0) {
         const anchorPrice = ledger.quote(input.code).last;
-        const currentDay = new Date().toISOString().slice(0, 10);
+        // Trading days follow the host's configured exchange timezone. Using
+        // UTC here would roll the strategy back to the prior day during the
+        // local morning session (for example, Asia/Shanghai before 08:00).
+        const now = new Date();
+        const currentDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         const managerInput: CreateT0Request = {
           ...input,
           params: {

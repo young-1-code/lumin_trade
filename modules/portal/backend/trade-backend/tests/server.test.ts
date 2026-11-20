@@ -131,7 +131,8 @@ describe('trade-backend REST', () => {
     const startedData = (started.json() as Envelope<{ status: string; controlPending?: boolean }>).data;
     expect(startedData.status).toBe('LOADED');
     expect(startedData.controlPending).toBe(true);
-    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     expect(calls).toEqual([
       { kind: 'create', input: { acctId: 'A1001', code: '600519', baseQty: 500, buySignalPpm: 1000, sellSignalPpm: 1000, params: {
         effectiveStartDate: today, effectiveEndDate: today, startTime: '09:30', endTime: '14:50',
