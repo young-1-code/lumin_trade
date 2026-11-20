@@ -168,6 +168,13 @@ function priceE4(value: string): bigint {
   return BigInt(whole) * 10_000n + BigInt(fraction.padEnd(4, '0') || '0');
 }
 
+/** T0 ledger stores anchorPrice as an already-scaled e4 string. */
+function fixedE4(value: string): bigint {
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return BigInt(text);
+  return priceE4(text);
+}
+
 function tradingDay(value: string): bigint {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
   if (!match) return 0n;
@@ -375,7 +382,7 @@ export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManag
         intField(10, BigInt(Number(params.maxDeviationQty ?? 0))), intField(11, BigInt(Number(params.bandStepPpm ?? 0))),
         intField(12, BigInt(Number(params.bandLevels ?? 0))), intField(13, BigInt(Number(params.confidenceLowPpm ?? 0))),
         intField(14, BigInt(Number(params.confidenceHighPpm ?? 0))), intField(15, tradingDayValue),
-        intField(16, priceE4(String(params.anchorPrice ?? ''))),
+        intField(16, fixedE4(String(params.anchorPrice ?? ''))),
       ]),
       { 'idempotency-key': idempotencyKey },
     ));
