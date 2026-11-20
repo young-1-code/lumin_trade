@@ -119,13 +119,25 @@ constexpr uint64_t make_client_order_id(uint16_t date_days, uint32_t seq)
     return (static_cast<uint64_t>(date_days) << 32) | static_cast<uint64_t>(seq);
 }
 
-// t0_instance_id 组包(配置中心分配):[63]=1 | [62:48] 保留 0 | [47:32] 创建日
-// | [31:0] 实例序号;ID 跨日稳定,创建日仅记录来源
+// t0_instance_id 组包(配置中心分配):[63]=1 | [62:48] 默认保留 0 | [47:32]
+// 创建日 | [31:0] 实例序号;ID 跨日稳定,创建日仅记录来源。trade-manager
+// MVP 使用带 account_id 的重载，把账户编码到 [62:48]，保证账户级序号分配器
+// 生成的实例号在全局仍然唯一；配置中心生成的旧 ID 继续使用两参数版本。
 constexpr uint64_t make_t0_instance_id(uint16_t created_date_days, uint32_t cfg_seq)
 {
     // 只动 bit63,保留段 [62:48] 由入参右移自然落在 [47:32] 而不越界
     constexpr uint64_t kT0FlagBit = static_cast<uint64_t>(1) << 63;
     return kT0FlagBit | (static_cast<uint64_t>(created_date_days) << 32) | static_cast<uint64_t>(cfg_seq);
+}
+
+constexpr uint64_t make_t0_instance_id(uint16_t account_id,
+                                       uint16_t created_date_days,
+                                       uint32_t cfg_seq)
+{
+    constexpr uint64_t kT0FlagBit = static_cast<uint64_t>(1) << 63;
+    constexpr uint64_t kAccountMask = 0x7FFFULL;
+    return kT0FlagBit | ((static_cast<uint64_t>(account_id) & kAccountMask) << 48) |
+           (static_cast<uint64_t>(created_date_days) << 32) | static_cast<uint64_t>(cfg_seq);
 }
 
 // 判型:预占表/G6 集合按裸 u64 键时,以此区分母单 ID 与 T0 实例 ID

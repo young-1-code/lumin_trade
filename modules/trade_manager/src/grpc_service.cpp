@@ -352,7 +352,7 @@ uint64_t TradeManagerGrpcService::allocate_scoped_id(uint32_t account_id,
         return 0;
     }
     if (id_namespace == 2) {
-        return lumin::comm::make_t0_instance_id(date_days, sequence);
+        return lumin::comm::make_t0_instance_id(static_cast<uint16_t>(account_id), date_days, sequence);
     }
     return lumin::comm::make_cl_ord_id(static_cast<uint16_t>(account_id), date_days, sequence);
 }

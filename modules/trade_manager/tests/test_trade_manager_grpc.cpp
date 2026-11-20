@@ -214,6 +214,17 @@ void test_t0_create_and_action()
     assert(duplicate.duplicate());
     assert(duplicate.order_id() == response.order_id());
 
+    // The durable sequence allocator is scoped by account, while the T0 ID
+    // is used as a global routing key. Manager-created IDs therefore encode
+    // the account in the reserved T0 segment to avoid cross-account clashes.
+    auto other_account = create;
+    other_account.set_request_id("t0-other-account");
+    other_account.set_idempotency_key("t0-other-account-idem");
+    other_account.set_account_id(8);
+    lumin::trading::v1::TradeCommandAck other_account_response;
+    assert(service.CreateT0(nullptr, &other_account, &other_account_response).ok());
+    assert(other_account_response.order_id() != response.order_id());
+
     lumin::trading::v1::TradeT0ActionReq action;
     action.set_request_id("t0-action-1");
     action.set_idempotency_key("t0-action-idem");
