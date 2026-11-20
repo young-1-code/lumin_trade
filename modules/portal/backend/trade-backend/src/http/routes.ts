@@ -424,7 +424,20 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         const anchorPrice = ledger.quote(input.code).last;
         const managerInput: CreateT0Request = {
           ...input,
-          params: { ...(input.params ?? {}), anchorPrice },
+          params: {
+            effectiveStartDate: '2000-01-01',
+            effectiveEndDate: '2099-12-31',
+            startTime: '09:30',
+            endTime: '14:50',
+            qtyPerLevel: 100,
+            maxDeviationQty: 1_000,
+            bandStepPpm: 10_000,
+            bandLevels: 3,
+            confidenceLowPpm: 600_000,
+            confidenceHighPpm: 750_000,
+            ...(input.params ?? {}),
+            anchorPrice,
+          },
         };
         const created = await deps.tradeManager.createT0(managerInput, commandKey, session.name);
         instance = ledger.createInstance(input, session.name, created.instanceId);

@@ -96,10 +96,10 @@ describe('trade-backend REST', () => {
   });
 
   test('routes T0 creation and actions through trade-manager and keeps lifecycle pending', async () => {
-    const calls: Array<{ kind: string; action?: string; instanceId?: string }> = [];
+    const calls: Array<{ kind: string; action?: string; instanceId?: string; input?: { params?: Record<string, unknown> } }> = [];
     const manager = {
-      createT0: async () => {
-        calls.push({ kind: 'create' });
+      createT0: async (input: { params?: Record<string, unknown> }) => {
+        calls.push({ kind: 'create', input });
         return { instanceId: 'T0-9001' };
       },
       t0Action: async (instanceId: string, action: string) => {
@@ -132,7 +132,11 @@ describe('trade-backend REST', () => {
     expect(startedData.status).toBe('LOADED');
     expect(startedData.controlPending).toBe(true);
     expect(calls).toEqual([
-      { kind: 'create' },
+      { kind: 'create', input: { acctId: 'A1001', code: '600519', baseQty: 500, buySignalPpm: 1000, sellSignalPpm: 1000, params: {
+        effectiveStartDate: '2000-01-01', effectiveEndDate: '2099-12-31', startTime: '09:30', endTime: '14:50',
+        qtyPerLevel: 100, maxDeviationQty: 1_000, bandStepPpm: 10_000, bandLevels: 3,
+        confidenceLowPpm: 600_000, confidenceHighPpm: 750_000, anchorPrice: '16880000',
+      } } },
       { kind: 'action', action: 'start', instanceId: 'T0-9001' },
     ]);
     await managerApp.close();
