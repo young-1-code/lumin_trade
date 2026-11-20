@@ -96,7 +96,7 @@ grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
     // Derive externally visible IDs from the scoped idempotency key so a new
     // manager instance cannot reuse command/order 1 and collide with MySQL.
     command.command_id = hash_key("order-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.order_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key(), false);
+    command.order_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), "order:" + request->idempotency_key(), 1);
     if (command.order_id == 0) {
         return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable order id");
     }
@@ -170,7 +170,7 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
     command.command_id = hash_key("parent-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.control.entity_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), request->idempotency_key(), true);
+    command.control.entity_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), "parent:" + request->idempotency_key(), 1);
     if (command.control.entity_id == 0) {
         return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable parent id");
     }
@@ -234,6 +234,94 @@ grpc::Status TradeManagerGrpcService::ParentAction(grpc::ServerContext* context,
     return fill_response(ack, request->request_id(), digest(command.idempotency_hash), *response);
 }
 
+grpc::Status TradeManagerGrpcService::CreateT0(grpc::ServerContext* context,
+                                               const lumin::trading::v1::TradeCreateT0Req* request,
+                                               lumin::trading::v1::TradeCommandAck* response)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
+        request->account_id() == 0 || request->account_id() > lumin::comm::kMaxInternalAccountId ||
+        request->symbol().empty() || request->symbol().size() >= 16 || request->base_qty() <= 0 ||
+        request->qty_per_level() <= 0 || request->max_deviation_qty() <= 0 || request->band_step_ppm() == 0 ||
+        request->band_levels() == 0 || request->band_levels() > 20 ||
+        request->buy_signal_ppm() > 1'000'000 || request->sell_signal_ppm() > 1'000'000 ||
+        request->confidence_low_ppm() > 1'000'000 || request->confidence_high_ppm() > 1'000'000 ||
+        request->confidence_low_ppm() > request->confidence_high_ppm() || request->trading_day() <= 0 ||
+        request->anchor_e4() <= 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid T0 strategy instance");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    wire::TradeEntityCommand command{};
+    command.request_id = hash_key(request->request_id());
+    command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.command_id = hash_key("t0-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
+    command.control.entity_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()),
+                                                    "t0:" + request->idempotency_key(), 2);
+    if (command.control.entity_id == 0) {
+        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable T0 instance id");
+    }
+    command.control.ctrl_id = command.command_id;
+    command.control.acct_id = static_cast<uint32_t>(request->account_id());
+    command.control.prod_id = request->product_id();
+    command.control.entity = 2;
+    command.control.action = 1;
+    command.control.biz = static_cast<uint8_t>(wire::Biz::kSpot);
+    command.control.side = static_cast<uint8_t>(wire::Side::kBuy);
+    command.control.total_qty = request->base_qty();
+    command.control.price_lo = request->anchor_e4();
+    command.control.price_hi = request->anchor_e4();
+    command.control.params[0] = {2001, 4, 0, request->base_qty()};
+    command.control.params[1] = {2002, 2, 0, static_cast<int64_t>(request->band_step_ppm())};
+    command.control.params[2] = {2003, 4, 0, request->qty_per_level()};
+    command.control.params[3] = {2004, 4, 0, request->max_deviation_qty()};
+    command.control.params[4] = {2005, 1, 0, static_cast<int64_t>(request->band_levels())};
+    command.control.params[5] = {2006, 2, 0, static_cast<int64_t>(request->confidence_low_ppm())};
+    command.control.params[6] = {2007, 2, 0, static_cast<int64_t>(request->confidence_high_ppm())};
+    command.control.params[7] = {2008, 1, 0, request->trading_day()};
+    std::strncpy(command.control.symbol, request->symbol().c_str(), sizeof(command.control.symbol) - 1);
+    CommandAck ack{};
+    const int result = core_.submit_entity(command, ack);
+    if (result != 0) return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "T0 command rejected");
+    return fill_response(ack, request->request_id(), digest(command.idempotency_hash), *response);
+}
+
+grpc::Status TradeManagerGrpcService::T0Action(grpc::ServerContext* context,
+                                               const lumin::trading::v1::TradeT0ActionReq* request,
+                                               lumin::trading::v1::TradeCommandAck* response)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (request == nullptr || response == nullptr || request->idempotency_key().empty() ||
+        request->account_id() == 0 || request->account_id() > lumin::comm::kMaxInternalAccountId ||
+        request->instance_id() == 0 || request->action() < 2 || request->action() > 5 ||
+        request->price_limit_e4() < 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid T0 action");
+    }
+    const auto repository = core_.repository();
+    TradeOrder instance{};
+    if (!repository || !repository->get_order(request->instance_id(), instance) ||
+        instance.acct_id != request->account_id() || instance.kind != OrderKind::kT0) {
+        return grpc::Status(grpc::StatusCode::PERMISSION_DENIED, "T0 instance account ownership check failed");
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    wire::TradeEntityCommand command{};
+    command.request_id = hash_key(request->request_id());
+    command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" +
+                                        std::to_string(request->instance_id()) + ":" + request->idempotency_key());
+    command.command_id = hash_key("t0-action:" + std::to_string(request->account_id()) + ":" +
+                                  std::to_string(request->instance_id()) + ":" + request->idempotency_key());
+    command.control.ctrl_id = command.command_id;
+    command.control.entity_id = request->instance_id();
+    command.control.entity = 2;
+    command.control.action = static_cast<uint8_t>(request->action());
+    command.control.acct_id = static_cast<uint32_t>(request->account_id());
+    command.control.price_lo = request->price_limit_e4();
+    command.control.price_hi = request->price_limit_e4();
+    CommandAck ack{};
+    const int result = core_.submit_entity(command, ack);
+    if (result != 0) return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION, "T0 action rejected");
+    return fill_response(ack, request->request_id(), digest(command.idempotency_hash), *response);
+}
+
 uint64_t TradeManagerGrpcService::hash_key(const std::string& value)
 {
     uint64_t hash = 1469598103934665603ULL;
@@ -246,7 +334,7 @@ uint64_t TradeManagerGrpcService::hash_key(const std::string& value)
 
 uint64_t TradeManagerGrpcService::allocate_scoped_id(uint32_t account_id,
                                                       const std::string& idempotency_key,
-                                                      bool parent) const
+                                                      uint8_t id_namespace) const
 {
     const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
                          std::chrono::system_clock::now().time_since_epoch())
@@ -255,14 +343,18 @@ uint64_t TradeManagerGrpcService::allocate_scoped_id(uint32_t account_id,
     const auto repository = core_.repository();
     if (!repository) return 0;
     uint32_t sequence = 0;
-    // Ordinary and parent IDs intentionally share namespace 1 because both
-    // are stored in trade_order.order_id and use the same wire layout.
-    const std::string scoped_key = (parent ? "parent:" : "order:") + idempotency_key;
-    if (repository->allocate_scoped_sequence(account_id, date_days, 1, scoped_key, sequence) != 0 || sequence == 0) {
+    if (id_namespace == 0) return 0;
+    // Ordinary and parent IDs share namespace 1 because both are stored in
+    // trade_order.order_id and use the same account/date/sequence layout.
+    // T0 uses namespace 2 and the bit-63-separated t0_instance_id layout.
+    const std::string scoped_key = idempotency_key;
+    if (repository->allocate_scoped_sequence(account_id, date_days, id_namespace, scoped_key, sequence) != 0 || sequence == 0) {
         return 0;
     }
-    return parent ? lumin::comm::make_parent_id(static_cast<uint16_t>(account_id), date_days, sequence)
-                  : lumin::comm::make_cl_ord_id(static_cast<uint16_t>(account_id), date_days, sequence);
+    if (id_namespace == 2) {
+        return lumin::comm::make_t0_instance_id(date_days, sequence);
+    }
+    return lumin::comm::make_cl_ord_id(static_cast<uint16_t>(account_id), date_days, sequence);
 }
 
 grpc::Status TradeManagerGrpcService::fill_response(const CommandAck& ack,

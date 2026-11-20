@@ -32,12 +32,18 @@ public:
     grpc::Status ParentAction(grpc::ServerContext* context,
                               const lumin::trading::v1::TradeParentActionReq* request,
                               lumin::trading::v1::TradeCommandAck* response) override;
+    grpc::Status CreateT0(grpc::ServerContext* context,
+                          const lumin::trading::v1::TradeCreateT0Req* request,
+                          lumin::trading::v1::TradeCommandAck* response) override;
+    grpc::Status T0Action(grpc::ServerContext* context,
+                          const lumin::trading::v1::TradeT0ActionReq* request,
+                          lumin::trading::v1::TradeCommandAck* response) override;
 
 private:
     static uint64_t hash_key(const std::string& value);
     uint64_t allocate_scoped_id(uint32_t account_id,
                                 const std::string& idempotency_key,
-                                bool parent) const;
+                                uint8_t id_namespace) const;
     static grpc::Status fill_response(const CommandAck& ack,
                                       const std::string& request_id,
                                       const std::string& idempotency_digest,

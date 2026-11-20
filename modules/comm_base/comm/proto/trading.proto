@@ -96,6 +96,10 @@ service TradeCommandService {
   rpc CancelOrder(TradeCancelOrderReq) returns (TradeCommandAck);
   rpc CreateParent(TradeCreateParentReq) returns (TradeCommandAck);
   rpc ParentAction(TradeParentActionReq) returns (TradeCommandAck);
+  // T0 strategy commands are hosted by trade-manager and persisted to the
+  // same command/outbox tables as ordinary and parent orders.
+  rpc CreateT0(TradeCreateT0Req) returns (TradeCommandAck);
+  rpc T0Action(TradeT0ActionReq) returns (TradeCommandAck);
 }
 
 service TradeHistoryService {
@@ -163,6 +167,37 @@ message TradeParentActionReq {
   int64 price_limit_e4 = 6;
   // Account namespace used for ownership checks and action idempotency.
   uint64 account_id = 7;
+}
+
+// Create a T0 strategy instance. The eight numeric parameters map directly to
+// EntityCtrl.params (keys 2001..2008) so the southbound T0 process can consume
+// the command without a second schema or a synchronous RPC dependency.
+message TradeCreateT0Req {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 account_id = 3;
+  uint32 product_id = 4;
+  string symbol = 5;
+  int64 base_qty = 6;
+  uint32 buy_signal_ppm = 7;
+  uint32 sell_signal_ppm = 8;
+  int64 qty_per_level = 9;
+  int64 max_deviation_qty = 10;
+  uint32 band_step_ppm = 11;
+  uint32 band_levels = 12;
+  uint32 confidence_low_ppm = 13;
+  uint32 confidence_high_ppm = 14;
+  int64 trading_day = 15;
+  int64 anchor_e4 = 16;
+}
+
+message TradeT0ActionReq {
+  string request_id = 1;
+  string idempotency_key = 2;
+  uint64 instance_id = 3;
+  uint32 action = 4;
+  int64 price_limit_e4 = 5;
+  uint64 account_id = 6;
 }
 
 message TradeOrderQuery {

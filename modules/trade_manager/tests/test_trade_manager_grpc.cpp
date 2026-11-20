@@ -175,11 +175,78 @@ void test_parent_and_action()
            grpc::StatusCode::INVALID_ARGUMENT);
 }
 
+void test_t0_create_and_action()
+{
+    auto repository = std::make_shared<lumin::trade_manager::MemoryTradeRepository>();
+    lumin::trade_manager::TradeManagerCore core(repository);
+    lumin::trade_manager::TradeManagerGrpcService service(core);
+
+    lumin::trading::v1::TradeCreateT0Req create;
+    create.set_request_id("t0-1");
+    create.set_idempotency_key("t0-idem");
+    create.set_account_id(7);
+    create.set_product_id(1);
+    create.set_symbol("600519");
+    create.set_base_qty(10'000);
+    create.set_buy_signal_ppm(600'000);
+    create.set_sell_signal_ppm(600'000);
+    create.set_qty_per_level(100);
+    create.set_max_deviation_qty(300);
+    create.set_band_step_ppm(10'000);
+    create.set_band_levels(3);
+    create.set_confidence_low_ppm(600'000);
+    create.set_confidence_high_ppm(750'000);
+    create.set_trading_day(20'000);
+    create.set_anchor_e4(1'688'000);
+    lumin::trading::v1::TradeCommandAck response;
+    assert(service.CreateT0(nullptr, &create, &response).ok());
+    assert(response.order_id() != 0);
+    assert((response.order_id() >> 63) != 0);
+    lumin::trade_manager::TradeOrder instance{};
+    assert(repository->get_order(response.order_id(), instance));
+    assert(instance.kind == lumin::trade_manager::OrderKind::kT0);
+    assert(instance.acct_id == 7);
+
+    lumin::trading::v1::TradeCreateT0Req duplicate_request = create;
+    duplicate_request.set_request_id("t0-1-retry");
+    lumin::trading::v1::TradeCommandAck duplicate;
+    assert(service.CreateT0(nullptr, &duplicate_request, &duplicate).ok());
+    assert(duplicate.duplicate());
+    assert(duplicate.order_id() == response.order_id());
+
+    lumin::trading::v1::TradeT0ActionReq action;
+    action.set_request_id("t0-action-1");
+    action.set_idempotency_key("t0-action-idem");
+    action.set_instance_id(response.order_id());
+    action.set_action(2);
+    action.set_account_id(7);
+    action.set_price_limit_e4(1'688'000);
+    lumin::trading::v1::TradeCommandAck action_response;
+    assert(service.T0Action(nullptr, &action, &action_response).ok());
+    assert(action_response.order_id() == response.order_id());
+
+    auto wrong_account = action;
+    wrong_account.set_request_id("t0-action-wrong-account");
+    wrong_account.set_idempotency_key("t0-action-wrong-account-idem");
+    wrong_account.set_account_id(8);
+    lumin::trading::v1::TradeCommandAck wrong_account_response;
+    assert(service.T0Action(nullptr, &wrong_account, &wrong_account_response).error_code() ==
+           grpc::StatusCode::PERMISSION_DENIED);
+
+    auto invalid = create;
+    invalid.set_request_id("t0-invalid");
+    invalid.set_idempotency_key("t0-invalid");
+    invalid.set_anchor_e4(0);
+    lumin::trading::v1::TradeCommandAck invalid_response;
+    assert(service.CreateT0(nullptr, &invalid, &invalid_response).error_code() == grpc::StatusCode::INVALID_ARGUMENT);
+}
+
 }  // namespace
 
 int main()
 {
     test_place_and_duplicate();
     test_parent_and_action();
+    test_t0_create_and_action();
     return 0;
 }
