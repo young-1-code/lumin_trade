@@ -809,6 +809,12 @@ export function createMockBackend(): MockBackend {
       if (!Number.isInteger(input.targetQty) || input.targetQty <= 0) {
         throw new ApiError(10001, '目标数量必须为正整数');
       }
+      if (input.side !== 'buy' && input.side !== 'sell') {
+        throw new ApiError(10001, '母单方向无效');
+      }
+      if (input.benchmark !== 'TWAP' && input.benchmark !== 'POV' && input.benchmark !== 'VWAP' && input.benchmark !== 'SMART') {
+        throw new ApiError(10001, '算法类型无效');
+      }
       if (!CODES.some((item) => item.code === input.code)) {
         throw new ApiError(10002, '标的不存在');
       }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { createMockBackend } from './mockBackend';
+import type { CreateParentRequest } from '../shared/types';
 
 describe('mock backend', () => {
   test('places order, appears in today list and emits orders topic', async () => {
@@ -61,6 +62,22 @@ describe('mock backend', () => {
 
     expect(parent.benchmarkPrice).toBe(quote.last);
     expect(parent.signalParams['价格上限']).toBe('99999999');
+  });
+
+  test('accepts all execution algorithms and rejects an unknown algorithm or side', async () => {
+    const be = createMockBackend();
+    const input: CreateParentRequest = {
+      name: '算法校验', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+      targetQty: 1_000, benchmark: 'TWAP', startTime: '09:30', endTime: '14:57', priceLimit: '',
+    };
+    for (const benchmark of ['TWAP', 'POV', 'VWAP', 'SMART'] as const) {
+      const parent = await be.api.createParent({ ...input, benchmark });
+      expect(parent.signalParams['算法']).toBe(benchmark);
+    }
+    await expect(be.api.createParent({ ...input, benchmark: 'INVALID' } as unknown as CreateParentRequest))
+      .rejects.toMatchObject({ code: 10001 });
+    await expect(be.api.createParent({ ...input, side: 'INVALID' } as unknown as CreateParentRequest))
+      .rejects.toMatchObject({ code: 10001 });
   });
 
   test('stores the concrete margin direction and rejects an incomplete direction', async () => {
