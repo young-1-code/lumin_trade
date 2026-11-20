@@ -33,6 +33,18 @@ function field(number: number, value: bigint): Buffer {
 }
 
 describe('parent control acknowledgement projection', () => {
+  test('decodes the T0 direction field from ReportEvent', () => {
+    const message = Buffer.concat([
+      field(4, 77n),
+      field(18, 5n),
+      field(32, 2n),
+      field(46, (1n << 64n) - 1n),
+    ]);
+    expect(decodeGatewayReport(message)).toMatchObject({
+      eventKind: 't0_event', parentId: '77', event: 2, direction: -1,
+    });
+  });
+
   test('decodes ReportEvent event_kind=4 with control fields', () => {
     const message = Buffer.concat([
       field(4, 77n),

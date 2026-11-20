@@ -54,6 +54,8 @@ void test_replica_fill_cap()
         report.report_seq = static_cast<uint64_t>(i);
         assert(store.on_frame(hdr, &report) == 0);
     }
+    // Replaying a report sequence must not create a second read-side fill.
+    assert(store.on_frame(hdr, &report) == 0);
     assert(store.fill_count() == 1024);
     assert(store.dropped_fills() == 2);
     assert(store.fill_at(0)->report_seq == 2);

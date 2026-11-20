@@ -159,6 +159,7 @@ export interface GatewayT0Event {
   event: number;
   signalId?: string;
   symbol?: string;
+  direction?: number;
   deviationQty: number;
   carryQty: number;
   confidencePpm: number;

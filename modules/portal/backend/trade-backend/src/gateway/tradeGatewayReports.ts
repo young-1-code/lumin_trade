@@ -160,6 +160,7 @@ export function decodeGatewayReport(message: Buffer): GatewayReportEvent {
       parentId: parentId.toString(),
       event: Number(bigintField(fields, 32)),
       signalId: stringField(fields, 33) || undefined,
+      direction: Number(signedBigintField(fields, 46)),
       deviationQty: Number(signedBigintField(fields, 34)),
       carryQty: Number(signedBigintField(fields, 35)),
       confidencePpm: Number(bigintField(fields, 36)),

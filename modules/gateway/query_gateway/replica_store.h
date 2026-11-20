@@ -142,6 +142,8 @@ class ReplicaStore {
         reservations_.clear();
         parent_accounts_.clear();
         fills_.clear();
+        fill_keys_.clear();
+        fill_key_order_.clear();
         resyncing_ = false;
         last_resync_count_ = 0;
         // dropped_fills_ 是累计审计计数,不随 RESYNC 清零。
@@ -182,6 +184,14 @@ class ReplicaStore {
         // it, so the byte representation includes all event identity fields
         // (kind, timestamp, signal id and exposure values).
         return std::string(reinterpret_cast<const char*>(&event), sizeof(event));
+    }
+
+    static std::string fill_key(const wire::ExecutionReport& report)
+    {
+        // report_seq is the gateway-wide immutable identity. Older adapters
+        // may omit it; retain exact-byte idempotency for those records.
+        if (report.report_seq != 0) return "seq:" + std::to_string(report.report_seq);
+        return "raw:" + std::string(reinterpret_cast<const char*>(&report), sizeof(report));
     }
 
     int append_t0_event(const wire::MsgHeader& hdr, const void* body)
@@ -232,12 +242,21 @@ class ReplicaStore {
         }
         wire::ExecutionReport report{};
         std::memcpy(&report, body, sizeof(report));
+        const auto key = fill_key(report);
+        if (!fill_keys_.insert(key).second) {
+            // A reconnect or RESYNC replay may deliver the same execution
+            // report again. Keep the read replica idempotent by report_seq.
+            return 0;
+        }
         if (report.parent_id != 0 && report.acct_id != 0) {
             parent_accounts_[report.parent_id] = report.acct_id;
         }
         fills_.push_back(report);
+        fill_key_order_.push_back(key);
         if (fills_.size() > kMaxFills) {
             fills_.pop_front();
+            fill_keys_.erase(fill_key_order_.front());
+            fill_key_order_.pop_front();
             ++dropped_fills_;
         }
         return 0;
@@ -254,6 +273,8 @@ class ReplicaStore {
     std::map<uint64_t, std::map<uint8_t, wire::ResvEvent>> reservations_;
     std::unordered_map<uint64_t, uint32_t> parent_accounts_;
     std::deque<wire::ExecutionReport> fills_;
+    std::unordered_set<std::string> fill_keys_;
+    std::deque<std::string> fill_key_order_;
     uint64_t dropped_fills_ = 0;
     bool resyncing_ = false;
     uint32_t last_resync_count_ = 0;
