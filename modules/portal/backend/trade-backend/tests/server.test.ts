@@ -131,9 +131,10 @@ describe('trade-backend REST', () => {
     const startedData = (started.json() as Envelope<{ status: string; controlPending?: boolean }>).data;
     expect(startedData.status).toBe('LOADED');
     expect(startedData.controlPending).toBe(true);
+    const today = new Date().toISOString().slice(0, 10);
     expect(calls).toEqual([
       { kind: 'create', input: { acctId: 'A1001', code: '600519', baseQty: 500, buySignalPpm: 1000, sellSignalPpm: 1000, params: {
-        effectiveStartDate: '2000-01-01', effectiveEndDate: '2099-12-31', startTime: '09:30', endTime: '14:50',
+        effectiveStartDate: today, effectiveEndDate: today, startTime: '09:30', endTime: '14:50',
         qtyPerLevel: 100, maxDeviationQty: 1_000, bandStepPpm: 10_000, bandLevels: 3,
         confidenceLowPpm: 600_000, confidenceHighPpm: 750_000, anchorPrice: '16880000',
       } } },

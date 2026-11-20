@@ -425,11 +425,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       let instance: ReturnType<Ledger['createInstance']>;
       if (deps.tradeManager?.createT0) {
         const anchorPrice = ledger.quote(input.code).last;
+        const currentDay = new Date().toISOString().slice(0, 10);
         const managerInput: CreateT0Request = {
           ...input,
           params: {
-            effectiveStartDate: '2000-01-01',
-            effectiveEndDate: '2099-12-31',
+            effectiveStartDate: currentDay,
+            effectiveEndDate: currentDay,
             startTime: '09:30',
             endTime: '14:50',
             qtyPerLevel: 100,
@@ -443,7 +444,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           },
         };
         const created = await deps.tradeManager.createT0(managerInput, commandKey, session.name);
-        instance = ledger.createInstance(input, session.name, created.instanceId);
+        instance = ledger.createInstance(managerInput, session.name, created.instanceId);
         instance = ledger.markT0ControlPending(instance.instanceId);
       } else {
         instance = ledger.createInstance(input, session.name);
