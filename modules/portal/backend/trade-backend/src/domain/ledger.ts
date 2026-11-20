@@ -531,7 +531,13 @@ export class Ledger {
 
   /** Store the authoritative order returned by trade_gateway's write RPC. */
   ingestGatewayOrder(order: Order, actor: string): Order {
-    const existing = this.orders.find((item) => item.orderId === order.orderId);
+    // A report may race the synchronous gRPC response. Match the manager's
+    // durable client id as well as order_id so the late response does not
+    // create a second row in the BFF mirror.
+    const existingByClient = order.clientOrderId
+      ? this.orders.find((item) => item.clientOrderId === order.clientOrderId)
+      : undefined;
+    const existing = existingByClient ?? this.orders.find((item) => item.orderId === order.orderId);
     if (existing) return { ...existing };
     this.orders = [order, ...this.orders];
     this.emit(`orders:${order.acctId}`, order.status === 'rejected' ? 'order.reject' : 'order.accept', { ...order });
@@ -541,7 +547,8 @@ export class Ledger {
 
   /**
    * 将 query_gateway/fanout 转出的异步回报合并到 BFF 账本。
-   * 回报以 gateway cl_ord_id 为主键，reportSeq 在同一委托内去重；重复 ACK
+   * 回报以 trade-manager client_order_id 为业务主键，cl_ord_id 只作网关物理引用；
+   * reportSeq 在同一委托内去重，重复 ACK
    * 或网络重放不会重复推送成交和账户变更。
    */
   ingestGatewayReport(event: GatewayReportEvent): Order | ParentOrder | null {
@@ -561,10 +568,13 @@ export class Ledger {
     const report = event;
     const numericId = report.clOrdId.replace(/^GW-/, '');
     const clientId = report.clientOrderId?.replace(/^GW-/, '');
-    let order = this.orders.find(
-      (item) => item.orderId === `GW-${numericId}` || item.clientOrderId === `GW-${numericId}` ||
-        (clientId !== undefined && (item.orderId === `GW-${clientId}` || item.clientOrderId === `GW-${clientId}`)),
-    );
+    // Resolve the durable manager client id first. The gateway cl_ord_id is a
+    // physical reference and can differ from the manager order id; preferring
+    // it would resurrect a second BFF row when reports race history hydration.
+    let order = clientId !== undefined
+      ? this.orders.find((item) => item.orderId === `GW-${clientId}` || item.clientOrderId === `GW-${clientId}`)
+      : undefined;
+    order ??= this.orders.find((item) => item.orderId === `GW-${numericId}` || item.clientOrderId === `GW-${numericId}`);
     // Child reports carry the parent id and arrive before the BFF has a local
     // child row. Materialize that row from the authoritative gateway report so
     // parent detail and account/order WS topics expose the real execution.
@@ -575,8 +585,8 @@ export class Ledger {
         if (quantity > 0) {
           const stamp = report.tsNs ? epochNsToMs(report.tsNs) : Date.now();
           order = {
-            orderId: `GW-${numericId}`,
-            clientOrderId: report.clientOrderId ? `ENG-${clientId}` : `GW-${numericId}`,
+            orderId: report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`,
+            clientOrderId: report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`,
             parentId: parent.parentId,
             acctId: report.acctId ?? parent.acctId,
             bizType: parent.bizType,
@@ -602,6 +612,10 @@ export class Ledger {
     // orders/fills survive a restart and become visible immediately.
     if (!order && numericId !== '0' && report.acctId && report.symbol && this.accountCatalog.some((item) => item.acctId === report.acctId)) {
       const stamp = report.tsNs ? epochNsToMs(report.tsNs) : Date.now();
+      // The manager's client_order_id is the durable business identity. A
+      // report may arrive before the PlaceOrder response, so materialize the
+      // row under that identity; cl_ord_id is only the gateway physical key.
+      const canonicalOrderId = report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`;
       const quantity = Math.max(1, Math.trunc(Math.max(report.qty ?? 0, report.filledQty ?? 0)));
       const filledQty = Math.max(0, Math.trunc(report.filledQty ?? (report.reportType === 'fill' ? quantity : 0)));
       const status: Order['status'] = report.reportType === 'rejected'
@@ -614,7 +628,7 @@ export class Ledger {
               ? 'partial'
               : 'submitted';
       order = {
-        orderId: `GW-${numericId}`,
+        orderId: canonicalOrderId,
         clientOrderId: report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`,
         acctId: report.acctId,
         bizType: this.accountCatalog.find((item) => item.acctId === report.acctId)?.bizType ?? 'spot',

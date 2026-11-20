@@ -253,8 +253,8 @@ int MemoryTradeRepository::record_execution_report(const wire::ExecutionReport& 
     // allocated by trade_gateway.  A report therefore must resolve through
     // client_order_id first; using cl_ord_id as the primary key creates a
     // second phantom order and leaves the submitted order pending.
-    uint64_t order_id = report.cl_ord_id != 0 ? report.cl_ord_id
-                                             : (report.client_order_id != 0 ? report.client_order_id : event_id);
+    uint64_t order_id = report.client_order_id != 0 ? report.client_order_id
+                                             : (report.cl_ord_id != 0 ? report.cl_ord_id : event_id);
     auto order_it = impl_->orders.end();
     if (report.client_order_id != 0) {
         for (auto it = impl_->orders.begin(); it != impl_->orders.end(); ++it) {

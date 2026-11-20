@@ -53,6 +53,8 @@
 
 进程间报文以 [`docs/specs/architecture/通信数据结构设计.md`](docs/specs/architecture/通信数据结构设计.md) 为单一事实源，可编译投影在 `modules/comm_base/comm`。基础公共组件集中在 `modules/comm_base`，其中 `byte_channel` 和 `flux-log` 作为 Git 子模块提供。线上结构只增不改不删。
 
+交易写入的南向入口只有 `trade-manager` 的 gRPC；`query_gateway` 保留只读的 ReportStream/GetFills gRPC，`trade_gateway`、`strategy_engine`、`t0_strategy` 和 `market_data` 均不监听业务 gRPC，只使用 Shared `byte_channel`。
+
 主要通道：
 
 | topic | 方向 | 作用 |

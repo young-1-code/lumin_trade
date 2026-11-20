@@ -24,9 +24,10 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
   持仓、资金及母单事实仍由 trade-manager/query_gateway 提供。数据库模式不加载本地
   seed，也不会在网关未连接时静默回退到内存写入。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
-- T0 实例的 REST 查询和创建/动作在生产可用。BFF 先通过 `CreateT0/T0Action` 写入
+- T0 实例的 REST 查询和创建/动作在当前进程链路可用。BFF 先通过 `CreateT0/T0Action` 写入
   trade-manager，再建立本地只读镜像；命令回执期间实例会带 `controlPending`，不会把
   manager 的投递确认伪装成策略已进入 `RUNNING`。
+  T0 signal/exposure 事件目前通过 query_gateway 实时推送到本地镜像，trade-manager 尚未提供这两类事件的 MySQL 历史 RPC；BFF 重启后的完整 T0 信号/敞口历史需等待后续事实表与查询接口。
 
 ## 运行
 

@@ -107,6 +107,7 @@ int IpcEventConsumer::try_init(const IpcConfig& config)
     }
     initialized_ = true;
     stale_ = false;
+    pending_frame_.reset();
     last_recovery_mono_ns_ = 0;
     return 0;
 }
@@ -122,19 +123,24 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
     while (consumed < max_frames) {
         gw::Frame frame{};
         int selected = -1;
-        const uint8_t start = next_stream_ % 3;
-        for (uint8_t offset = 0; offset < 3; ++offset) {
-            const uint8_t stream = static_cast<uint8_t>((start + offset) % 3);
-            if (stream == 1 && !t0_enabled_) continue;
-            int result = channel_status::kWouldBlock;
-            if (stream == 0) result = engine_subscriber_.pop_frame(frame);
-            else if (stream == 1) result = t0_subscriber_.pop_frame(frame);
-            else result = gateway_subscriber_.pop_frame(frame);
-            if (result == 0) {
-                selected = stream;
-                break;
+        if (pending_frame_.has_value()) {
+            selected = pending_frame_->stream;
+            frame = pending_frame_->frame;
+        } else {
+            const uint8_t start = next_stream_ % 3;
+            for (uint8_t offset = 0; offset < 3; ++offset) {
+                const uint8_t stream = static_cast<uint8_t>((start + offset) % 3);
+                if (stream == 1 && !t0_enabled_) continue;
+                int result = channel_status::kWouldBlock;
+                if (stream == 0) result = engine_subscriber_.pop_frame(frame);
+                else if (stream == 1) result = t0_subscriber_.pop_frame(frame);
+                else result = gateway_subscriber_.pop_frame(frame);
+                if (result == 0) {
+                    selected = stream;
+                    break;
+                }
+                if (result != channel_status::kWouldBlock) return consumed;
             }
-            if (result != channel_status::kWouldBlock) return consumed;
         }
         if (selected < 0) break;
 
@@ -143,19 +149,31 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
         if (selected == 0) {
             accepted = consume_engine_frame(frame, projector);
             checkpointed = accepted && save_checkpoint("lumin.eng.evt", frame, engine_subscriber_, projector);
-            if (engine_subscriber_.take_boot_changed() && !resubscribe_engine()) return consumed;
         } else if (selected == 1) {
             accepted = consume_engine_frame(frame, projector);
             checkpointed = accepted && save_checkpoint("lumin.t0.evt", frame, t0_subscriber_, projector);
-            if (t0_subscriber_.take_boot_changed() && !resubscribe_t0()) return consumed;
         } else {
             accepted = consume_gateway_frame(frame, projector);
             checkpointed = accepted && save_checkpoint("lumin.gw.reports", frame, gateway_subscriber_, projector);
-            if (gateway_subscriber_.take_boot_changed() && !resubscribe_gateway()) return consumed;
+        }
+        if (!accepted || !checkpointed) {
+            // pop_frame has no rollback operation. Keep the exact decoded
+            // frame and stop here; the next poll retries the projection and
+            // checkpoint before consuming another event.
+            pending_frame_ = PendingFrame{selected, frame};
+            stale_ = true;
+            return consumed;
+        }
+        pending_frame_.reset();
+        if (selected == 0) {
+            if (engine_subscriber_.take_boot_changed() && !resubscribe_engine()) return consumed;
+        } else if (selected == 1) {
+            if (t0_subscriber_.take_boot_changed() && !resubscribe_t0()) return consumed;
+        } else if (gateway_subscriber_.take_boot_changed() && !resubscribe_gateway()) {
+            return consumed;
         }
         next_stream_ = static_cast<uint8_t>((selected + 1) % 3);
         ++consumed;
-        if (!accepted || !checkpointed) continue;
     }
     stale_ = engine_subscriber_.silent(now_mono_ns) ||
              (t0_enabled_ && t0_subscriber_.silent(now_mono_ns)) || gateway_subscriber_.silent(now_mono_ns);
@@ -247,6 +265,16 @@ bool IpcEventConsumer::consume_engine_frame(const gw::Frame& frame, TradeProject
             std::memcpy(&progress, frame.body, sizeof(progress));
             bool applied = false;
             return projector.apply_progress(progress, event_id, applied) == 0;
+        }
+        case comm::MsgType::kResvEvent: {
+            // T0 emits reservation events on lumin.t0.evt; they use the
+            // same frozen payload and must be projected just like strategy
+            // reservations arriving on lumin.eng.evt or gateway reports.
+            if (frame.body_len != sizeof(wire::ResvEvent)) return false;
+            wire::ResvEvent reservation{};
+            std::memcpy(&reservation, frame.body, sizeof(reservation));
+            bool applied = false;
+            return projector.apply_reservation_event(reservation, event_id, applied) == 0;
         }
         default:
             return true;

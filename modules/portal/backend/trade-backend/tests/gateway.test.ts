@@ -345,6 +345,41 @@ describe('trade-manager gRPC write adapter', () => {
     expect(createCalls).toBe(0);
   });
 
+  test('correlates a report that races the manager order response by client id', () => {
+    const ledger = new Ledger();
+    const report = {
+      reportSeq: '1', clOrdId: '55', clientOrderId: '42', reportType: 'fill' as const,
+      symbol: '600519', acctId: 'A1001', side: 'buy' as const, price: '16990000',
+      qty: 40, filledQty: 40, avgFillPrice: '16990000', fillNo: 'F-55-1', tsNs: '1730000000000000000',
+    };
+    ledger.ingestGatewayReport(report);
+    const managerOrder: Order = {
+      orderId: 'GW-42', clientOrderId: 'GW-42', acctId: 'A1001', bizType: 'spot',
+      code: '600519', codeName: '贵州茅台', side: 'buy', orderType: 'limit', price: '17000000',
+      quantity: 40, filledQty: 0, avgPrice: null, status: 'submitted', createdAt: 1, updatedAt: 1,
+    };
+    ledger.ingestGatewayOrder(managerOrder, 'trader01');
+    const orders = ledger.listOrders({ acctId: 'A1001' });
+    expect(orders.filter((item) => item.clientOrderId === 'GW-42')).toHaveLength(1);
+    expect(orders.find((item) => item.clientOrderId === 'GW-42')?.status).toBe('filled');
+  });
+
+  test('uses the manager client id for an early algorithm child report', () => {
+    const ledger = new Ledger();
+    ledger.createParent({
+      name: '算法母单', acctId: 'A1001', bizType: 'spot', code: '600519', side: 'buy',
+      targetQty: 100, benchmark: 'TWAP', startTime: '09:30', endTime: '14:30', priceLimit: '1700.00',
+    }, 'trader01', 'P-77');
+    ledger.ingestGatewayReport({
+      reportSeq: '2', clOrdId: '55', clientOrderId: '42', parentId: '77', reportType: 'fill',
+      symbol: '600519', acctId: 'A1001', side: 'buy', price: '16990000', qty: 40,
+      filledQty: 40, avgFillPrice: '16990000', fillNo: 'F-55-1', tsNs: '1730000000000000000',
+    });
+    const orders = ledger.listOrders({ acctId: 'A1001' });
+    expect(orders.some((item) => item.orderId === 'GW-42' && item.parentId === 'P-77')).toBe(true);
+    expect(orders.some((item) => item.orderId === 'GW-55')).toBe(false);
+  });
+
   test('applies asynchronous gateway fills once and broadcasts order/account events', () => {
     const events: Array<{ topic: string; type: string }> = [];
     const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));

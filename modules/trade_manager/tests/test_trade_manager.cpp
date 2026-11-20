@@ -155,6 +155,26 @@ void test_projection_idempotency_and_versions()
     assert(order.version == 20);
     assert(order.filled_qty == 40);
     assert(repository->fill_count() == 2);
+
+    // A report can race the child-order projection during recovery.  The
+    // durable business key is still client_order_id; do not materialize a
+    // phantom order under the gateway's physical cl_ord_id.
+    auto recovery_repository = std::make_shared<MemoryTradeRepository>();
+    TradeProjector recovery_projector(recovery_repository);
+    auto early = report;
+    early.client_order_id = 1901;
+    early.cl_ord_id = 9901;
+    early.parent_id = 1900;
+    early.report_seq = 1;
+    early.fill_no = 1;
+    early.qty = 10;
+    early.filled_qty = 10;
+    assert(recovery_projector.apply_execution_report(early, 9001, applied) == 0);
+    lumin::trade_manager::TradeOrder recovered{};
+    assert(recovery_repository->get_order(1901, recovered));
+    assert(recovered.order_id == 1901);
+    assert(recovered.cl_ord_id == 9901);
+    assert(!recovery_repository->get_order(9901, recovered));
 }
 
 void test_wire_frame_roundtrip()

@@ -643,7 +643,7 @@ int MysqlTradeRepository::record_execution_report(const wire::ExecutionReport& r
     if (event_id == 0) return kTmErrInvalidArgument;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     MYSQL* db = impl_->db;
-    uint64_t order_id = report.cl_ord_id != 0 ? report.cl_ord_id : (report.client_order_id != 0 ? report.client_order_id : event_id);
+    uint64_t order_id = report.client_order_id != 0 ? report.client_order_id : (report.cl_ord_id != 0 ? report.cl_ord_id : event_id);
     if (!exec_sql(db, "START TRANSACTION")) return kTmErrRepository;
     // cl_ord_id is the gateway's physical order number and is distinct from
     // the manager's durable order_id. Resolve the existing manager row by the
@@ -673,7 +673,7 @@ int MysqlTradeRepository::record_execution_report(const wire::ExecutionReport& r
     const std::string event_sql = "INSERT IGNORE INTO trade_order_event(event_id,order_id,parent_id,client_order_id,report_seq,version,event_kind,state,price_e4,qty,filled_qty,avg_fill_price_e4,ts_ns) VALUES(" +
                                   sql_u64(event_id) + "," + sql_u64(order_id) + "," + sql_u64(report.parent_id) + "," + sql_u64(report.client_order_id) + "," +
                                   sql_u64(report.report_seq) + "," + sql_u64(version) + ",4," +
-                                  sql_u64(static_cast<uint8_t>(order_state_from_report(report.rpt_type, report.qty, report.filled_qty))) + "," + sql_i64(report.price) + "," +
+                                  sql_u64(static_cast<uint8_t>(projected_state)) + "," + sql_i64(report.price) + "," +
                                   sql_i64(report.qty) + "," + sql_i64(report.filled_qty) + "," + sql_i64(report.avg_fill_price) + "," + sql_i64(report.ts_ns) + ")";
     if (!exec_sql(db, event_sql)) {
         exec_sql(db, "ROLLBACK");

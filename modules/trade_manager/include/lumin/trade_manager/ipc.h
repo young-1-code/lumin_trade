@@ -9,6 +9,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #pragma GCC diagnostic push
@@ -81,6 +82,11 @@ private:
     bool consume_engine_frame(const gw::Frame& frame, TradeProjector& projector);
     bool consume_gateway_frame(const gw::Frame& frame, TradeProjector& projector);
 
+    struct PendingFrame {
+        int stream = -1;
+        gw::Frame frame{};
+    };
+
     gw::FrameSubscriber<Subscriber> engine_subscriber_;
     gw::FrameSubscriber<Subscriber> t0_subscriber_;
     gw::FrameSubscriber<Subscriber> gateway_subscriber_;
@@ -97,6 +103,10 @@ private:
     uint64_t last_recovery_mono_ns_ = 0;
     uint64_t resubscribe_count_ = 0;
     bool stale_ = false;
+    // A frame is removed from byte_channel before repository I/O. Retain it
+    // until both projection and checkpoint persistence succeed so a transient
+    // MySQL/Redis failure cannot silently lose a report.
+    std::optional<PendingFrame> pending_frame_;
 };
 
 }  // namespace lumin::trade_manager
