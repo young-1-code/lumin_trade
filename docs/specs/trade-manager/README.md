@@ -6,7 +6,7 @@
 
 订单与成交历史通过 `TradeHistoryService` 查询；事件订阅会把来源 boot、seq 和空洞计数保存到 `trade_manager_checkpoint`，用于重启后的投影审计和补偿流程。
 
-实现模块位于 [`modules/trade_manager`](../../modules/trade_manager/README.md)。第一阶段提供 command/outbox、内存和可选 MySQL 投影、byte_channel 接线、命令与历史查询 gRPC 适配器和 MySQL 初始迁移；对账/结算/绩效 worker 按开发方案继续扩展。
+实现模块位于 [`modules/trade_manager`](../../../modules/trade_manager/README.md)。第一阶段提供 command/outbox、内存和可选 MySQL 投影、byte_channel 接线、命令与历史查询 gRPC 适配器和 MySQL 初始迁移；对账/结算/绩效 worker 按开发方案继续扩展。
 
 ## 文档
 
