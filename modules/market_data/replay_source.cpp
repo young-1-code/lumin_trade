@@ -310,7 +310,12 @@ int ReplaySource::load_signals(const std::string& path, std::string* error)
             const auto confidence = json_value(clean, "confidence_ppm");
             const auto score = json_value(clean, "score");
             const auto model = json_value(clean, "model_version");
-            const auto source = json_value(clean, "source");
+            // `signal_source` is the canonical proto/JSON field. Keep
+            // accepting the original offline fixture's `source` alias so
+            // existing replay files remain readable during the migration.
+            const auto signal_source = json_value(clean, "signal_source");
+            const auto source_alias = json_value(clean, "source");
+            const auto source = signal_source.empty() ? source_alias : signal_source;
             int64_t direction_value = 0;
             if (!parse_hex_id(id, out.signal_id) || symbol.empty() || symbol.size() >= sizeof(out.symbol) ||
                 !parse_timestamp(ts, out.ts_ns) || !parse_i64(direction, direction_value) ||
@@ -328,6 +333,9 @@ int ReplaySource::load_signals(const std::string& path, std::string* error)
             out.confidence_ppm = static_cast<uint32_t>(confidence_value);
             out.score = static_cast<float>(score_value);
             std::memcpy(out.model_version, model.data(), model.size());
+            if (source != "timing" && source != "cross" && source != "1" && source != "2") {
+                return fail(error, line_number, "invalid signal_source");
+            }
             out.source = source == "cross" || source == "2" ? 2 : 1;
             out.recv_ts_ns = out.ts_ns;
         } else {

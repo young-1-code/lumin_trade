@@ -92,6 +92,20 @@ void test_bad_row()
     std::remove(path.c_str());
 }
 
+void test_canonical_signal_source()
+{
+    const std::string path = "/tmp/market-data-signal-source.jsonl";
+    std::ofstream out(path);
+    out << R"({"signal_id":"00112233445566778899aabbccddeeff","symbol":"600519","ts_ns":1730000000000000000,"direction":-1,"confidence_ppm":700000,"score":-0.7,"model_version":"canonical-v1","signal_source":"cross"})" << '\n';
+    out.close();
+    lumin::market_data::ReplaySource source;
+    std::string error;
+    assert(source.load_signals(path, &error) == 0);
+    assert(source.signals().size() == 1);
+    assert(source.signals().front().value.source == 2);
+    std::remove(path.c_str());
+}
+
 void test_invalid_calendar_date()
 {
     const std::string path = "/tmp/market-data-invalid-date.csv";
@@ -126,6 +140,7 @@ int main(int argc, char** argv)
     assert(argc == 3 || argc == 4);
     test_source(argv[1], argv[2]);
     test_bad_row();
+    test_canonical_signal_source();
     test_invalid_calendar_date();
     if (argc == 4) test_extended_dataset(argv[3]);
     return 0;

@@ -46,7 +46,14 @@ bool load_config(const std::string& path, lumin::market_data::ReplayConfig& conf
     config.snapshot_path = lumin::config::string_value(*document, "snapshot_file");
     config.signal_path = lumin::config::string_value(*document, "signal_file");
     const std::string mode = lumin::config::string_value(*document, "mode", "shared");
-    config.type = mode == "thread" ? MemoryType::Thread : MemoryType::Shared;
+    // Thread mode is reserved for the in-process self-check. The deployed
+    // market-data process must publish over Shared byte_channel so strategy,
+    // gateway and query processes can subscribe to the same topics.
+    if (mode != "shared") {
+        error = "market_data mode must be shared";
+        return false;
+    }
+    config.type = MemoryType::Shared;
     const std::string suffix = lumin::config::string_value(*document, "topic_suffix");
     config.snapshot_topic = std::string(lumin::gw::kTopicMdSnapshot) + suffix;
     config.signal_topic = std::string(lumin::gw::kTopicMdSignal) + suffix;

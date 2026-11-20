@@ -28,7 +28,9 @@ ask1_price,ask1_qty,...,ask5_price,ask5_qty,status_flags
 实时五档，因此下载脚本会把扩展盘口列留空；离线实验数据填充了五档。
 信号支持 JSONL
 或 CSV，JSONL 字段为 `signal_id`（32 位十六进制）、`symbol`、`ts_ns`、
-`direction`、`confidence_ppm`、`score`、`model_version`、`source`。
+`direction`、`confidence_ppm`、`score`、`model_version`、`signal_source`。
+`signal_source` 使用 `timing`/`cross`（也接受 `1`/`2`）；为兼容早期离线文件，
+回放器仍接受同义旧字段 `source`。
 
 ## AkShare 下载
 
