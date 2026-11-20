@@ -95,6 +95,49 @@ describe('trade-backend REST', () => {
     await managerApp.close();
   });
 
+  test('routes T0 creation and actions through trade-manager and keeps lifecycle pending', async () => {
+    const calls: Array<{ kind: string; action?: string; instanceId?: string }> = [];
+    const manager = {
+      createT0: async () => {
+        calls.push({ kind: 'create' });
+        return { instanceId: 'T0-9001' };
+      },
+      t0Action: async (instanceId: string, action: string) => {
+        calls.push({ kind: 'action', action, instanceId });
+      },
+    } as unknown as TradeManagerClient;
+    const managerApp = await buildApp({ liveQuotes: false, tradeManager: manager });
+    await managerApp.ready();
+    const token = await login(managerApp);
+    const created = await managerApp.inject({
+      method: 'POST',
+      url: '/api/v1/t0-instances',
+      headers: { ...auth(token), 'idempotency-key': 't0-rpc-create' },
+      payload: { acctId: 'A1001', code: '600519', baseQty: 500, buySignalPpm: 1000, sellSignalPpm: 1000 },
+    });
+    expect(created.statusCode).toBe(200);
+    const createdData = (created.json() as Envelope<{ instanceId: string; status: string; controlPending?: boolean }>).data;
+    expect(createdData.instanceId).toBe('T0-9001');
+    expect(createdData.status).toBe('LOADED');
+    expect(createdData.controlPending).toBe(true);
+
+    const started = await managerApp.inject({
+      method: 'POST',
+      url: '/api/v1/t0-instances/T0-9001/actions',
+      headers: { ...auth(token), 'idempotency-key': 't0-rpc-start' },
+      payload: { action: 'start' },
+    });
+    expect(started.statusCode).toBe(200);
+    const startedData = (started.json() as Envelope<{ status: string; controlPending?: boolean }>).data;
+    expect(startedData.status).toBe('LOADED');
+    expect(startedData.controlPending).toBe(true);
+    expect(calls).toEqual([
+      { kind: 'create' },
+      { kind: 'action', action: 'start', instanceId: 'T0-9001' },
+    ]);
+    await managerApp.close();
+  });
+
   test('filters private data and write operations by the session account scope', async () => {
     const scopedApp = await buildApp({
       liveQuotes: false,

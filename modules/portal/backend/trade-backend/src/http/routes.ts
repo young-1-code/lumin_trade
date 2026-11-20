@@ -1,13 +1,14 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { bearerToken, type AuthService } from '../auth/authService.js';
 import type { Ledger } from '../domain/ledger.js';
-import { canTransition } from '../domain/stateMachine.js';
+import { canTransition, canTransitionT0 } from '../domain/stateMachine.js';
 import {
   ApiError,
   type CancelBatchFilter,
   type ParentAction,
   type ParentStatus,
   type PlaceOrderRequest,
+  type CreateT0Request,
   type T0Action,
 } from '../domain/types.js';
 import type { IdempotencyStore } from './idempotency.js';
@@ -79,12 +80,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       throw new ApiError(50302, '交易写入服务未连接，已禁止使用本地内存回退', 503);
     }
   };
-  // trade-manager currently exposes ordinary/parent command RPCs only. T0
-  // control has no northbound command contract yet, so never report a local
-  // Ledger mutation as a successful production operation when a real manager
-  // is configured. The in-memory path remains available for offline UI tests.
-  const requireT0WritePath = () => {
-    if (deps.tradeManager) {
+  const requireT0WritePath = (operation: 'create' | 'action') => {
+    const methodAvailable = operation === 'create' ? deps.tradeManager?.createT0 : deps.tradeManager?.t0Action;
+    if (deps.tradeManager && !methodAvailable) {
       throw new ApiError(50303, 'T0 策略命令通道尚未接入，已禁止通过 BFF 本地写入', 503);
     }
     requireWritePath();
@@ -407,36 +405,69 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.post('/api/v1/t0-instances', (request, reply) => {
+  app.post('/api/v1/t0-instances', async (request, reply) => {
     try {
       const session = guard(request);
-      const input = request.body as { acctId?: string };
+      const input = request.body as CreateT0Request;
       auth.requireAccount(session, input?.acctId);
-      requireT0WritePath();
+      requireT0WritePath('create');
       const scope = operationScope(request, session.userId, input.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
       }
-      const instance = ledger.createInstance(request.body as never, session.name);
+      const keyHeader = request.headers['idempotency-key'];
+      const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
+        ? keyHeader
+        : `t0-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      let instance: ReturnType<Ledger['createInstance']>;
+      if (deps.tradeManager?.createT0) {
+        const anchorPrice = ledger.quote(input.code).last;
+        const managerInput: CreateT0Request = {
+          ...input,
+          params: { ...(input.params ?? {}), anchorPrice },
+        };
+        const created = await deps.tradeManager.createT0(managerInput, commandKey, session.name);
+        instance = ledger.createInstance(input, session.name, created.instanceId);
+        instance = ledger.markT0ControlPending(instance.instanceId);
+      } else {
+        instance = ledger.createInstance(input, session.name);
+      }
       void reply.status(200).send(remember(idempotency, request, instance, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.post('/api/v1/t0-instances/:instanceId/actions', (request, reply) => {
+  app.post('/api/v1/t0-instances/:instanceId/actions', async (request, reply) => {
     try {
       const session = guard(request);
       const { instanceId } = request.params as { instanceId: string };
-      const { action } = request.body as { action: T0Action };
+      const body = request.body as { action: T0Action } & Record<string, unknown>;
+      const { action } = body;
       const current = ledger.getInstance(instanceId);
       auth.requireAccount(session, current.instance.acctId);
-      requireT0WritePath();
+      requireT0WritePath('action');
+      if (!canTransitionT0(current.instance.status, action)) {
+        throw new ApiError(40003, '非法状态迁移');
+      }
       const scope = operationScope(request, session.userId, current.instance.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;
       }
-      const instance = ledger.instanceAction(instanceId, action, session.name);
+      const keyHeader = request.headers['idempotency-key'];
+      const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
+        ? keyHeader
+        : `t0-action-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      let instance;
+      if (deps.tradeManager?.t0Action) {
+        await deps.tradeManager.t0Action(instanceId, action, { ...body, acctId: current.instance.acctId }, commandKey, session.name);
+        // A manager ACK confirms durable dispatch only. T0 RUNNING/PAUSED/
+        // FINISHED is established by strategy events, so expose pending state
+        // instead of fabricating a lifecycle transition in the BFF.
+        instance = ledger.markT0ControlPending(instanceId);
+      } else {
+        instance = ledger.instanceAction(instanceId, action, session.name);
+      }
       void reply.status(200).send(remember(idempotency, request, instance, scope));
     } catch (caught) {
       sendError(reply, caught);

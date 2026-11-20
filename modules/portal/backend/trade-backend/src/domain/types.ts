@@ -246,6 +246,10 @@ export interface T0Instance {
   forcedCloseAt: string;
   params: T0Params;
   updatedAt: number;
+  /** True while a T0 control command is waiting for the strategy event. */
+  controlPending?: boolean;
+  /** Strategy rejection code from the latest failed control. */
+  controlErrorCode?: number;
 }
 
 export interface T0Params {
@@ -265,6 +269,8 @@ export interface T0Params {
   panicMovePpm: number;
   forcedCloseAt: string;
   signalSource: T0SignalSource;
+  /** Current reference price used when creating the southbound strategy. */
+  anchorPrice?: string;
 }
 
 export interface T0Signal {

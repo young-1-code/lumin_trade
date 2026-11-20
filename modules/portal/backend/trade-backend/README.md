@@ -7,7 +7,7 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
 - 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `docs/specs/portal/web交易终端设计.md`。
 - 鉴权、幂等、推送扇出与聚合在本服务完成。
 - 订单、成交、持仓、资金、风控、母单和 T0 数据按 session 的账户授权范围过滤；客户端传入的 `acctId` 只用于选择已授权账户，不能扩大权限。账户私有 WebSocket topic（`orders:`、`risk:`、`account:`、`parent:`、`t0:`）同样做对象级鉴权。
-- 生产目标：下单、撤单和母单控制通过 `trade-manager` 的 gRPC 写路径；历史订单、成交、对账和绩效也由
+- 生产目标：下单、撤单、母单和 T0 控制通过 `trade-manager` 的 gRPC 写路径；历史订单、成交、对账和绩效也由
   `trade-manager` 提供，实时状态和 ReportStream 由 `query_gateway` 提供。
 - 生产写路径使用 `trade_manager_grpc_addr`（例如
   `127.0.0.1:55052`）连接 `TradeCommandService`。交易网关只消费
@@ -16,15 +16,17 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
   `TradeCommandService.CreateParent/ParentAction` 会校验账户归属和幂等键。命令回执和
   网关回报会先写入 BFF 只读镜像，并由推送网关按 topic 下发。配置
   `query_gateway_grpc_addr = "127.0.0.1:55054"` 后，BFF 会通过
-  `ReportStream.Subscribe` 自动重连并把异步 ACK/成交/撤单回报合并到账本。
+  `ReportStream.Subscribe` 自动重连并把异步 ACK/成交/撤单回报合并到账本。T0 创建与动作分别使用
+  `TradeCommandService.CreateT0/T0Action`，管理器回执只表示命令已持久化/投递；策略的实际
+  `RUNNING`、`PAUSED` 和 `FINISHED` 状态仍以南向事件为准。
 - 生产配置将 `storage_mode = "mysql"` 与 `env_file = "config/env.toml"` 一起启用。
   BFF 从 admin-backend 的 MySQL 表读取资金账号、账号权限和登录用户；交易订单、成交、
   持仓、资金及母单事实仍由 trade-manager/query_gateway 提供。数据库模式不加载本地
   seed，也不会在网关未连接时静默回退到内存写入。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
-- T0 实例的 REST 查询在生产可用；创建和动作命令尚未有 trade-manager 的北向 RPC，
-  因此只允许内存离线模式写入。生产配置会明确返回 `50303`，不会把本地 Ledger
-  的假状态当成已下发到策略引擎。
+- T0 实例的 REST 查询和创建/动作在生产可用。BFF 先通过 `CreateT0/T0Action` 写入
+  trade-manager，再建立本地只读镜像；命令回执期间实例会带 `controlPending`，不会把
+  manager 的投递确认伪装成策略已进入 `RUNNING`。
 
 ## 运行
 

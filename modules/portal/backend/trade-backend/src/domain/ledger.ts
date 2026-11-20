@@ -1177,7 +1177,7 @@ export class Ledger {
     return { instance: { ...instance }, signals, exposureSeries, children };
   }
 
-  createInstance(input: CreateT0Request, actor: string): T0Instance {
+  createInstance(input: CreateT0Request, actor: string, instanceIdOverride?: string): T0Instance {
     if (!this.accountCatalog.some((item) => item.acctId === input.acctId)) {
       throw new ApiError(10004, '账户不存在');
     }
@@ -1240,8 +1240,11 @@ export class Ledger {
     if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
       throw new ApiError(10001, '信号源类型无效');
     }
+    if (instanceIdOverride !== undefined && !/^T0-\d+$/.test(instanceIdOverride)) {
+      throw new ApiError(20002, '交易管理器返回了无效 T0 实例号', 502);
+    }
     const instance: T0Instance = {
-      instanceId: this.nextId('T0'),
+      instanceId: instanceIdOverride ?? this.nextId('T0'),
       code: input.code,
       codeName: codeName(input.code),
       acctId: input.acctId,
@@ -1261,6 +1264,28 @@ export class Ledger {
     this.instances = [instance, ...this.instances];
     this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
     this.record(actor, 'createInstance', instance.instanceId, input.code, instance.acctId);
+    return { ...instance };
+  }
+
+  /** Mark a command as dispatched without claiming that the strategy accepted it. */
+  markT0ControlPending(instanceId: string): T0Instance {
+    const instance = this.instances.find((item) => item.instanceId === instanceId);
+    if (!instance) throw new ApiError(20002, 'T0 实例不存在', 404);
+    instance.controlPending = true;
+    delete instance.controlErrorCode;
+    instance.updatedAt = Date.now();
+    this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
+    return { ...instance };
+  }
+
+  /** Restore a T0 projection when the manager RPC itself failed. */
+  rollbackT0Control(instanceId: string): T0Instance {
+    const instance = this.instances.find((item) => item.instanceId === instanceId);
+    if (!instance) throw new ApiError(20002, 'T0 实例不存在', 404);
+    delete instance.controlPending;
+    delete instance.controlErrorCode;
+    instance.updatedAt = Date.now();
+    this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
     return { ...instance };
   }
 

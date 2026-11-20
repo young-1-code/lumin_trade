@@ -1,11 +1,13 @@
 import http2 from 'node:http2';
 import {
   ApiError,
+  type CreateT0Request,
   type CreateParentRequest,
   type Order,
   type ParentAction,
   type PlaceOrderRequest,
   type ParentOrder,
+  type T0Action,
 } from '../domain/types.js';
 import { codeName } from '../domain/seed.js';
 
@@ -17,6 +19,14 @@ export interface TradeManagerClient {
   parentAction?(
     parentId: string,
     action: ParentAction,
+    params: Record<string, unknown> | undefined,
+    idempotencyKey: string,
+    actor: string,
+  ): Promise<void>;
+  createT0?(input: CreateT0Request, idempotencyKey: string, actor: string): Promise<{ instanceId: string }>;
+  t0Action?(
+    instanceId: string,
+    action: T0Action,
     params: Record<string, unknown> | undefined,
     idempotencyKey: string,
     actor: string,
@@ -131,6 +141,14 @@ function parentIdNumber(parentId: string): bigint {
   return BigInt(match[1]);
 }
 
+function t0IdNumber(instanceId: string): bigint {
+  const match = instanceId.match(/(?:T0-)?(\d+)$/i);
+  if (!match) throw new ApiError(20002, 'T0 实例号格式无效');
+  const value = BigInt(match[1]);
+  if (value <= 0n) throw new ApiError(20002, 'T0 实例号格式无效');
+  return value;
+}
+
 function clockNs(value: string): bigint {
   const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value.trim());
   if (!match) throw new ApiError(10001, '时间必须为 HH:MM 或 HH:MM:SS');
@@ -148,6 +166,13 @@ function priceE4(value: string): bigint {
   if (!text || !/^\d+(?:\.\d{1,4})?$/.test(text)) return 0n;
   const [whole, fraction = ''] = text.split('.');
   return BigInt(whole) * 10_000n + BigInt(fraction.padEnd(4, '0') || '0');
+}
+
+function tradingDay(value: string): bigint {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return 0n;
+  const timestamp = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isFinite(timestamp) ? BigInt(Math.floor(timestamp / 86_400_000)) : 0n;
 }
 
 /**
@@ -335,5 +360,44 @@ export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManag
       { 'idempotency-key': idempotencyKey },
     ));
     TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝母单动作');
+  }
+
+  async createT0(input: CreateT0Request, idempotencyKey: string, actor: string): Promise<{ instanceId: string }> {
+    const params = input.params ?? {};
+    const tradingDayValue = tradingDay(String(params.effectiveStartDate ?? ''));
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.TradeCommandService/CreateT0',
+      Buffer.concat([
+        stringField(1, String(Date.now())), stringField(2, idempotencyKey),
+        intField(3, accountNumber(input.acctId)), intField(4, 0n), stringField(5, input.code),
+        intField(6, BigInt(input.baseQty)), intField(7, BigInt(input.buySignalPpm)),
+        intField(8, BigInt(input.sellSignalPpm)), intField(9, BigInt(Number(params.qtyPerLevel ?? 0))),
+        intField(10, BigInt(Number(params.maxDeviationQty ?? 0))), intField(11, BigInt(Number(params.bandStepPpm ?? 0))),
+        intField(12, BigInt(Number(params.bandLevels ?? 0))), intField(13, BigInt(Number(params.confidenceLowPpm ?? 0))),
+        intField(14, BigInt(Number(params.confidenceHighPpm ?? 0))), intField(15, tradingDayValue),
+        intField(16, priceE4(String(params.anchorPrice ?? ''))),
+      ]),
+      { 'idempotency-key': idempotencyKey },
+    ));
+    TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝创建 T0 实例');
+    const instanceId = fieldBigInt(fields, 3);
+    if (instanceId <= 0n) throw new ApiError(50200, '交易管理器返回了无效 T0 实例号', 502);
+    return { instanceId: `T0-${instanceId.toString()}` };
+  }
+
+  async t0Action(instanceId: string, action: T0Action, params: Record<string, unknown> | undefined,
+    idempotencyKey: string, actor: string): Promise<void> {
+    const actionCode: Record<T0Action, bigint> = { start: 2n, pause: 3n, resume: 4n, stop: 5n };
+    const fields = decodeMessage(await this.unary(
+      '/lumin.trading.v1.TradeCommandService/T0Action',
+      Buffer.concat([
+        stringField(1, String(Date.now())), stringField(2, idempotencyKey),
+        intField(3, t0IdNumber(instanceId)), intField(4, actionCode[action]),
+        intField(5, priceE4(String(params?.priceLimit ?? params?.anchorPrice ?? ''))),
+        intField(6, accountNumber(String(params?.acctId ?? ''))),
+      ]),
+      { 'idempotency-key': idempotencyKey },
+    ));
+    TradeManagerGrpcClient.ensureAccepted(fields, '交易管理器拒绝 T0 动作');
   }
 }
