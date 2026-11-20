@@ -238,7 +238,10 @@ bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t n
 
 int T0Process::run() {
     while (!stopping()) {
-        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        // Wire market/signal timestamps are Unix nanoseconds. Using a
+        // monotonic epoch here makes stale-signal and exposure timestamps
+        // incomparable after the process receives a real market event.
+        const auto now = std::chrono::system_clock::now().time_since_epoch();
         const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
         run_once(now_ns);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
