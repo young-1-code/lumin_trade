@@ -79,9 +79,20 @@ size_t T0Process::run_once(int64_t now_ns) {
         }
     }
     const size_t events = runtime_.dispatch_all();
-    (void)publish_signal_events(signals);
+    if (!publish_signal_events(signals)) {
+        // A T0 event is part of the authoritative strategy stream.  If it
+        // cannot be published, continuing to emit orders would leave the
+        // gateway/BFF projection behind the strategy state, so fail closed.
+        persistence_failed_ = true;
+        stopping_.store(true);
+        return events;
+    }
     runtime_.decide_all(now_ns);
-    (void)publish_exposure_events(now_ns);
+    if (!publish_exposure_events(now_ns)) {
+        persistence_failed_ = true;
+        stopping_.store(true);
+        return events;
+    }
     if (transport_) {
         for (const auto& order : runtime_.drain_orders()) {
             if (transport_->publish(order)) ++published_orders_;
