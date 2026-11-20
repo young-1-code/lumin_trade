@@ -154,6 +154,7 @@ export async function createMysqlRepository({ config = loadDatabaseConfig(), aut
         const strategyIds = state.strategies.map((item) => item.id);
         const tradingAccountIds = state.tradingAccounts.map((item) => item.id);
         const fundAccountIds = state.accounts.map((item) => item.id);
+        const accountIds = [...new Set([...tradingAccountIds, ...fundAccountIds])];
         const templateIds = state.templates.map((item) => item.id);
         const connectionConfigIds = state.connectionConfigs.map((item) => item.id);
 
@@ -162,11 +163,13 @@ export async function createMysqlRepository({ config = loadDatabaseConfig(), aut
         await deleteOrphans('trading_account_fund', [['trading_account_id', tradingAccountIds], ['fund_account_id', fundAccountIds]]);
         await deleteOrphans('account_binding', [
           ['id', state.accountBindings.map((item) => item.id)],
+          ['account_id', accountIds],
           ['product_id', productIds, true],
           ['strategy_id', strategyIds, true],
         ]);
         await deleteOrphans('account_opening_request', [
           ['id', state.openingApplications.map((item) => item.id)],
+          ['account_id', accountIds, true],
           ['product_id', productIds, true],
           ['template_id', templateIds, true],
           ['connection_config_id', connectionConfigIds, true],
