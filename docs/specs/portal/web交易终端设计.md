@@ -359,7 +359,7 @@ BFF 是浏览器与交易核心之间的一层 Node.js 服务，职责为**鉴�
 3. **错误码映射**：柜台原始错误文本透传展示（hover 详情），同时映射到产品文档 11.3 四分类（柜台拒绝/前置校验/风控拦截/系统异常）驱动 UI 呈现；
 4. **会话与 WS token 分离**：REST 会话 token 与 WS token 独立签发，WS token 短时效（10min）且单连接有效，重连时 refresh 换新——防 token 复用开多条连接；
 5. **横向扩展预留**：V1 单实例（推送网关有连接亲和），V2 按账户一致性哈希分片，协议不变；
-6. **命令与查询分层**（《通信数据结构设计》§5.2）——BFF 持有 `trade-manager`、`query_gateway` 两类 gRPC 端点：当前交易动作（`PlaceOrder/CancelOrder/CreateParent/ParentAction`）→ **trade-manager**；批量撤单由 BFF 展开为多个 `CancelOrder`；独立 T0 实例动作待 `T0Action` RPC 纳入 proto 后再开放，当前生产 manager 已连接时 BFF 明确拒绝 T0 写入；当前已实现的历史订单、成交查询 → **trade-manager**，对账/绩效 RPC 待后续 proto 扩展；当前状态查询、成交点查询与 `ReportStream` → **query_gateway**（数据源为其 `lumin.gw.fanout` 只读副本，事件格式不变）。`Idempotency-Key` 由 BFF 放入命令请求，trade-manager 生成 `command_id` 和业务 `order_id/parent_id` 并通过 outbox/byte_channel 路由；最终柜台 `ClOrdID` 由 trade_gateway 分配并保持幂等。
+6. **命令与查询分层**（《通信数据结构设计》§5.2）——BFF 持有 `trade-manager`、`query_gateway` 两类 gRPC 端点：当前交易动作（`PlaceOrder/CancelOrder/CreateParent/ParentAction/CreateT0/T0Action`）→ **trade-manager**；批量撤单由 BFF 展开为多个 `CancelOrder`；当前已实现的历史订单、成交查询 → **trade-manager**，对账/绩效 RPC 待后续 proto 扩展；当前状态查询、成交点查询与 `ReportStream` → **query_gateway**（数据源为其 `lumin.gw.fanout` 只读副本，事件格式不变）。T0 命令回执只表示已持久化/投递，实例的 RUNNING/PAUSED/FINISHED 状态以策略事件为准。`Idempotency-Key` 由 BFF 放入命令请求，trade-manager 生成 `command_id` 和业务 `order_id/parent_id` 并通过 outbox/byte_channel 路由；最终柜台 `ClOrdID` 由 trade_gateway 分配并保持幂等。
 
 ---
 
