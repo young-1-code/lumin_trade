@@ -411,6 +411,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const input = request.body as CreateT0Request;
       auth.requireAccount(session, input?.acctId);
       requireT0WritePath('create');
+      // Run the same complete validation as the local projection before
+      // creating a durable command in trade-manager.
+      ledger.validateCreateInstance(input);
       const scope = operationScope(request, session.userId, input.acctId);
       if (replay(idempotency, request, reply, scope)) {
         return;

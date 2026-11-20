@@ -1177,7 +1177,8 @@ export class Ledger {
     return { instance: { ...instance }, signals, exposureSeries, children };
   }
 
-  createInstance(input: CreateT0Request, actor: string, instanceIdOverride?: string): T0Instance {
+  /** Validate a T0 request before crossing the trade-manager process boundary. */
+  validateCreateInstance(input: CreateT0Request): void {
     if (!this.accountCatalog.some((item) => item.acctId === input.acctId)) {
       throw new ApiError(10004, '账户不存在');
     }
@@ -1240,6 +1241,11 @@ export class Ledger {
     if (!['builtin', 'ai', 'hybrid'].includes(params.signalSource)) {
       throw new ApiError(10001, '信号源类型无效');
     }
+  }
+
+  createInstance(input: CreateT0Request, actor: string, instanceIdOverride?: string): T0Instance {
+    this.validateCreateInstance(input);
+    const params = resolveT0Params(input);
     if (instanceIdOverride !== undefined && !/^T0-\d+$/.test(instanceIdOverride)) {
       throw new ApiError(20002, '交易管理器返回了无效 T0 实例号', 502);
     }
