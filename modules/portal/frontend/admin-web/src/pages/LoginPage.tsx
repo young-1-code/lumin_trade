@@ -51,7 +51,7 @@ export default function LoginPage({ onSuccess, notice }: LoginPageProps) {
         <label htmlFor="auth-totp">动态验证码<input id="auth-totp" name="totp" inputMode="numeric" pattern="[0-9]*" maxLength={6} value={totp} onChange={(event) => setTotp(event.target.value.replace(/\D/g, '').slice(0, 6))} autoComplete="one-time-code" placeholder="6 位数字" /></label>
         <button className="btn btn-primary auth-submit" type="submit" disabled={loading}>{loading ? <><span className="spin" aria-hidden="true">↻</span>验证中…</> : '登录管理端'}</button>
       </form>
-      {import.meta.env.DEV && <div className="auth-dev-hint" role="note"><strong>本地测试账号</strong><span>admin · admin123 · 动态验证码 000000</span></div>}
+      {import.meta.env.DEV && <div className="auth-dev-hint" role="note"><strong>初始化账号</strong><span>root · 123456 · 动态验证码 000000（首次登录需改密）</span></div>}
       <div className="auth-foot"><span><i className="dot" />内网隔离</span><span>空闲 15 分钟自动锁定</span></div>
     </section>
   </main>;

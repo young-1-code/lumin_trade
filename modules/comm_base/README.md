@@ -42,8 +42,12 @@ modules/comm_base/byte_channel/core
 
 `flux-log` 保持独立 CMake 工程，公共头文件位于 `include/flux`，要求 C++20。
 交易网关、行情网关和算法拆单进程已经链接该库，进程级诊断统一通过
-`flux-log` 输出；通信契约、Redis 缓存和 T0 策略库仍可独立使用 C++17。
+`flux-log` 输出；通信契约、Redis 缓存和 TOML 配置组件可独立使用 C++17，
+T0 策略进程使用 C++20。
 其上游实现支持 macOS 和 Linux，构建命令以该子模块 README 为准。
+
+`t0_strategy` 使用 `flux-log` 的 C++20 接口，因此该进程和策略库按 C++20
+构建；C++17 口径仅适用于 `comm`、`redis_cache` 和 `tomlplusplus`。
 
 通信契约测试：
 

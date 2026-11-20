@@ -51,6 +51,35 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 - 急停和账户冻结落点是 `trade_gateway`。`query_gateway` 仅投影状态给页面。
 - 所有变更操作携带 `Idempotency-Key`，服务端以 `(operator, key)` 去重；复核操作另带 `reviewerId` 和复核认证结果。
 
+### 2.3 管理域账户与配置边界
+
+`admin-backend` 是管理域的写入方，生产环境通过 repository/storage 适配器访问管理域 MySQL；路由处理器不得直接拼接 SQL。管理域负责以下实体及其生命周期：
+
+| 实体 | 责任 | 关键状态/约束 |
+|---|---|---|
+| `account_opening_request` | 开户申请、资料校验、审核和开户连接状态 | `PENDING_REVIEW → APPROVED → PROVISIONING → CONNECTED/FAILED`；审核必须记录复核人 |
+| `trading_account` / `fund_account` | 交易账号、资金账号基本资料、权限、启停用和冻结状态 | 账户只保存脱敏账号号；盘中余额、持仓和冻结金额不在此表维护 |
+| `product` / `strategy` / `account_binding` | 产品、策略和交易/资金账户的授权绑定 | 绑定对象必须存在，策略必须属于所绑定产品 |
+| `broker_template` / `connection_config` | 柜台类型、协议版本和连接配置引用 | 密码/密钥只保存 Secret Manager 引用；已发布版本不可原地覆盖 |
+| `approval_record` / `audit_event` | 审批轨迹和操作审计 | append-only；自审禁止；敏感字段脱敏 |
+| `config_version` / `outbox_event` | 配置草稿、复核、发布和可靠下发 | `DRAFT → PENDING_REVIEW → APPROVED → PUBLISHED`；发布通过 outbox 重试 |
+
+管理域 MySQL 与交易事实表至少分 schema，并使用独立数据库账号。`trade-manager` 独占订单、成交、账务、结算和对账事实；`trade_gateway` 独占 Redis 盘中运行态。管理端通过 outbox、配置中心或正式服务接口通知它们，不能直接更新交易事实表或网关 Redis。MySQL 事务成功只表示管理记录已保存，不表示柜台开户或连接成功。
+
+开户和配置发布的状态推进分别由以下 API 完成：
+
+```text
+POST /admin/account-opening-requests
+POST /admin/account-opening-requests/{id}/review
+POST /admin/account-opening-requests/{id}/provision
+
+POST /admin/config/versions
+POST /admin/config/versions/{id}/review
+POST /admin/config/versions/{id}/publish
+```
+
+开发实现支持 `ADMIN_BACKEND_STORAGE=memory` 内存仓储；生产启动默认读取 `config/env.toml` 的 `data_base`，使用 MySQL 8 事务仓储和仓库根目录 `db_migrate/001_admin_domain.sql`、`002_admin_user_root.sql`。MySQL 模式下管理账号和管理域账户从数据库加载，内存只作为请求期缓存；MySQL 连接失败时 `/readyz` 返回未就绪，写请求返回 `50301`，不把内存写入当成持久化成功。初始化 `root/123456` 首次登录后必须修改密码。
+
 ## 3. 权限与安全模型
 
 ### 3.1 角色
@@ -66,21 +95,27 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 3. 密码使用 Argon2id；长度至少 10 位，90 天到期，保存最近 5 个密码哈希；TOTP 秘钥仅加密存储。
 4. 强制下线递增会话版本并撤销该用户所有 refresh token，写审计。
 
+初始化管理账号为 `root/123456`。首次登录返回 `mustChangePassword=true`，在完成 `POST /admin/auth/change-password` 前，除退出登录和改密接口外的管理请求返回 `42801`。
+
 ### 3.3 四眼原则
 
 柜台停用、全局急停、账户冻结/解冻、批量导入用户、风控阈值复核/回滚均需复核。发起人不能复核自己；阈值必须由另一名 `risk` 复核；跨角色操作必须由另一角色复核。复核凭证只保存摘要、时间、结果，不保存密码。
 
 ## 4. 领域模型与存储
 
-主库建议 MySQL 8，所有表使用 `bigint` 主键、UTC 时间、`created_at/updated_at`；金额/价格/比例采用通信文档规定的定点整数或 ppm，不使用浮点。
+主库建议 MySQL 8，管理域对外 ID 使用稳定的 `VARCHAR` 业务标识（内部实现可映射为 `bigint`），时间使用 UTC 和 `created_at/updated_at`；金额/价格/比例采用通信文档规定的定点整数或 ppm，不使用浮点。
 
 | 实体 | 关键字段 | 说明 |
 |---|---|---|
-| `admin_user` | `id, login, role, password_hash, totp_secret_enc, pwd_changed_at, status` | 登录账号和角色 |
+| `admin_user` | `id, login, role, password_hash, totp_secret_enc, password_change_required, pwd_changed_at, status` | 登录账号、角色和首次改密状态 |
 | `admin_session` | `sid, user_id, version, last_seen_at, ip, expires_at, revoked_at` | 会话与强制下线 |
 | `product` | `id, name, type, status, nav_value` | 产品净值和账户数由查询聚合 |
 | `broker_template` | `id, name, broker_type, protocol_version, front_enc, public_config_json` | 前置地址等敏感字段加密 |
 | `fund_account` | `id, product_id, account_no_enc, broker_type, template_id, permissions_json, pair_role, status` | 每个资金账户对应主/备柜台连接 |
+| `account_opening_request` | `id, account_type, product_id, broker_type, template_id, connection_config_id, state, proposer_id, reviewer_id` | 开户申请和连接状态，不把申请通过当作柜台已连接 |
+| `trading_account` | `id, name, product_id, permissions_json, strategy_ids, status` | 交易账号基本资料和产品/策略授权 |
+| `strategy` / `strategy_product` / `account_binding` | `strategy_id, product_id, account_type, account_id, state` | 产品、策略与交易/资金账户绑定，绑定记录可审计 |
+| `connection_config` | `id, template_id, secret_ref, public_config_json, version, state` | 柜台连接配置引用；密钥由 Secret Manager 管理 |
 | `account_action` | `id, account_id, action, state, reviewer_id, command_id` | 启停、重连、连通性测试 |
 | `system_config` | `key, version, value_json, schema_version, state, scope` | 行情源、推送阈值、交易日历 |
 | `risk_version` | `version, scope, payload_json, state, proposer_id, reviewer_id, published_at` | 风控阈值版本化 |
@@ -91,6 +126,8 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 | `audit_event` | `id, trace_id, actor, role, ip, action, target_type, target_id, result, before_json, after_json, reviewer_json` | append-only，导出也记录 |
 | `alert` | `id, rule, level, state, first_seen_at, last_seen_at, detail, assignee, handling_note` | 告警认领和处理闭环 |
 | `dispatch_record` | `id, config_type, version, target, state, latency_ms, error_code` | 配置下发记录 |
+| `approval_record` / `config_version` | `id, target_type, target_id, action, reviewer_id` / `config_type, version, state` | 管理域审批轨迹和草稿/发布版本 |
+| `outbox_event` | `id, aggregate_type, aggregate_id, type, state, payload_json` | 管理变更可靠通知配置中心和交易网关 |
 
 配置 JSON 必须通过 JSON Schema 校验；校验失败拒绝发布并保留旧版本。`account_no_enc/front_enc` 使用 KMS/密钥服务加密，日志中只显示脱敏值。
 
@@ -119,9 +156,17 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 | POST | `/users/import` | admin | 上传 CSV，返回校验批次；确认需跨角色复核 |
 | GET/POST/PATCH | `/products`、`/products/{id}` | admin | 产品 CRUD |
 | GET/POST/PATCH | `/accounts`、`/accounts/{id}` | admin | 账户、权限和柜台绑定 |
+| GET/POST | `/account-opening-requests` | admin/risk | 开户申请及审核状态查询/创建 |
+| GET/POST | `/account-opening-requests/{id}/review` | admin/risk | 双人审核开户申请 |
+| POST | `/account-opening-requests/{id}/provision` | admin | 推进柜台开户连接状态 |
+| GET/POST/PATCH | `/trading-accounts`、`/fund-accounts` | admin | 交易/资金账户基本信息、权限和状态 |
+| PUT | `/accounts/{id}/permissions`、`/trading-accounts/{id}/permissions` | admin | 更新账户交易权限 |
+| GET/POST/PATCH/DELETE | `/strategies`、`/account-bindings` | admin | 产品、策略与账户绑定 |
 | POST | `/accounts/{id}/connectivity-test` | admin | 测试前置连接，不改变生产状态 |
 | POST | `/accounts/{id}/actions` | admin | `enable/disable/reconnect`，敏感动作进入复核 |
 | GET/POST/PATCH | `/broker-templates` | admin | LDP/CTP 模板管理，敏感字段不可回显 |
+| GET/POST/PATCH | `/connection-configs` | admin | 柜台连接配置引用和版本 |
+| POST | `/connection-configs/{id}/review`、`/connection-configs/{id}/publish` | admin | 连接配置双人审核和发布 |
 
 `POST /accounts/{id}/actions` 请求示例：
 
@@ -144,6 +189,9 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
 | GET | `/risk/margin-pool` | risk | 查询标的池版本 |
 | POST | `/risk/margin-pool/sync` | risk | 拉取外部池、校验后发布 |
 | GET/PUT | `/approval/config` | risk | 母单审批开关和审批人映射 |
+| GET | `/approval-records` | admin/risk | 开户、账户冻结和配置审核记录 |
+| GET/POST | `/config/versions` | admin/risk | 配置版本草稿和状态查询 |
+| POST | `/config/versions/{id}/review`、`/config/versions/{id}/publish` | admin/risk | 配置版本审核和发布 |
 
 `PUT /settings` 的交易日必须存在于日历；休市日只能查询。风控发布顺序为：保存版本 → `pending_review` → 复核 → 配置模块发布 → 核心 ACK；发布失败保持旧版本 active，并生成告警和审计。
 
@@ -203,7 +251,21 @@ Redis   MySQL     Prometheus  MySQL/归档   Redis control.kill
   → ACK(≤5s) → ACTIVE；失败则旧版本继续生效+告警
 ```
 
-### 7.2 全局急停
+### 7.2 开户申请和账户绑定
+
+```text
+管理端提交开户申请
+  → 校验产品/策略/柜台引用 → account_opening_request=PENDING_REVIEW
+  → 另一名管理人员复核 → APPROVED/REJECTED
+  → 账户适配器或 worker → PROVISIONING
+  → 柜台连接回执 → CONNECTED/FAILED
+  → 创建/更新 fund_account、trading_account 和 account_binding
+  → outbox 通知配置中心；audit_event/approval_record 全程留痕
+```
+
+账户资料保存成功不代表柜台已开户；账户的可用资金、冻结资金、持仓和订单状态仍由交易核心维护。
+
+### 7.3 全局急停
 
 ```text
 risk 发起 → admin 复核 → BFF 生成 commandId
@@ -215,7 +277,7 @@ risk 发起 → admin 复核 → BFF 生成 commandId
 
 目标为复核完成到交易核心停止收单不超过 2 秒。恢复必须新建命令、重新复核，不复用 stop 命令。
 
-### 7.3 告警生命周期
+### 7.4 告警生命周期
 
 监控规则按窗口聚合：推送 P99、柜台心跳、风控拦截激增、行情静止、账本新鲜度。事件状态为 `OPEN → CLAIMED → RESOLVED`，重复事件在指纹相同且未恢复时合并计数；恢复也产生事件并保留原始时间线。
 
@@ -241,10 +303,11 @@ modules/portal/backend/admin-backend/
 │   ├── audit/                  # 审计中间件、outbox、导出
 │   ├── schemas/                # OpenAPI/JSON Schema
 │   └── jobs/                   # 指标聚合、告警、发布重试、导出
-├── migrations/
 ├── openapi.yaml
 └── README.md
 ```
+
+仓库根目录的 `db_migrate/` 集中保存管理域及其他服务的 MySQL 迁移脚本。
 
 admin-backend 仅暴露内网 HTTPS，前端与交易终端不共享 Cookie 域；健康检查分为 liveness/readiness，readiness 必须检查数据库、Redis、`query_gateway`、`trade_gateway` 控制适配器和监控 worker。生产环境禁止通过管理接口回显柜台密码、TOTP 秘钥和复核密码。
 

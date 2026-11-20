@@ -1,7 +1,6 @@
 /.vscode
 /.claude
 /docs/specs/.claude
-/modules/base
 /modules/test
 /modules/assert
 /.serena
