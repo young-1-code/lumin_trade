@@ -643,9 +643,33 @@ int MysqlTradeRepository::record_execution_report(const wire::ExecutionReport& r
     if (event_id == 0) return kTmErrInvalidArgument;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     MYSQL* db = impl_->db;
-    const uint64_t order_id = report.cl_ord_id != 0 ? report.cl_ord_id : (report.client_order_id != 0 ? report.client_order_id : event_id);
+    uint64_t order_id = report.cl_ord_id != 0 ? report.cl_ord_id : (report.client_order_id != 0 ? report.client_order_id : event_id);
     if (!exec_sql(db, "START TRANSACTION")) return kTmErrRepository;
+    // cl_ord_id is the gateway's physical order number and is distinct from
+    // the manager's durable order_id. Resolve the existing manager row by the
+    // stable client_order_id before falling back to cl_ord_id for reports that
+    // arrive before the original order projection exists.
+    if (report.client_order_id != 0) {
+        const std::string lookup = "SELECT order_id FROM trade_order WHERE client_order_id=" +
+                                   sql_u64(report.client_order_id) + " LIMIT 1 FOR UPDATE";
+        if (mysql_query(db, lookup.c_str()) != 0) {
+            exec_sql(db, "ROLLBACK");
+            return kTmErrRepository;
+        }
+        MYSQL_RES* lookup_result = mysql_store_result(db);
+        MYSQL_ROW lookup_row = lookup_result == nullptr ? nullptr : mysql_fetch_row(lookup_result);
+        if (lookup_row != nullptr) order_id = parse_u64(lookup_row[0]);
+        if (lookup_result != nullptr) mysql_free_result(lookup_result);
+    }
     const uint64_t version = report.report_seq != 0 ? report.report_seq : event_id;
+    const bool cancel_rejected = report.rpt_type == static_cast<uint8_t>(wire::RptType::kCancelRejected);
+    // A cancel rejection is not a terminal order state.  It is possible for
+    // recovery to see this report before the original order row (for example,
+    // when the order snapshot was restored from a slower stream), so the
+    // INSERT path must use the neutral pending state just like the in-memory
+    // repository.  The UPDATE path below deliberately keeps the current state.
+    const auto projected_state = cancel_rejected ? OrderState::kPending
+                                                 : order_state_from_report(report.rpt_type, report.qty, report.filled_qty);
     const std::string event_sql = "INSERT IGNORE INTO trade_order_event(event_id,order_id,parent_id,client_order_id,report_seq,version,event_kind,state,price_e4,qty,filled_qty,avg_fill_price_e4,ts_ns) VALUES(" +
                                   sql_u64(event_id) + "," + sql_u64(order_id) + "," + sql_u64(report.parent_id) + "," + sql_u64(report.client_order_id) + "," +
                                   sql_u64(report.report_seq) + "," + sql_u64(version) + ",4," +
@@ -670,14 +694,13 @@ int MysqlTradeRepository::record_execution_report(const wire::ExecutionReport& r
     const uint64_t current_version = version_row == nullptr ? 0 : parse_u64(version_row[0]);
     if (version_result != nullptr) mysql_free_result(version_result);
     applied = version > current_version;
-    const bool cancel_rejected = report.rpt_type == static_cast<uint8_t>(wire::RptType::kCancelRejected);
     const std::string state_projection = cancel_rejected
                                              ? "state=state"
                                              : "state=IF(version<VALUES(version),IF(VALUES(state)=3 AND qty>0 AND VALUES(filled_qty)>=qty,4,VALUES(state)),state)";
     const std::string order_sql = "INSERT INTO trade_order(order_id,parent_id,client_order_id,cl_ord_id,acct_id,prod_id,symbol,order_kind,state,biz,side,price_e4,qty,filled_qty,avg_fill_price_e4,version,created_ts_ns,updated_ts_ns) VALUES(" +
                                   sql_u64(order_id) + "," + sql_u64(report.parent_id) + "," + sql_nullable_u64(report.client_order_id) + "," + sql_u64(report.cl_ord_id) + "," +
                                   sql_u64(report.acct_id) + "," + sql_u64(report.prod_id) + "," + sql_quote(db, read_symbol(report.symbol, sizeof(report.symbol))) + "," +
-                                  sql_u64(static_cast<uint8_t>(report.parent_id == 0 ? OrderKind::kOrdinary : OrderKind::kChild)) + "," + sql_u64(static_cast<uint8_t>(order_state_from_report(report.rpt_type, report.qty, report.filled_qty))) + "," +
+                                  sql_u64(static_cast<uint8_t>(report.parent_id == 0 ? OrderKind::kOrdinary : OrderKind::kChild)) + "," + sql_u64(static_cast<uint8_t>(projected_state)) + "," +
                                   sql_u64(report.biz) + "," + sql_u64(report.side) + "," + sql_i64(report.price) + "," + sql_i64(report.qty) + "," + sql_i64(report.filled_qty) + "," +
                                   sql_i64(report.avg_fill_price) + "," + sql_u64(version) + "," + sql_i64(report.ts_ns) + "," + sql_i64(report.ts_ns) + ") ON DUPLICATE KEY UPDATE " + state_projection + ",cl_ord_id=IF(version<VALUES(version) AND VALUES(cl_ord_id)<>0,VALUES(cl_ord_id),cl_ord_id),price_e4=IF(version<VALUES(version),VALUES(price_e4),price_e4),qty=IF(version<VALUES(version) AND (qty=0 OR VALUES(state)=2),VALUES(qty),qty),filled_qty=IF(version<VALUES(version),VALUES(filled_qty),filled_qty),avg_fill_price_e4=IF(version<VALUES(version),VALUES(avg_fill_price_e4),avg_fill_price_e4),version=GREATEST(version,VALUES(version)),updated_ts_ns=IF(version<VALUES(version),VALUES(updated_ts_ns),updated_ts_ns)";
     if (!exec_sql(db, order_sql)) {

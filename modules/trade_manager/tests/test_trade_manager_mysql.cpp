@@ -112,7 +112,9 @@ int main()
     TradeProjector projector(repository);
     wire::ExecutionReport report{};
     report.client_order_id = command.client_order_id;
-    report.cl_ord_id = command.order_id;
+    // The gateway's physical cl_ord_id is distinct from the manager order_id;
+    // projection must resolve the existing row via client_order_id.
+    report.cl_ord_id = test_id(base, 30);
     report.acct_id = command.acct_id;
     report.prod_id = command.prod_id;
     std::strncpy(report.symbol, "600519", sizeof(report.symbol) - 1);
@@ -136,7 +138,7 @@ int main()
 
     TradeOrder order{};
     if (!repository->get_order(command.order_id, order) || order.state != OrderState::kFilled ||
-        order.filled_qty != command.qty) {
+        order.filled_qty != command.qty || order.cl_ord_id != report.cl_ord_id) {
         return fail("order current projection");
     }
     std::vector<TradeOrder> orders;

@@ -249,9 +249,23 @@ int MemoryTradeRepository::record_execution_report(const wire::ExecutionReport& 
         applied = false;
         return kTmErrDuplicate;
     }
-    const uint64_t order_id = report.cl_ord_id != 0 ? report.cl_ord_id
-                                                     : (report.client_order_id != 0 ? report.client_order_id : event_id);
-    auto order_it = impl_->orders.find(order_id);
+    // The manager's order_id is the durable business key, while cl_ord_id is
+    // allocated by trade_gateway.  A report therefore must resolve through
+    // client_order_id first; using cl_ord_id as the primary key creates a
+    // second phantom order and leaves the submitted order pending.
+    uint64_t order_id = report.cl_ord_id != 0 ? report.cl_ord_id
+                                             : (report.client_order_id != 0 ? report.client_order_id : event_id);
+    auto order_it = impl_->orders.end();
+    if (report.client_order_id != 0) {
+        for (auto it = impl_->orders.begin(); it != impl_->orders.end(); ++it) {
+            if (it->second.client_order_id == report.client_order_id) {
+                order_it = it;
+                order_id = it->first;
+                break;
+            }
+        }
+    }
+    if (order_it == impl_->orders.end()) order_it = impl_->orders.find(order_id);
     if (order_it == impl_->orders.end()) {
         TradeOrder order{};
         order.order_id = order_id;

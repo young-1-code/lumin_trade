@@ -127,7 +127,9 @@ void test_projection_idempotency_and_versions()
 
     lumin::wire::ExecutionReport report{};
     report.client_order_id = child.client_order_id;
-    report.cl_ord_id = child.client_order_id;
+    // Gateway assigns a distinct physical cl_ord_id; the manager must resolve
+    // the report back to the durable child row through client_order_id.
+    report.cl_ord_id = 9'999;
     report.parent_id = child.parent_id;
     report.report_seq = 20;
     report.rpt_type = static_cast<uint8_t>(lumin::wire::RptType::kFill);
@@ -149,6 +151,7 @@ void test_projection_idempotency_and_versions()
     assert(!applied);
     lumin::trade_manager::TradeOrder order{};
     assert(repository->get_order(child.client_order_id, order));
+    assert(order.cl_ord_id == report.cl_ord_id);
     assert(order.version == 20);
     assert(order.filled_qty == 40);
     assert(repository->fill_count() == 2);
