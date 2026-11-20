@@ -13,7 +13,9 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "comm/id_registry.h"
@@ -37,7 +39,7 @@ class ReplicaStore {
             case comm::MsgType::kProgressSnapshot:
                 return upsert(hdr, body, progress_);
             case comm::MsgType::kT0Event:
-                return upsert(hdr, body, t0_events_);
+                return append_t0_event(hdr, body);
             case comm::MsgType::kResvEvent:
                 return upsert_reservation(hdr, body);
             case comm::MsgType::kExecReport:
@@ -64,7 +66,9 @@ class ReplicaStore {
 
     const wire::ParentStateMsg* parent_state(uint64_t id) const { return find(parents_, id); }
     const wire::ProgressSnapshotMsg* progress(uint64_t id) const { return find(progress_, id); }
-    const wire::T0EventMsg* t0_event(uint64_t id) const { return find(t0_events_, id); }
+    // Query callers get the latest projection for an instance. ReportStream
+    // uses t0_events() below, which retains each distinct event in order.
+    const wire::T0EventMsg* t0_event(uint64_t id) const { return find(t0_events_latest_, id); }
     const wire::ResvEvent* reservation(uint64_t parent_id, uint8_t kind) const
     {
         const auto parent = reservations_.find(parent_id);
@@ -96,8 +100,8 @@ class ReplicaStore {
 
     std::vector<wire::T0EventMsg> t0_events() const {
         std::vector<wire::T0EventMsg> result;
-        result.reserve(t0_events_.size());
-        for (const auto& entry : t0_events_) result.push_back(entry.second);
+        result.reserve(t0_event_history_.size());
+        result.assign(t0_event_history_.begin(), t0_event_history_.end());
         return result;
     }
 
@@ -131,7 +135,10 @@ class ReplicaStore {
         parents_.clear();
         ctrl_acks_.clear();
         progress_.clear();
-        t0_events_.clear();
+        t0_events_latest_.clear();
+        t0_event_latest_ts_.clear();
+        t0_event_history_.clear();
+        t0_event_keys_.clear();
         reservations_.clear();
         parent_accounts_.clear();
         fills_.clear();
@@ -168,6 +175,45 @@ class ReplicaStore {
     static uint64_t key_of(const wire::ProgressSnapshotMsg& msg) { return msg.parent_id; }
     static uint64_t key_of(const wire::CtrlAck& msg) { return msg.ctrl_id; }
     static uint64_t key_of(const wire::T0EventMsg& msg) { return msg.instance_id; }
+
+    static std::string event_key(const wire::T0EventMsg& event)
+    {
+        // T0EventMsg is a frozen POD wire record. The producers zero-initialize
+        // it, so the byte representation includes all event identity fields
+        // (kind, timestamp, signal id and exposure values).
+        return std::string(reinterpret_cast<const char*>(&event), sizeof(event));
+    }
+
+    int append_t0_event(const wire::MsgHeader& hdr, const void* body)
+    {
+        if (hdr.body_len < sizeof(wire::T0EventMsg) || body == nullptr) {
+            return comm::kErrFrameCheck;
+        }
+        wire::T0EventMsg event{};
+        std::memcpy(&event, body, sizeof(event));
+        const auto key = event_key(event);
+        if (!t0_event_keys_.insert(key).second) {
+            // Replay of the exact same event is harmless and must not create a
+            // second signal count in downstream projections.
+            return 0;
+        }
+        const auto latest = t0_event_latest_ts_.find(event.instance_id);
+        // Keep the point-in-time query projection monotonic while retaining
+        // every distinct event for ReportStream. A late signal must not roll a
+        // newer exposure snapshot back to an older value.
+        if (latest == t0_event_latest_ts_.end() || event.ts_ns >= latest->second) {
+            t0_events_latest_[event.instance_id] = event;
+            t0_event_latest_ts_[event.instance_id] = event.ts_ns;
+        }
+        t0_event_history_.push_back(event);
+        if (t0_event_history_.size() > kMaxT0Events) {
+            const auto oldest_key = event_key(t0_event_history_.front());
+            t0_event_keys_.erase(oldest_key);
+            t0_event_history_.pop_front();
+        }
+        return 0;
+    }
+
     int upsert_reservation(const wire::MsgHeader& hdr, const void* body)
     {
         if (hdr.body_len < sizeof(wire::ResvEvent) || body == nullptr) {
@@ -200,7 +246,11 @@ class ReplicaStore {
     Store<wire::ParentStateMsg> parents_;
     Store<wire::CtrlAck> ctrl_acks_;
     Store<wire::ProgressSnapshotMsg> progress_;
-    Store<wire::T0EventMsg> t0_events_;
+    static constexpr size_t kMaxT0Events = 4096;
+    Store<wire::T0EventMsg> t0_events_latest_;
+    std::unordered_map<uint64_t, int64_t> t0_event_latest_ts_;
+    std::deque<wire::T0EventMsg> t0_event_history_;
+    std::unordered_set<std::string> t0_event_keys_;
     std::map<uint64_t, std::map<uint8_t, wire::ResvEvent>> reservations_;
     std::unordered_map<uint64_t, uint32_t> parent_accounts_;
     std::deque<wire::ExecutionReport> fills_;

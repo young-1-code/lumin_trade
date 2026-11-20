@@ -147,6 +147,41 @@ void test_replica_and_resync()
     assert(account_snapshot.ctrl_acks.size() == 1);
     assert(account_snapshot.reservation_events.size() == 1);
 
+    // T0 keeps the newest point-in-time projection per instance while the
+    // report snapshot retains distinct signal/exposure events for streaming.
+    lumin::wire::T0EventMsg t0_signal{};
+    t0_signal.instance_id = 500;
+    t0_signal.evt = 2;
+    t0_signal.ts_ns = 200;
+    t0_signal.signal_id[0] = 1;
+    t0_signal.confidence_ppm = 800000;
+    lumin::wire::T0EventMsg t0_exposure{};
+    t0_exposure.instance_id = 500;
+    t0_exposure.evt = 3;
+    t0_exposure.ts_ns = 300;
+    t0_exposure.deviation_qty = 25;
+    lumin::wire::T0EventMsg t0_late_signal = t0_signal;
+    t0_late_signal.ts_ns = 250;
+    t0_late_signal.signal_id[0] = 2;
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kT0Event), kSrcGateway, 7,
+               &t0_signal, sizeof(t0_signal));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kT0Event), kSrcGateway, 8,
+               &t0_exposure, sizeof(t0_exposure));
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kT0Event), kSrcGateway, 9,
+               &t0_late_signal, sizeof(t0_late_signal));
+    // An exact replay is deduplicated but does not remove either event kind.
+    push_frame(fanout_pub, static_cast<uint16_t>(MsgType::kT0Event), kSrcGateway, 10,
+               &t0_exposure, sizeof(t0_exposure));
+    assert(app.step(get_ns_monotonic()) == 0);
+    const auto* latest_t0 = replica.t0_event(500);
+    assert(latest_t0 != nullptr);
+    assert(latest_t0->evt == 3);
+    assert(latest_t0->deviation_qty == 25);
+    const auto t0_events = replica.t0_events();
+    assert(t0_events.size() == 3);
+    const auto t0_snapshot = app.reports_snapshot();
+    assert(t0_snapshot.t0_events.size() == 3);
+
     // --- ② RESYNC_BEGIN 先清空,再等待记录;END 收尾 ---
     lumin::wire::ResyncMark begin{};
     begin.boot_id = 0xAAAA;

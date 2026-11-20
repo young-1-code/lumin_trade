@@ -278,7 +278,10 @@ export class Ledger {
   private readonly latestControlAckIds = new Map<string, bigint>();
   private readonly latestParentEventNs = new Map<string, bigint>();
   private readonly pendingT0Controls = new Map<string, T0Action | 'create'>();
-  private readonly processedT0Events = new Map<string, string>();
+  /** Unique T0 event identities already projected. Replay streams may resend old events. */
+  private readonly processedT0Events = new Set<string>();
+  /** Timestamp watermarks are tracked per instance and event kind. A signal and
+   * exposure event may legitimately share a timestamp or arrive out of order. */
   private readonly latestT0EventNs = new Map<string, bigint>();
   private readonly processedT0States = new Map<string, string>();
   private readonly latestT0StateNs = new Map<string, bigint>();
@@ -852,15 +855,19 @@ export class Ledger {
   private ingestGatewayT0Event(event: GatewayT0Event): T0Instance | null {
     const instance = this.findT0ByGatewayId(event.parentId);
     if (!instance) return null;
-    const eventKey = `${event.event}:${event.signalId ?? ''}:${event.deviationQty}:${event.carryQty}:${event.confidencePpm}:${event.armedMask}:${event.tsNs ?? ''}`;
-    if (this.processedT0Events.get(instance.instanceId) === eventKey) return { ...instance };
-    this.processedT0Events.set(instance.instanceId, eventKey);
+    // Include every wire field that contributes to the projection. Keeping a
+    // set (rather than only the last key) makes replay/reconnect idempotent even
+    // when an older event is delivered after a newer signal or exposure event.
+    const eventKey = `${instance.instanceId}:${event.event}:${event.symbol ?? ''}:${event.direction ?? 0}:${event.signalId ?? ''}:${event.deviationQty}:${event.carryQty}:${event.confidencePpm}:${event.armedMask}:${event.tsNs ?? ''}`;
+    if (this.processedT0Events.has(eventKey)) return { ...instance };
+    this.processedT0Events.add(eventKey);
     if (event.tsNs) {
       try {
         const ts = BigInt(event.tsNs);
-        const previous = this.latestT0EventNs.get(instance.instanceId);
+        const watermarkKey = `${instance.instanceId}:${event.event}`;
+        const previous = this.latestT0EventNs.get(watermarkKey);
         if (previous !== undefined && ts < previous) return { ...instance };
-        this.latestT0EventNs.set(instance.instanceId, ts);
+        this.latestT0EventNs.set(watermarkKey, ts);
       } catch {
         // Keep compatibility with older producers that omit/garble timestamps.
       }

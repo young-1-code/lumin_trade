@@ -111,6 +111,7 @@ class QueryGwApp {
                             frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kCtrlAck) ||
                             frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kParentState) ||
                             frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kProgressSnapshot) ||
+                            frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kT0Event) ||
                             frame.hdr.msg_type == static_cast<uint16_t>(comm::MsgType::kResvEvent))) {
                     ++report_version_;
                     notify_report = true;

@@ -438,12 +438,24 @@ describe('trade-manager gRPC write adapter', () => {
     const events: Array<{ topic: string; type: string }> = [];
     const ledger = new Ledger((event) => events.push({ topic: event.topic, type: event.type }));
     ledger.markT0ControlPending('T0-3001', 'start');
+    const initialSignalCount = ledger.getInstance('T0-3001').instance.signalCount;
     const signal: GatewayT0Event = {
-      eventKind: 't0_event', parentId: '3001', event: 3, deviationQty: 25, carryQty: 5,
-      confidencePpm: 800000, armedMask: 3, tsNs: '1730000000000000000',
+      eventKind: 't0_event', parentId: '3001', event: 2, signalId: 'sig-1',
+      deviationQty: 0, carryQty: 0, confidencePpm: 800000, armedMask: 3,
+      tsNs: '1730000000000000000',
     };
+    const exposure: GatewayT0Event = {
+      eventKind: 't0_event', parentId: '3001', event: 3, deviationQty: 25, carryQty: 5,
+      confidencePpm: 0, armedMask: 0, tsNs: '1730000000000000001',
+    };
+    // Signal and exposure are distinct event kinds. A replay can deliver them
+    // back-to-back (or deliver the signal again after the exposure); neither
+    // event should overwrite the other's watermark or count twice.
+    ledger.ingestGatewayReport(signal);
+    ledger.ingestGatewayReport(exposure);
     ledger.ingestGatewayReport(signal);
     expect(ledger.getInstance('T0-3001').instance.netExposure).toBe(25);
+    expect(ledger.getInstance('T0-3001').instance.signalCount).toBe(initialSignalCount + 1);
     const reservation: GatewayReservationEvent = {
       eventKind: 'reservation', parentId: '3001', kind: 1, event: 1,
       delta: 100, balance: 100, requestId: '9', tsNs: '1730000000000000001',

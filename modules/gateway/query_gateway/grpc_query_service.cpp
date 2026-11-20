@@ -4,6 +4,7 @@
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace lumin::gw {
@@ -17,6 +18,14 @@ bool has_service_token(const grpc::ServerContext* context, const std::string& ex
     const auto metadata = context->client_metadata();
     const auto it = metadata.find("x-lumin-service-token");
     return it != metadata.end() && std::string(it->second.data(), it->second.size()) == expected;
+}
+
+std::string t0_event_key(const wire::T0EventMsg& event)
+{
+    // The wire record is a frozen POD and is zero-initialized by producers;
+    // retaining all bytes distinguishes signal/exposure updates with the same
+    // instance id while remaining stable across ReportStream polling passes.
+    return std::string(reinterpret_cast<const char*>(&event), sizeof(event));
 }
 
 std::string hex_signal_id(const uint8_t* value, size_t size)
@@ -59,7 +68,7 @@ grpc::Status QueryGatewayReportService::Subscribe(
     std::unordered_map<uint64_t, wire::ParentStateMsg> sent_states;
     std::unordered_map<uint64_t, wire::ProgressSnapshotMsg> sent_progress;
     std::unordered_map<uint64_t, wire::CtrlAck> sent_ctrl_acks;
-    std::unordered_map<uint64_t, wire::T0EventMsg> sent_t0_events;
+    std::unordered_set<std::string> sent_t0_events;
     std::unordered_map<uint64_t, wire::ResvEvent> sent_reservations;
     while (!context->IsCancelled()) {
         const QueryGwApp::ReportSnapshot snapshot = app_.reports_snapshot(account_id);
@@ -91,10 +100,9 @@ grpc::Status QueryGatewayReportService::Subscribe(
             sent_ctrl_acks[ack.ctrl_id] = ack;
         }
         for (const auto& event : snapshot.t0_events) {
-            const auto found = sent_t0_events.find(event.instance_id);
-            if (found != sent_t0_events.end() && std::memcmp(&found->second, &event, sizeof(event)) == 0) continue;
+            const auto key = t0_event_key(event);
+            if (!sent_t0_events.insert(key).second) continue;
             if (!writer->Write(to_t0_event(event))) return grpc::Status::OK;
-            sent_t0_events[event.instance_id] = event;
         }
         for (const auto& event : snapshot.reservation_events) {
             const uint64_t key = event.parent_id ^ (static_cast<uint64_t>(event.kind) << 56);
