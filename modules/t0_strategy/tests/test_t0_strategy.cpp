@@ -311,6 +311,13 @@ int main() {
     auto* pending_instance = persistent_process.runtime().find(config().t0_instance_id);
     assert(pending_instance != nullptr);
     assert(pending_instance->lifecycle() == lumin::t0::LifecycleState::Loaded);
+    T0Process pending_recovery;
+    std::string pending_recovery_error;
+    assert(pending_recovery.configure_wal(process_wal, true, &pending_recovery_error));
+    auto* pending_recovered_instance = pending_recovery.runtime().find(config().t0_instance_id);
+    assert(pending_recovery_error.empty());
+    assert(pending_recovered_instance != nullptr);
+    assert(pending_recovered_instance->lifecycle() == lumin::t0::LifecycleState::Loaded);
     Event reservation_event;
     reservation_event.t0_instance_id = config().t0_instance_id;
     reservation_event.type = lumin::t0::EventType::ReservationEvent;
