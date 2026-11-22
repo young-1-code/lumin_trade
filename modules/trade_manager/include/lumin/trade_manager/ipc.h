@@ -75,16 +75,16 @@ private:
     bool resubscribe_engine();
     bool resubscribe_t0();
     bool resubscribe_gateway();
-    bool save_checkpoint(const char* stream_name,
-                         const gw::Frame& frame,
-                         const gw::FrameSubscriber<Subscriber>& subscriber,
-                         TradeProjector& projector);
+    bool save_checkpoint(const StreamCheckpoint& checkpoint, TradeProjector& projector);
     bool consume_engine_frame(const gw::Frame& frame, TradeProjector& projector);
     bool consume_gateway_frame(const gw::Frame& frame, TradeProjector& projector);
 
     struct PendingFrame {
         int stream = -1;
         gw::Frame frame{};
+        // Capture the cursor when the frame is popped. A producer restart or
+        // delayed repository retry must not attach a newer boot to this frame.
+        StreamCheckpoint checkpoint{};
     };
 
     gw::FrameSubscriber<Subscriber> engine_subscriber_;

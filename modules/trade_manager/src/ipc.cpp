@@ -9,6 +9,22 @@
 #include "comm/wire/engine_gateway_msgs.h"
 
 namespace lumin::trade_manager {
+namespace {
+
+StreamCheckpoint frame_checkpoint(const char* stream_name, const gw::Frame& frame,
+                                  const gw::FrameSubscriber<Subscriber>& subscriber)
+{
+    StreamCheckpoint checkpoint{};
+    checkpoint.stream_name = stream_name;
+    checkpoint.source_id = frame.hdr.src_id;
+    checkpoint.boot_id = subscriber.boot_id();
+    checkpoint.last_seq = frame.hdr.seq;
+    checkpoint.holes = subscriber.holes();
+    checkpoint.updated_ts_ns = frame.hdr.ts_ns;
+    return checkpoint;
+}
+
+}  // namespace
 
 IpcTransport::IpcTransport() = default;
 
@@ -118,14 +134,15 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
     const uint64_t now_mono_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                                              std::chrono::steady_clock::now().time_since_epoch())
                                                              .count());
-    if (!recover_if_needed(now_mono_ns)) return 0;
     size_t consumed = 0;
     while (consumed < max_frames) {
         gw::Frame frame{};
+        StreamCheckpoint checkpoint{};
         int selected = -1;
         if (pending_frame_.has_value()) {
             selected = pending_frame_->stream;
             frame = pending_frame_->frame;
+            checkpoint = pending_frame_->checkpoint;
         } else {
             const uint8_t start = next_stream_ % 3;
             for (uint8_t offset = 0; offset < 3; ++offset) {
@@ -142,36 +159,41 @@ size_t IpcEventConsumer::poll(TradeProjector& projector, size_t max_frames)
                 if (result != channel_status::kWouldBlock) return consumed;
             }
         }
-        if (selected < 0) break;
+        if (selected < 0) {
+            // Repository I/O may take longer than the silence threshold even
+            // while a healthy producer queues frames. Drain those frames
+            // before reconnecting: a new subscription starts at the current
+            // stream position and cannot recover the discarded backlog.
+            (void)recover_if_needed(now_mono_ns);
+            return consumed;
+        }
+        if (!pending_frame_.has_value()) {
+            if (selected == 0) checkpoint = frame_checkpoint("lumin.eng.evt", frame, engine_subscriber_);
+            else if (selected == 1) checkpoint = frame_checkpoint("lumin.t0.evt", frame, t0_subscriber_);
+            else checkpoint = frame_checkpoint("lumin.gw.reports", frame, gateway_subscriber_);
+        }
 
         bool accepted = false;
         bool checkpointed = false;
         if (selected == 0) {
             accepted = consume_engine_frame(frame, projector);
-            checkpointed = accepted && save_checkpoint("lumin.eng.evt", frame, engine_subscriber_, projector);
+            checkpointed = accepted && save_checkpoint(checkpoint, projector);
         } else if (selected == 1) {
             accepted = consume_engine_frame(frame, projector);
-            checkpointed = accepted && save_checkpoint("lumin.t0.evt", frame, t0_subscriber_, projector);
+            checkpointed = accepted && save_checkpoint(checkpoint, projector);
         } else {
             accepted = consume_gateway_frame(frame, projector);
-            checkpointed = accepted && save_checkpoint("lumin.gw.reports", frame, gateway_subscriber_, projector);
+            checkpointed = accepted && save_checkpoint(checkpoint, projector);
         }
         if (!accepted || !checkpointed) {
             // pop_frame has no rollback operation. Keep the exact decoded
             // frame and stop here; the next poll retries the projection and
             // checkpoint before consuming another event.
-            pending_frame_ = PendingFrame{selected, frame};
+            pending_frame_ = PendingFrame{selected, frame, checkpoint};
             stale_ = true;
             return consumed;
         }
         pending_frame_.reset();
-        if (selected == 0) {
-            if (engine_subscriber_.take_boot_changed() && !resubscribe_engine()) return consumed;
-        } else if (selected == 1) {
-            if (t0_subscriber_.take_boot_changed() && !resubscribe_t0()) return consumed;
-        } else if (gateway_subscriber_.take_boot_changed() && !resubscribe_gateway()) {
-            return consumed;
-        }
         next_stream_ = static_cast<uint8_t>((selected + 1) % 3);
         ++consumed;
     }
@@ -221,21 +243,10 @@ bool IpcEventConsumer::resubscribe_gateway()
     return gateway_subscriber_.resubscribe(gateway_topic_, config_.timing) == 0;
 }
 
-bool IpcEventConsumer::save_checkpoint(const char* stream_name,
-                                        const gw::Frame& frame,
-                                        const gw::FrameSubscriber<Subscriber>& subscriber,
-                                        TradeProjector& projector)
+bool IpcEventConsumer::save_checkpoint(const StreamCheckpoint& checkpoint, TradeProjector& projector)
 {
-    if (stream_name == nullptr) return false;
     const auto repository = projector.repository();
     if (repository == nullptr) return false;
-    StreamCheckpoint checkpoint{};
-    checkpoint.stream_name = stream_name;
-    checkpoint.source_id = frame.hdr.src_id;
-    checkpoint.boot_id = subscriber.boot_id();
-    checkpoint.last_seq = frame.hdr.seq;
-    checkpoint.holes = subscriber.holes();
-    checkpoint.updated_ts_ns = frame.hdr.ts_ns;
     const int result = repository->save_checkpoint(checkpoint);
     if (result != 0) stale_ = true;
     return result == 0;

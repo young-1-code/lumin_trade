@@ -2,9 +2,15 @@
 #include "lumin/trade_manager/jobs.h"
 
 #include <cassert>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <memory>
 #include <limits>
+#include <optional>
+#include <thread>
+#include <unistd.h>
 
 namespace {
 
@@ -200,6 +206,103 @@ void test_wire_frame_roundtrip()
     std::memcpy(&decoded, frame.body, sizeof(decoded));
     assert(decoded.order_id == command.order_id);
     assert(decoded.idempotency_hash == command.idempotency_hash);
+}
+
+void test_shared_ipc_retries_before_resubscribing()
+{
+    struct SharedDirectory {
+        std::optional<std::string> previous;
+        std::string path;
+        SharedDirectory()
+        {
+            if (const char* value = std::getenv("LUMIN_SHARED_MEMORY_PREFIX")) previous = value;
+            path = (std::filesystem::temp_directory_path() /
+                    ("lumin-manager-ipc-" + std::to_string(::getpid()) + "-" + std::to_string(get_ns_monotonic()))).string();
+            assert(::setenv("LUMIN_SHARED_MEMORY_PREFIX", path.c_str(), 1) == 0);
+        }
+        ~SharedDirectory()
+        {
+            if (previous) (void)::setenv("LUMIN_SHARED_MEMORY_PREFIX", previous->c_str(), 1);
+            else (void)::unsetenv("LUMIN_SHARED_MEMORY_PREFIX");
+            std::filesystem::remove_all(path);
+        }
+    } directory;
+
+    using Publisher = lumin::gw::FramePublisher<Pulisher, Subscriber>;
+    Publisher engine;
+    Publisher gateway;
+    lumin::trade_manager::IpcConfig config;
+    config.topic_suffix = "-retry";
+    config.timing.silence_ms = 10;
+    config.timing.retry_ms = 1;
+    engine.set_src_id(lumin::comm::kSrcEngine);
+    gateway.set_src_id(lumin::comm::kSrcGateway);
+    assert(engine.create_or_recover(lumin::gw::kCapEngEvt,
+                                   std::string(lumin::gw::kTopicEngEvt) + config.topic_suffix,
+                                   MemoryType::Shared, config.timing) == 0);
+    assert(gateway.create_or_recover(lumin::gw::kCapGwReports,
+                                    std::string(lumin::gw::kTopicGwReports) + config.topic_suffix,
+                                    MemoryType::Shared, config.timing) == 0);
+    lumin::trade_manager::IpcEventConsumer consumer;
+    assert(consumer.try_init(config) == 0);
+    auto repository = std::make_shared<MemoryTradeRepository>();
+    TradeProjector healthy(repository);
+    TradeProjector unavailable(nullptr);
+    auto wait_poll = [&](TradeProjector& projector, size_t wanted) {
+        size_t count = 0;
+        for (size_t attempt = 0; attempt < 200 && count < wanted; ++attempt) {
+            count += consumer.poll(projector, wanted - count);
+            if (count < wanted) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return count;
+    };
+
+    // Heartbeats need no projection, so this failure exercises checkpoint
+    // persistence after pop. Retrying must retain the original boot/sequence.
+    assert(engine.send_heartbeat_if_due(get_ns_monotonic()) == 0);
+    assert(gateway.send_heartbeat_if_due(get_ns_monotonic()) == 0);
+    for (size_t attempt = 0; attempt < 200 && !consumer.stale(); ++attempt) {
+        assert(consumer.poll(unavailable, 1) == 0);
+        if (!consumer.stale()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    assert(consumer.stale());
+    assert(wait_poll(healthy, 2) == 2);
+    lumin::trade_manager::StreamCheckpoint checkpoint{};
+    assert(repository->load_checkpoint("lumin.eng.evt", lumin::comm::kSrcEngine, checkpoint) == 0);
+    assert(checkpoint.boot_id == engine.boot_id());
+    assert(checkpoint.last_seq == 1);
+
+    lumin::wire::ChildOrderMsg first{};
+    first.client_order_id = 91001;
+    first.acct_id = 7;
+    first.qty = 10;
+    first.price = 1'000'000;
+    auto second = first;
+    second.client_order_id = 91002;
+    assert(engine.push(static_cast<uint16_t>(lumin::comm::MsgType::kChildOrder),
+                       lumin::comm::kSrcEngine, &first, sizeof(first)) == 0);
+    assert(engine.push(static_cast<uint16_t>(lumin::comm::MsgType::kChildOrder),
+                       lumin::comm::kSrcEngine, &second, sizeof(second)) == 0);
+    for (size_t attempt = 0; attempt < 200 && !consumer.stale(); ++attempt) {
+        assert(consumer.poll(unavailable, 1) == 0);
+        if (!consumer.stale()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    assert(consumer.stale());
+    // Slow repository work outlasts silence_ms while the second report is
+    // queued. Both the pending frame and its backlog must survive; reconnecting
+    // before draining would move the subscriber past that second frame.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const uint64_t reconnects = consumer.resubscribe_count();
+    assert(wait_poll(healthy, 1) == 1);
+    assert(wait_poll(healthy, 1) == 1);
+    assert(consumer.resubscribe_count() == reconnects);
+    lumin::trade_manager::TradeOrder order{};
+    assert(repository->get_order(first.client_order_id, order));
+    assert(repository->get_order(second.client_order_id, order));
+    std::vector<lumin::trade_manager::TradeOrder> orders;
+    assert(repository->list_orders(7, 0, 10, orders) == 0 && orders.size() == 2);
+    assert(repository->load_checkpoint("lumin.eng.evt", lumin::comm::kSrcEngine, checkpoint) == 0);
+    assert(checkpoint.last_seq == 3 && checkpoint.boot_id == engine.boot_id());
 }
 
 void test_entity_action_reuses_parent()
@@ -448,6 +551,7 @@ int main()
     test_dispatch_lease_recovery();
     test_projection_idempotency_and_versions();
     test_wire_frame_roundtrip();
+    test_shared_ipc_retries_before_resubscribing();
     test_entity_action_reuses_parent();
     test_parent_id_does_not_desynchronize_order_ids();
     test_history_queries();
