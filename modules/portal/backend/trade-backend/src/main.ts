@@ -14,6 +14,7 @@ import { loadTradeBackendConfig } from './config.js';
 import { createTradeMysqlRepository, loadMysqlConfig } from './storage/tradeMysqlRepository.js';
 import type { AuthUser } from './auth/authService.js';
 import { CODES } from './domain/seed.js';
+import type { GrpcTlsOptions } from './gateway/grpcTransport.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
@@ -31,8 +32,10 @@ export interface AppOptions {
   /** Preferred northbound trade-manager command endpoint. */
   tradeManagerAddress?: string;
   tradeManagerToken?: string;
+  tradeManagerTls?: GrpcTlsOptions;
   gatewayReportsAddress?: string;
   gatewayReportsToken?: string;
+  gatewayReportsTls?: GrpcTlsOptions;
   tradeHistory?: TradeHistorySource;
   hydrateTradeHistory?: boolean;
   /** `mysql`/`database` loads admin accounts and users from config/env.toml. */
@@ -102,16 +105,16 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   const auth = options.auth ?? new AuthService(storedUsers);
   const idempotency = new IdempotencyStore();
   const tradeManager = options.tradeManager ?? (
-    options.tradeManagerAddress ? new TradeManagerGrpcClient(options.tradeManagerAddress, options.tradeManagerToken) : undefined
+    options.tradeManagerAddress ? new TradeManagerGrpcClient(options.tradeManagerAddress, options.tradeManagerToken, options.tradeManagerTls) : undefined
   );
   const gatewayReports = options.gatewayReports ?? (
     options.gatewayReportsAddress
-      ? new TradeGatewayReportStream(options.gatewayReportsAddress, 500, options.gatewayReportsToken)
+      ? new TradeGatewayReportStream(options.gatewayReportsAddress, 500, options.gatewayReportsToken, options.gatewayReportsTls)
       : undefined
   );
   const tradeHistory = options.tradeHistory ?? (
     options.tradeManagerAddress
-      ? new TradeHistoryGrpcClient(options.tradeManagerAddress, options.tradeManagerToken)
+      ? new TradeHistoryGrpcClient(options.tradeManagerAddress, options.tradeManagerToken, options.tradeManagerTls)
       : undefined
   );
   const shouldHydrateTradeHistory = options.hydrateTradeHistory ?? Boolean(useDatabase && tradeHistory);
@@ -167,8 +170,18 @@ async function main(): Promise<void> {
     marketReplayIntervalMs: config.market_replay_interval_ms,
     tradeManagerAddress: config.trade_manager_grpc_addr || undefined,
     tradeManagerToken: config.trade_manager_grpc_token || undefined,
+    tradeManagerTls: {
+      caFile: config.trade_manager_grpc_tls_ca_file || undefined,
+      certFile: config.trade_manager_grpc_tls_cert_file || undefined,
+      keyFile: config.trade_manager_grpc_tls_key_file || undefined,
+    },
     gatewayReportsAddress: config.query_gateway_grpc_addr || undefined,
     gatewayReportsToken: config.query_gateway_grpc_token || undefined,
+    gatewayReportsTls: {
+      caFile: config.query_gateway_grpc_tls_ca_file || undefined,
+      certFile: config.query_gateway_grpc_tls_cert_file || undefined,
+      keyFile: config.query_gateway_grpc_tls_key_file || undefined,
+    },
     storageMode: config.storage_mode as 'memory' | 'mysql' | 'database',
     requireRealData: config.require_real_data,
     envFile: config.env_file,

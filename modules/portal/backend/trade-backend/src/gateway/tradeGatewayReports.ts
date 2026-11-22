@@ -1,4 +1,5 @@
 import http2 from 'node:http2';
+import { GrpcTransport, type GrpcTlsOptions } from './grpcTransport.js';
 import type {
   GatewayParentProgress,
   GatewayParentState,
@@ -227,9 +228,9 @@ class GrpcFrameDecoder {
   }
 }
 
-/** Dependency-free plaintext gRPC server-streaming client for query_gateway. */
+/** Dependency-free gRPC server-streaming client for query_gateway. */
 export class TradeGatewayReportStream implements GatewayReportSource {
-  private readonly origin: string;
+  private readonly transport: GrpcTransport;
   private readonly serviceToken: string;
   private stopped = true;
   private reconnectTimer: NodeJS.Timeout | undefined;
@@ -237,17 +238,19 @@ export class TradeGatewayReportStream implements GatewayReportSource {
   private request: http2.ClientHttp2Stream | undefined;
   private onReport: ((report: GatewayReportEvent) => void) | undefined;
 
-  constructor(address: string, private readonly reconnectMs = 500, serviceToken = '') {
-    const normalized = address.includes('://') ? address : `http://${address}`;
-    const url = new URL(normalized);
-    if (url.protocol !== 'http:') throw new Error('QUERY_GATEWAY_GRPC_ADDR must use plaintext http:// for MVP');
-    this.origin = url.origin;
+  private reconnectAttempts = 0;
+  private lastFailure: string | undefined;
+
+  constructor(address: string, private readonly reconnectMs = 500, serviceToken = '', tls: GrpcTlsOptions = {},
+    private readonly onError: (message: string) => void = (message) => console.error(message)) {
+    this.transport = new GrpcTransport(address, tls);
     this.serviceToken = serviceToken.trim();
   }
 
   start(onReport: (report: GatewayReportEvent) => void): void {
     this.onReport = onReport;
     this.stopped = false;
+    this.reconnectAttempts = 0;
     this.connect();
   }
 
@@ -263,16 +266,17 @@ export class TradeGatewayReportStream implements GatewayReportSource {
 
   private scheduleReconnect(): void {
     if (this.stopped || this.reconnectTimer) return;
+    const delay = Math.min(30_000, Math.max(1, this.reconnectMs) * 2 ** Math.min(this.reconnectAttempts++, 10));
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined;
       this.connect();
-    }, this.reconnectMs);
+    }, delay);
     this.reconnectTimer.unref();
   }
 
   private connect(): void {
     if (this.stopped || this.session) return;
-    const session = http2.connect(this.origin);
+    const session = this.transport.connect();
     this.session = session;
     const request = session.request({
       ':method': 'POST',
@@ -284,35 +288,54 @@ export class TradeGatewayReportStream implements GatewayReportSource {
     });
     this.request = request;
     const decoder = new GrpcFrameDecoder();
-    const closeAndRetry = () => {
+    let completed = false;
+    let grpcStatus: string | undefined;
+    let grpcMessage = '';
+    const recordStatus = (headers: http2.IncomingHttpHeaders) => {
+      if (headers['grpc-status'] !== undefined) grpcStatus = String(headers['grpc-status']);
+      if (headers['grpc-message'] !== undefined) {
+        const value = String(headers['grpc-message']);
+        try { grpcMessage = decodeURIComponent(value); } catch { grpcMessage = value; }
+      }
+    };
+    const closeAndRetry = (reason = 'query_gateway report stream closed') => {
+      if (completed) return;
+      completed = true;
+      if (!this.stopped && reason !== this.lastFailure) {
+        this.lastFailure = reason;
+        this.onError(reason);
+      }
       if (this.request === request) this.request = undefined;
       if (this.session === session) this.session = undefined;
       request.close();
       session.close();
       this.scheduleReconnect();
     };
-    session.on('error', closeAndRetry);
-    session.on('close', () => {
-      if (this.session === session) {
-        this.session = undefined;
-        this.scheduleReconnect();
-      }
-    });
+    session.on('error', (error) => closeAndRetry(`query_gateway gRPC connection failed: ${error.message}`));
+    session.on('close', () => closeAndRetry());
     request.on('response', (headers) => {
-      if (Number(headers[':status'] ?? 0) !== 200) closeAndRetry();
+      recordStatus(headers);
+      if (Number(headers[':status'] ?? 0) !== 200) closeAndRetry(`query_gateway HTTP status ${String(headers[':status'])}`);
     });
+    request.on('trailers', recordStatus);
     request.on('data', (chunk: Buffer) => {
       try {
         decoder.push(Buffer.from(chunk), (message) => {
           const report = decodeGatewayReport(message);
+          this.reconnectAttempts = 0;
+          this.lastFailure = undefined;
           this.onReport?.(report);
         });
-      } catch {
-        closeAndRetry();
+      } catch (error) {
+        closeAndRetry(`query_gateway report decoding failed: ${String(error)}`);
       }
     });
-    request.on('error', closeAndRetry);
-    request.on('end', closeAndRetry);
+    request.on('error', (error) => closeAndRetry(`query_gateway gRPC stream failed: ${error.message}`));
+    request.on('end', () => closeAndRetry(
+      grpcStatus !== undefined && grpcStatus !== '0'
+        ? `query_gateway gRPC status ${grpcStatus}: ${grpcMessage || 'request rejected'}`
+        : 'query_gateway report stream ended',
+    ));
     const requestBody = Buffer.concat([fieldTag(1, 0), varint(0n)]);
     request.end(frame(requestBody));
   }

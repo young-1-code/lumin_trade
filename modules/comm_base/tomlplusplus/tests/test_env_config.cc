@@ -3,6 +3,7 @@
 #include <string>
 
 #include "lumin/config/env.hpp"
+#include "lumin/config/grpc_security.hpp"
 
 int main()
 {
@@ -39,5 +40,25 @@ int main()
         output << "redis_url = \"not-a-redis-url\"\n";
     }
     assert(!lumin::config::load_env(path).has_value());
+
+    toml::table grpc_document;
+    grpc_document.insert("grpc_tls_cert_file", path);
+    grpc_document.insert("grpc_tls_key_file", path);
+    grpc_document.insert("grpc_tls_client_ca_file", path);
+    grpc_document.insert("grpc_tls_require_client_cert", true);
+    {
+        std::ofstream output(path);
+        output << "-----BEGIN CERTIFICATE-----\ncertificate\n-----END CERTIFICATE-----\n"
+               << "-----BEGIN PRIVATE KEY-----\nkey\n-----END PRIVATE KEY-----\n";
+    }
+    std::string grpc_error;
+    lumin::config::GrpcServerSecurity grpc_security;
+    assert(lumin::config::load_grpc_server_security(grpc_document, "127.0.0.1:55052", "token",
+                                                    grpc_security, grpc_error));
+    assert(grpc_security.tls_enabled());
+    assert(grpc_security.require_client_certificate);
+    toml::table remote_plaintext;
+    assert(!lumin::config::load_grpc_server_security(remote_plaintext, "0.0.0.0:55052", "token",
+                                                     grpc_security, grpc_error));
     return 0;
 }

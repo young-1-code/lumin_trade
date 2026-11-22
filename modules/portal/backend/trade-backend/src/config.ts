@@ -13,8 +13,14 @@ export interface TradeBackendConfig {
   market_replay_interval_ms: number;
   trade_manager_grpc_addr: string;
   trade_manager_grpc_token: string;
+  trade_manager_grpc_tls_ca_file: string;
+  trade_manager_grpc_tls_cert_file: string;
+  trade_manager_grpc_tls_key_file: string;
   query_gateway_grpc_addr: string;
   query_gateway_grpc_token: string;
+  query_gateway_grpc_tls_ca_file: string;
+  query_gateway_grpc_tls_cert_file: string;
+  query_gateway_grpc_tls_key_file: string;
 }
 
 function parseValue(raw: string): string | number | boolean {
@@ -34,6 +40,10 @@ export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*$/);
     if (match) values[match[1]] = parseValue(match[2]);
   }
+  const tlsPath = (key: string): string => {
+    const value = String(values[key] ?? '');
+    return value && !path.isAbsolute(value) ? path.resolve(repositoryRoot, value) : value;
+  };
   return {
     host: String(values.host ?? '0.0.0.0'),
     port: Number(values.port ?? 19990),
@@ -45,7 +55,13 @@ export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     market_replay_interval_ms: Number(values.market_replay_interval_ms ?? 3000),
     trade_manager_grpc_addr: String(values.trade_manager_grpc_addr ?? ''),
     trade_manager_grpc_token: String(process.env.TRADE_MANAGER_GRPC_TOKEN ?? values.trade_manager_grpc_token ?? ''),
+    trade_manager_grpc_tls_ca_file: tlsPath('trade_manager_grpc_tls_ca_file'),
+    trade_manager_grpc_tls_cert_file: tlsPath('trade_manager_grpc_tls_cert_file'),
+    trade_manager_grpc_tls_key_file: tlsPath('trade_manager_grpc_tls_key_file'),
     query_gateway_grpc_addr: String(values.query_gateway_grpc_addr ?? ''),
     query_gateway_grpc_token: String(process.env.QUERY_GATEWAY_GRPC_TOKEN ?? values.query_gateway_grpc_token ?? ''),
+    query_gateway_grpc_tls_ca_file: tlsPath('query_gateway_grpc_tls_ca_file'),
+    query_gateway_grpc_tls_cert_file: tlsPath('query_gateway_grpc_tls_cert_file'),
+    query_gateway_grpc_tls_key_file: tlsPath('query_gateway_grpc_tls_key_file'),
   };
 }

@@ -1,4 +1,5 @@
-import http2 from 'node:http2';
+import type http2 from 'node:http2';
+import { GrpcTransport, type GrpcTlsOptions } from './grpcTransport.js';
 import type { Fill, Order, ParentOrder, Side } from '../domain/types.js';
 
 type Decoded = Map<number, bigint | string>;
@@ -117,14 +118,11 @@ export interface TradeHistorySource {
 
 /** Streaming TradeHistoryService client used to rebuild the BFF projection after restart. */
 export class TradeHistoryGrpcClient implements TradeHistorySource {
-  private readonly origin: string;
+  private readonly transport: GrpcTransport;
   private readonly token: string;
 
-  constructor(address: string, token = '') {
-    const normalized = address.includes('://') ? address : `http://${address}`;
-    const url = new URL(normalized);
-    if (url.protocol !== 'http:') throw new Error('TRADE_MANAGER_GRPC_ADDR must use plaintext http:// for MVP');
-    this.origin = url.origin;
+  constructor(address: string, token = '', tls: GrpcTlsOptions = {}) {
+    this.transport = new GrpcTransport(address, tls);
     this.token = token.trim();
   }
 
@@ -226,7 +224,7 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
 
   private stream(path: string, message: Buffer): Promise<Decoded[]> {
     return new Promise((resolve, reject) => {
-      const session = http2.connect(this.origin);
+      const session = this.transport.connect();
       const rows: Decoded[] = [];
       let pending = Buffer.alloc(0);
       let grpcStatus = '0';
@@ -240,13 +238,20 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
         te: 'trailers', 'grpc-encoding': 'identity',
         ...(this.token ? { 'x-lumin-service-token': this.token } : {}),
       });
+      const recordStatus = (headers: http2.IncomingHttpHeaders) => {
+        if (headers['grpc-status'] !== undefined) grpcStatus = String(headers['grpc-status']);
+        if (headers['grpc-message'] !== undefined) {
+          const value = String(headers['grpc-message']);
+          try { grpcMessage = decodeURIComponent(value); } catch { grpcMessage = value; }
+        }
+      };
       const fail = (error: unknown) => { clearTimeout(timer); session.close(); reject(error); };
       request.on('response', (headers) => {
+        recordStatus(headers);
         if (Number(headers[':status'] ?? 0) !== 200) fail(new Error(`history HTTP status ${String(headers[':status'])}`));
       });
       request.on('trailers', (headers) => {
-        grpcStatus = String(headers['grpc-status'] ?? '0');
-        grpcMessage = String(headers['grpc-message'] ?? '');
+        recordStatus(headers);
       });
       request.on('data', (chunk: Buffer) => {
         pending = Buffer.concat([pending, Buffer.from(chunk)]);
@@ -258,6 +263,7 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
           pending = pending.subarray(length + 5);
         }
       });
+      session.on('error', fail);
       request.on('error', fail);
       request.on('end', () => {
         clearTimeout(timer); session.close();

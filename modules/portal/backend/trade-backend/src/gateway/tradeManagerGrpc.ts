@@ -1,4 +1,5 @@
-import http2 from 'node:http2';
+import type http2 from 'node:http2';
+import { GrpcTransport, type GrpcTlsOptions } from './grpcTransport.js';
 import {
   ApiError,
   type CreateT0Request,
@@ -183,25 +184,22 @@ function tradingDay(value: string): bigint {
 }
 
 /**
- * Dependency-free plaintext gRPC unary client for the MVP write path.
+ * Dependency-free gRPC unary client for the MVP write path.
  * It uses Node's built-in HTTP/2 and the checked-in trading.proto wire numbers,
  * so the BFF does not need a generated JS runtime just to place an order.
  */
 class GrpcClientBase {
-  protected readonly origin: string;
+  private readonly transport: GrpcTransport;
   private readonly serviceToken: string;
 
-  constructor(address: string, serviceToken = '') {
-    const normalized = address.includes('://') ? address : `http://${address}`;
-    const url = new URL(normalized);
-    if (url.protocol !== 'http:') throw new Error('TRADE_MANAGER_GRPC_ADDR must use plaintext http:// for MVP');
-    this.origin = url.origin;
+  constructor(address: string, serviceToken = '', tls: GrpcTlsOptions = {}) {
+    this.transport = new GrpcTransport(address, tls);
     this.serviceToken = serviceToken.trim();
   }
 
   protected unary(path: string, message: Buffer, metadata: Record<string, string>): Promise<Buffer> {
     return new Promise((resolve, reject) => {
-      const session = http2.connect(this.origin);
+      const session = this.transport.connect();
       const chunks: Buffer[] = [];
       let grpcStatus = '0';
       let grpcMessage = '';
@@ -218,7 +216,15 @@ class GrpcClientBase {
         ...(this.serviceToken ? { 'x-lumin-service-token': this.serviceToken } : {}),
         ...metadata,
       });
+      const recordStatus = (headers: http2.IncomingHttpHeaders) => {
+        if (headers['grpc-status'] !== undefined) grpcStatus = String(headers['grpc-status']);
+        if (headers['grpc-message'] !== undefined) {
+          const value = String(headers['grpc-message']);
+          try { grpcMessage = decodeURIComponent(value); } catch { grpcMessage = value; }
+        }
+      };
       request.on('response', (headers) => {
+        recordStatus(headers);
         if (Number(headers[':status'] ?? 0) !== 200) {
           clearTimeout(timer);
           session.close();
@@ -226,10 +232,14 @@ class GrpcClientBase {
         }
       });
       request.on('trailers', (headers) => {
-        grpcStatus = String(headers['grpc-status'] ?? '0');
-        grpcMessage = String(headers['grpc-message'] ?? '');
+        recordStatus(headers);
       });
       request.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+      session.on('error', (error) => {
+        clearTimeout(timer);
+        session.close();
+        reject(new ApiError(50200, `交易管理器 gRPC 连接失败: ${error.message}`, 502));
+      });
       request.on('error', (error) => {
         clearTimeout(timer);
         session.close();
@@ -265,8 +275,8 @@ class GrpcClientBase {
  * contract and acknowledgement fields.
  */
 export class TradeManagerGrpcClient extends GrpcClientBase implements TradeManagerClient {
-  constructor(address: string, serviceToken = '') {
-    super(address, serviceToken);
+  constructor(address: string, serviceToken = '', tls: GrpcTlsOptions = {}) {
+    super(address, serviceToken, tls);
   }
 
   private static managerState(fields: Decoded): string {

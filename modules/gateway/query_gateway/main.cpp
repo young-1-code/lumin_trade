@@ -26,6 +26,7 @@
 #include <memory>
 
 #include "gateway/query_gateway/grpc_query_service.h"
+#include "gateway/common/grpc_server_credentials.h"
 #endif
 
 // byte_channel 是只读依赖(独立仓库):-Wsign-compare 静默圈定在 include 处。
@@ -40,6 +41,7 @@
 #include "gateway/common/topics.h"
 #include "gateway/query_gateway/query_gw_app.h"
 #include "lumin/config/env.hpp"
+#include "lumin/config/grpc_security.hpp"
 
 namespace {
 
@@ -67,7 +69,7 @@ void print_help()
 }
 
 bool load_runtime_config(const std::string& path, std::string& topic_suffix, std::string& grpc_addr, std::string& grpc_token,
-                         lumin::gw::Timing& timing, std::string& error)
+                         lumin::config::GrpcServerSecurity& security, lumin::gw::Timing& timing, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
     if (!document) return false;
@@ -81,6 +83,7 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, std
     if (const char* token = std::getenv("LUMIN_QUERY_GATEWAY_GRPC_TOKEN"); token != nullptr) {
         grpc_token = token;
     }
+    if (!lumin::config::load_grpc_server_security(*document, grpc_addr, grpc_token, security, error)) return false;
     if (const auto* table = lumin::config::table_value(*document, "timing")) {
         timing.heartbeat_ms = lumin::config::integer_value(*table, "heartbeat_ms", timing.heartbeat_ms);
         timing.silence_ms = lumin::config::integer_value(*table, "silence_ms", timing.silence_ms);
@@ -102,21 +105,13 @@ void init_logging()
     flux::init(std::move(config));
 }
 
-bool grpc_address_is_loopback(const std::string& address)
-{
-    const auto separator = address.rfind(':');
-    std::string host = separator == std::string::npos ? address : address.substr(0, separator);
-    if (host.size() >= 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
-    return host == "127.0.0.1" || host == "localhost" || host == "::1";
-}
-
 int run_default(const std::string& topic_suffix, const std::string& grpc_addr, const std::string& grpc_token,
-                const lumin::gw::Timing& timing)
+                const lumin::config::GrpcServerSecurity& security, const lumin::gw::Timing& timing)
 {
-    if (!grpc_addr.empty() && !grpc_address_is_loopback(grpc_addr) && grpc_token.empty()) {
-        log_line("query-gateway", "refusing non-loopback gRPC without grpc_token");
-        return 2;
-    }
+#ifndef LUMIN_GATEWAY_HAS_GRPC_QUERY
+    (void)security;
+    (void)grpc_token;
+#endif
     lumin::gw::QueryGwConfig cfg;
     cfg.type = MemoryType::Shared;
     cfg.topic_suffix = topic_suffix;
@@ -140,7 +135,7 @@ int run_default(const std::string& topic_suffix, const std::string& grpc_addr, c
         grpc_service = std::make_unique<lumin::gw::QueryGatewayReportService>(app, grpc_token);
         grpc_query_service = std::make_unique<lumin::gw::QueryGatewayQueryService>(app, grpc_token);
         grpc::ServerBuilder builder;
-        builder.AddListeningPort(grpc_addr, grpc::InsecureServerCredentials());
+        builder.AddListeningPort(grpc_addr, lumin::gw::grpc_server_credentials(security));
         builder.RegisterService(grpc_service.get());
         builder.RegisterService(grpc_query_service.get());
         grpc_server = builder.BuildAndStart();
@@ -233,9 +228,10 @@ int main(int argc, char** argv)
     std::string topic_suffix;
     std::string grpc_addr;
     std::string grpc_token;
+    lumin::config::GrpcServerSecurity security;
     lumin::gw::Timing timing;
     std::string config_error;
-    if (!load_runtime_config(config_file, topic_suffix, grpc_addr, grpc_token, timing, config_error)) {
+    if (!load_runtime_config(config_file, topic_suffix, grpc_addr, grpc_token, security, timing, config_error)) {
         FLUX_ERROR(flux::get("query-gateway"), "invalid config {}: {}", config_file, config_error);
         flux::shutdown();
         return 2;
@@ -243,7 +239,7 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, grpc_addr, grpc_token, timing);
+    const int result = run_default(topic_suffix, grpc_addr, grpc_token, security, timing);
     flux::shutdown();
     return result;
 }

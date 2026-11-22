@@ -1,6 +1,7 @@
 #include "lumin/trade_manager/ipc.h"
 #include "lumin/trade_manager/mysql_repository.h"
 #include "lumin/config/env.hpp"
+#include "lumin/config/grpc_security.hpp"
 
 #include <cstring>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include "lumin/trade_manager/grpc_service.h"
+#include "../../gateway/common/grpc_server_credentials.h"
 #endif
 
 namespace {
@@ -106,22 +108,13 @@ int self_check()
     return 0;
 }
 
-bool grpc_address_is_loopback(const std::string& address)
-{
-    const auto separator = address.rfind(':');
-    std::string host = separator == std::string::npos ? address : address.substr(0, separator);
-    if (host.size() >= 2 && host.front() == '[' && host.back() == ']') {
-        host = host.substr(1, host.size() - 2);
-    }
-    return host == "127.0.0.1" || host == "localhost" || host == "::1";
-}
-
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
 int serve_grpc(const std::string& address,
                const lumin::trade_manager::IpcConfig& config,
                lumin::trade_manager::IpcTransport& transport,
                std::shared_ptr<TradeRepository> repository,
-               const std::string& auth_token)
+               const std::string& auth_token,
+               const lumin::config::GrpcServerSecurity& security)
 {
     TradeManagerCore manager(repository);
     lumin::trade_manager::IpcEventConsumer event_consumer;
@@ -130,7 +123,7 @@ int serve_grpc(const std::string& address,
     lumin::trade_manager::TradeManagerGrpcService service(manager, auth_token);
     lumin::trade_manager::TradeHistoryGrpcService history_service(repository, auth_token);
     grpc::ServerBuilder builder;
-    builder.AddListeningPort(address, grpc::InsecureServerCredentials());
+    builder.AddListeningPort(address, lumin::gw::grpc_server_credentials(security));
     builder.RegisterService(&service);
     builder.RegisterService(&history_service);
     std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
@@ -202,6 +195,7 @@ struct RuntimeConfig {
     lumin::trade_manager::IpcConfig ipc;
     std::string grpc_addr;
     std::string grpc_token;
+    lumin::config::GrpcServerSecurity grpc_security;
     std::string storage_mode = "memory";
     std::string env_file = "config/env.toml";
     bool require_persistent_storage = false;
@@ -222,6 +216,8 @@ bool load_config(const std::string& path, RuntimeConfig& runtime, std::string& e
     if (const char* token = std::getenv("LUMIN_TRADE_MANAGER_GRPC_TOKEN"); token != nullptr) {
         runtime.grpc_token = token;
     }
+    if (!lumin::config::load_grpc_server_security(*document, runtime.grpc_addr, runtime.grpc_token,
+                                                  runtime.grpc_security, error)) return false;
     runtime.storage_mode = lumin::config::string_value(*document, "storage_mode", "memory");
     runtime.env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
     runtime.require_persistent_storage = lumin::config::boolean_value(*document, "require_persistent_storage", false);
@@ -317,16 +313,9 @@ int main(int argc, char** argv)
         return 2;
     }
 #endif
-    if (!runtime.grpc_addr.empty() && !grpc_address_is_loopback(runtime.grpc_addr) && runtime.grpc_token.empty()) {
-        FLUX_ERROR(flux::get("trade-manager"),
-                   "gRPC address {} is not loopback; set grpc_token before exposing the service",
-                   runtime.grpc_addr);
-        flux::shutdown();
-        return 2;
-    }
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
     if (!runtime.grpc_addr.empty()) {
-        const int result = serve_grpc(runtime.grpc_addr, runtime.ipc, transport, repository, runtime.grpc_token);
+        const int result = serve_grpc(runtime.grpc_addr, runtime.ipc, transport, repository, runtime.grpc_token, runtime.grpc_security);
         flux::shutdown();
         return result;
     }
