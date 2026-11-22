@@ -74,4 +74,25 @@ private:
     std::string auth_token_;
 };
 
+class TradeAccountQueryGrpcService final : public lumin::trading::v1::TradeAccountQueryService::Service {
+public:
+    explicit TradeAccountQueryGrpcService(std::shared_ptr<TradeRepository> repository, std::string auth_token = {});
+
+    grpc::Status GetPositions(grpc::ServerContext* context,
+                              const lumin::trading::v1::TradeAccountQuery* request,
+                              grpc::ServerWriter<lumin::trading::v1::TradePositionRow>* writer) override;
+    grpc::Status GetFunds(grpc::ServerContext* context,
+                          const lumin::trading::v1::TradeAccountQuery* request,
+                          lumin::trading::v1::TradeFundsRow* response) override;
+    grpc::Status GetMarginDebt(grpc::ServerContext* context,
+                               const lumin::trading::v1::TradeAccountQuery* request,
+                               lumin::trading::v1::TradeMarginDebtRow* response) override;
+
+private:
+    bool authorized(const grpc::ServerContext* context) const;
+
+    std::shared_ptr<TradeRepository> repository_;
+    std::string auth_token_;
+};
+
 }  // namespace lumin::trade_manager

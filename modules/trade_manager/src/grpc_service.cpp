@@ -468,4 +468,93 @@ grpc::Status TradeHistoryGrpcService::GetFills(
     return grpc::Status::OK;
 }
 
+TradeAccountQueryGrpcService::TradeAccountQueryGrpcService(std::shared_ptr<TradeRepository> repository,
+                                                           std::string auth_token)
+    : repository_(std::move(repository)), auth_token_(std::move(auth_token))
+{
+}
+
+bool TradeAccountQueryGrpcService::authorized(const grpc::ServerContext* context) const
+{
+    if (auth_token_.empty()) return true;
+    if (context == nullptr) return false;
+    const auto metadata = context->client_metadata();
+    const auto it = metadata.find("x-lumin-service-token");
+    return it != metadata.end() && std::string(it->second.data(), it->second.size()) == auth_token_;
+}
+
+grpc::Status TradeAccountQueryGrpcService::GetPositions(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeAccountQuery* request,
+    grpc::ServerWriter<lumin::trading::v1::TradePositionRow>* writer)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (context == nullptr || request == nullptr || writer == nullptr || repository_ == nullptr || request->account_id() == 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid account position query");
+    }
+    std::vector<TradePositionSnapshot> positions;
+    const int result = repository_->list_positions(static_cast<uint32_t>(request->account_id()), 1000, positions);
+    if (result == kTmErrNotFound) return grpc::Status(grpc::StatusCode::NOT_FOUND, "account snapshot not found");
+    if (result != 0) return grpc::Status(grpc::StatusCode::INTERNAL, "account position query failed");
+    for (const auto& position : positions) {
+        if (context->IsCancelled()) return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
+        lumin::trading::v1::TradePositionRow row;
+        row.set_account_id(position.acct_id);
+        row.set_symbol(position.symbol);
+        row.set_quantity(position.quantity);
+        row.set_available_quantity(position.available_quantity);
+        row.set_average_cost_e4(position.average_cost_e4);
+        row.set_mark_price_e4(position.mark_price_e4);
+        row.set_market_value_e4(position.market_value_e4);
+        row.set_pnl_e4(position.pnl_e4);
+        row.set_as_of_ts_ns(position.as_of_ts_ns);
+        if (!writer->Write(row)) break;
+    }
+    return grpc::Status::OK;
+}
+
+grpc::Status TradeAccountQueryGrpcService::GetFunds(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeAccountQuery* request,
+    lumin::trading::v1::TradeFundsRow* response)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (context == nullptr || request == nullptr || response == nullptr || repository_ == nullptr || request->account_id() == 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid account funds query");
+    }
+    TradeFundsSnapshot funds;
+    const int result = repository_->get_funds(static_cast<uint32_t>(request->account_id()), funds);
+    if (result == kTmErrNotFound) return grpc::Status(grpc::StatusCode::NOT_FOUND, "account funds snapshot not found");
+    if (result != 0) return grpc::Status(grpc::StatusCode::INTERNAL, "account funds query failed");
+    response->set_account_id(funds.acct_id);
+    response->set_available_e4(funds.available_e4);
+    response->set_frozen_e4(funds.frozen_e4);
+    response->set_market_value_e4(funds.market_value_e4);
+    response->set_total_asset_e4(funds.total_asset_e4);
+    response->set_as_of_ts_ns(funds.as_of_ts_ns);
+    return grpc::Status::OK;
+}
+
+grpc::Status TradeAccountQueryGrpcService::GetMarginDebt(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeAccountQuery* request,
+    lumin::trading::v1::TradeMarginDebtRow* response)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (context == nullptr || request == nullptr || response == nullptr || repository_ == nullptr || request->account_id() == 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid margin debt query");
+    }
+    TradeMarginDebtSnapshot debt;
+    const int result = repository_->get_margin_debt(static_cast<uint32_t>(request->account_id()), debt);
+    if (result == kTmErrNotFound) return grpc::Status(grpc::StatusCode::NOT_FOUND, "margin debt snapshot not found");
+    if (result != 0) return grpc::Status(grpc::StatusCode::INTERNAL, "margin debt query failed");
+    response->set_account_id(debt.acct_id);
+    response->set_debt_balance_e4(debt.debt_balance_e4);
+    response->set_interest_e4(debt.interest_e4);
+    response->set_maintenance_ratio_ppm(debt.maintenance_ratio_ppm);
+    response->set_as_of_ts_ns(debt.as_of_ts_ns);
+    response->set_available(debt.available);
+    return grpc::Status::OK;
+}
+
 }  // namespace lumin::trade_manager

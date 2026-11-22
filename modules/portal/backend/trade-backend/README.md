@@ -27,7 +27,9 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
   生产模式未连接查询服务时直接返回 503，不回退到本地内存数据；内存查询适配器只用于
   `storage_mode = "memory"` 的测试和本地嵌入运行。
 - 持仓与资金查询使用独立的 `TradeAccountQueryClient` 契约。生产模式必须注入交易事实中心
-  的实现；当前 trade-manager 尚未提供该 RPC，因此接口明确返回 503，不使用 BFF 订单账本推导。
+  的实现。trade-manager 现在通过 `TradeAccountQueryService.GetPositions/GetFunds/GetMarginDebt`
+  提供该查询；资金和持仓响应带 `as_of_ts_ns`，当前 MySQL 实现读取盘后快照，没有快照时返回
+  明确错误，不使用 BFF 订单账本推导。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
 - T0 实例的 REST 查询和创建/动作在当前进程链路可用。BFF 先通过 `CreateT0/T0Action` 写入
   trade-manager，再建立本地只读镜像；命令回执期间实例会带 `controlPending`，不会把

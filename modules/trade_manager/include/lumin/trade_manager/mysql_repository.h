@@ -67,6 +67,11 @@ public:
                          int64_t to_ts_ns,
                          uint32_t limit,
                          std::vector<TradeFill>& fills) const override;
+    int list_positions(uint32_t account_id,
+                       uint32_t limit,
+                       std::vector<TradePositionSnapshot>& positions) const override;
+    int get_funds(uint32_t account_id, TradeFundsSnapshot& funds) const override;
+    int get_margin_debt(uint32_t account_id, TradeMarginDebtSnapshot& debt) const override;
     int load_checkpoint(const std::string& stream_name,
                         uint32_t source_id,
                         StreamCheckpoint& checkpoint) const override;

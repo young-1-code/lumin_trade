@@ -32,6 +32,36 @@ struct TradeFill {
     int64_t ts_ns = 0;
 };
 
+struct TradePositionSnapshot {
+    uint32_t acct_id = 0;
+    std::string symbol;
+    int64_t quantity = 0;
+    int64_t available_quantity = 0;
+    int64_t average_cost_e4 = 0;
+    int64_t mark_price_e4 = 0;
+    int64_t market_value_e4 = 0;
+    int64_t pnl_e4 = 0;
+    int64_t as_of_ts_ns = 0;
+};
+
+struct TradeFundsSnapshot {
+    uint32_t acct_id = 0;
+    int64_t available_e4 = 0;
+    int64_t frozen_e4 = 0;
+    int64_t market_value_e4 = 0;
+    int64_t total_asset_e4 = 0;
+    int64_t as_of_ts_ns = 0;
+};
+
+struct TradeMarginDebtSnapshot {
+    uint32_t acct_id = 0;
+    int64_t debt_balance_e4 = 0;
+    int64_t interest_e4 = 0;
+    uint32_t maintenance_ratio_ppm = 0;
+    int64_t as_of_ts_ns = 0;
+    bool available = false;
+};
+
 struct StreamCheckpoint {
     std::string stream_name;
     uint32_t source_id = 0;
@@ -85,6 +115,11 @@ public:
                                  int64_t to_ts_ns,
                                  uint32_t limit,
                                  std::vector<TradeFill>& fills) const = 0;
+    virtual int list_positions(uint32_t account_id,
+                               uint32_t limit,
+                               std::vector<TradePositionSnapshot>& positions) const = 0;
+    virtual int get_funds(uint32_t account_id, TradeFundsSnapshot& funds) const = 0;
+    virtual int get_margin_debt(uint32_t account_id, TradeMarginDebtSnapshot& debt) const = 0;
     virtual int load_checkpoint(const std::string& stream_name,
                                 uint32_t source_id,
                                 StreamCheckpoint& checkpoint) const = 0;
@@ -152,6 +187,11 @@ public:
                          int64_t to_ts_ns,
                          uint32_t limit,
                          std::vector<TradeFill>& fills) const override;
+    int list_positions(uint32_t account_id,
+                       uint32_t limit,
+                       std::vector<TradePositionSnapshot>& positions) const override;
+    int get_funds(uint32_t account_id, TradeFundsSnapshot& funds) const override;
+    int get_margin_debt(uint32_t account_id, TradeMarginDebtSnapshot& debt) const override;
     int load_checkpoint(const std::string& stream_name,
                         uint32_t source_id,
                         StreamCheckpoint& checkpoint) const override;

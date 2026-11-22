@@ -63,6 +63,12 @@ int MysqlTradeRepository::list_fills(uint64_t, uint64_t, uint32_t, std::vector<T
 {
     return kTmErrUnsupported;
 }
+int MysqlTradeRepository::list_positions(uint32_t, uint32_t, std::vector<TradePositionSnapshot>&) const
+{
+    return kTmErrUnsupported;
+}
+int MysqlTradeRepository::get_funds(uint32_t, TradeFundsSnapshot&) const { return kTmErrUnsupported; }
+int MysqlTradeRepository::get_margin_debt(uint32_t, TradeMarginDebtSnapshot&) const { return kTmErrUnsupported; }
 int MysqlTradeRepository::list_fills_range(uint64_t,
                                            uint64_t,
                                            int64_t,
@@ -909,6 +915,78 @@ int MysqlTradeRepository::list_fills_range(uint64_t account_id,
     }
     mysql_free_result(result);
     return 0;
+}
+
+int MysqlTradeRepository::list_positions(uint32_t account_id,
+                                          uint32_t limit,
+                                          std::vector<TradePositionSnapshot>& positions) const
+{
+    if (account_id == 0) return kTmErrInvalidArgument;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const std::string account = sql_u64(account_id);
+    const std::string sql =
+        "SELECT p.symbol,p.quantity,p.mark_price_e4,p.market_value_e4,a.created_ts_ns "
+        "FROM position_snapshot_eod p "
+        "JOIN account_snapshot_eod a ON a.acct_id=p.acct_id AND a.trading_day=p.trading_day AND a.version=p.version "
+        "WHERE p.acct_id=" + account +
+        " AND p.trading_day=(SELECT trading_day FROM account_snapshot_eod WHERE acct_id=" + account + " ORDER BY trading_day DESC,version DESC LIMIT 1) "
+        " AND p.version=(SELECT version FROM account_snapshot_eod WHERE acct_id=" + account + " ORDER BY trading_day DESC,version DESC LIMIT 1) "
+        "ORDER BY p.symbol LIMIT " + sql_u64(bounded_limit(limit));
+    if (mysql_query(impl_->db, sql.c_str()) != 0) return kTmErrRepository;
+    MYSQL_RES* result = mysql_store_result(impl_->db);
+    if (result == nullptr) return kTmErrRepository;
+    positions.clear();
+    MYSQL_ROW row;
+    while ((row = mysql_fetch_row(result)) != nullptr) {
+        TradePositionSnapshot position{};
+        position.acct_id = account_id;
+        position.symbol = row[0] == nullptr ? "" : row[0];
+        position.quantity = parse_i64(row[1]);
+        position.available_quantity = position.quantity;
+        position.mark_price_e4 = parse_i64(row[2]);
+        position.market_value_e4 = parse_i64(row[3]);
+        position.as_of_ts_ns = parse_i64(row[4]);
+        positions.push_back(std::move(position));
+    }
+    mysql_free_result(result);
+    return 0;
+}
+
+int MysqlTradeRepository::get_funds(uint32_t account_id, TradeFundsSnapshot& funds) const
+{
+    if (account_id == 0) return kTmErrInvalidArgument;
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const std::string sql =
+        "SELECT cash_e4,position_value_e4,total_asset_e4,created_ts_ns "
+        "FROM account_snapshot_eod WHERE acct_id=" + sql_u64(account_id) +
+        " ORDER BY trading_day DESC,version DESC LIMIT 1";
+    if (mysql_query(impl_->db, sql.c_str()) != 0) return kTmErrRepository;
+    MYSQL_RES* result = mysql_store_result(impl_->db);
+    MYSQL_ROW row = result == nullptr ? nullptr : mysql_fetch_row(result);
+    if (row == nullptr) {
+        if (result != nullptr) mysql_free_result(result);
+        return kTmErrNotFound;
+    }
+    funds = {};
+    funds.acct_id = account_id;
+    // The snapshot schema exposes cash, position value and total asset. It has
+    // no frozen-cash column, so do not invent one; zero means unavailable in
+    // this snapshot contract and is distinguished from a live intraday value
+    // by as_of_ts_ns.
+    funds.available_e4 = parse_i64(row[0]);
+    funds.market_value_e4 = parse_i64(row[1]);
+    funds.total_asset_e4 = parse_i64(row[2]);
+    funds.as_of_ts_ns = parse_i64(row[3]);
+    mysql_free_result(result);
+    return 0;
+}
+
+int MysqlTradeRepository::get_margin_debt(uint32_t, TradeMarginDebtSnapshot&) const
+{
+    // No durable margin-debt table exists in the current schema. Returning
+    // not-found makes the northbound API expose null instead of claiming a
+    // zero balance from incomplete data.
+    return kTmErrNotFound;
 }
 
 int MysqlTradeRepository::load_checkpoint(const std::string& stream_name,

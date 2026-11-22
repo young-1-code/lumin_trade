@@ -16,7 +16,7 @@ import type { AuthUser } from './auth/authService.js';
 import { CODES } from './domain/seed.js';
 import type { GrpcTlsOptions } from './gateway/grpcTransport.js';
 import { LedgerQueryClient, TradeHistoryQueryClient, type TradeQueryClient } from './gateway/tradeQuery.js';
-import { LedgerAccountQueryClient, type TradeAccountQueryClient } from './gateway/tradeAccountQuery.js';
+import { LedgerAccountQueryClient, TradeManagerAccountQueryClient, type TradeAccountQueryClient } from './gateway/tradeAccountQuery.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
@@ -129,6 +129,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     ?? (allowLocalQuery ? new LedgerQueryClient(ledger) : undefined);
   const localQuery = tradeQuery instanceof LedgerQueryClient;
   const accountQuery = options.accountQuery
+    ?? (options.tradeManagerAddress
+      ? new TradeManagerAccountQueryClient(options.tradeManagerAddress, options.tradeManagerToken, options.tradeManagerTls)
+      : undefined)
     ?? (allowLocalQuery ? new LedgerAccountQueryClient(ledger) : undefined);
   // Durable query mode must not rebuild a second business ledger in BFF
   // memory. Hydration remains available only for explicitly enabled embedded

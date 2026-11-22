@@ -454,6 +454,22 @@ int MemoryTradeRepository::list_fills_range(uint64_t account_id,
     return 0;
 }
 
+int MemoryTradeRepository::list_positions(uint32_t, uint32_t, std::vector<TradePositionSnapshot>& positions) const
+{
+    positions.clear();
+    return kTmErrUnsupported;
+}
+
+int MemoryTradeRepository::get_funds(uint32_t, TradeFundsSnapshot&) const
+{
+    return kTmErrUnsupported;
+}
+
+int MemoryTradeRepository::get_margin_debt(uint32_t, TradeMarginDebtSnapshot&) const
+{
+    return kTmErrUnsupported;
+}
+
 int MemoryTradeRepository::load_checkpoint(const std::string& stream_name,
                                            uint32_t source_id,
                                            StreamCheckpoint& checkpoint) const

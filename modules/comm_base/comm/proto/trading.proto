@@ -126,6 +126,15 @@ service TradeHistoryService {
   rpc GetFills(TradeFillQuery) returns (stream TradeFillRow);
 }
 
+// Durable account facts owned by trade-manager. Snapshot rows carry their
+// source timestamp so consumers do not mistake an end-of-day snapshot for a
+// real-time quote or balance.
+service TradeAccountQueryService {
+  rpc GetPositions(TradeAccountQuery) returns (stream TradePositionRow);
+  rpc GetFunds(TradeAccountQuery) returns (TradeFundsRow);
+  rpc GetMarginDebt(TradeAccountQuery) returns (TradeMarginDebtRow);
+}
+
 message TradeCommandAck {
   uint64 command_id = 1;
   uint64 order_id = 2;
@@ -263,4 +272,38 @@ message TradeFillRow {
   int64 quantity = 9;
   int64 fee_e4 = 10;
   int64 ts_ns = 11;
+}
+
+message TradeAccountQuery {
+  uint64 account_id = 1;
+}
+
+message TradePositionRow {
+  uint32 account_id = 1;
+  string symbol = 2;
+  int64 quantity = 3;
+  int64 available_quantity = 4;
+  int64 average_cost_e4 = 5;
+  int64 mark_price_e4 = 6;
+  int64 market_value_e4 = 7;
+  int64 pnl_e4 = 8;
+  int64 as_of_ts_ns = 9;
+}
+
+message TradeFundsRow {
+  uint32 account_id = 1;
+  int64 available_e4 = 2;
+  int64 frozen_e4 = 3;
+  int64 market_value_e4 = 4;
+  int64 total_asset_e4 = 5;
+  int64 as_of_ts_ns = 6;
+}
+
+message TradeMarginDebtRow {
+  uint32 account_id = 1;
+  int64 debt_balance_e4 = 2;
+  int64 interest_e4 = 3;
+  uint32 maintenance_ratio_ppm = 4;
+  int64 as_of_ts_ns = 5;
+  bool available = 6;
 }
