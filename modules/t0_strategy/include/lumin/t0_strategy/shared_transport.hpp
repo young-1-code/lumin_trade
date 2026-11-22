@@ -28,7 +28,7 @@ public:
     bool publish_ack(const lumin::wire::CtrlAck& ack) override;
     bool publish_reservation(const lumin::wire::ResvRequest& request) override;
     bool publish_t0_event(const lumin::wire::T0EventMsg& event) override;
-    bool closed() const { return closed_; }
+    bool closed() const override { return closed_; }
     const std::string& error() const { return error_; }
 
 private:

@@ -23,6 +23,8 @@ ctest --test-dir /tmp/lumin_t0_build --output-on-failure
 
 T0 作为独立进程运行：`lumin_t0_strategy_process` 是进程入口，策略核心库不嵌入交易网关。Shared 传输已接入固定通道：trade-manager 通过 `lumin.tm.t0.cmd` 下发 `TradeEntityCommand`，T0 通过 `lumin.t0.evt` 发布子单、撤单、预占请求和控制回执；行情/信号从 `lumin.md.snapshot` / `lumin.md.signal` 订阅，网关回报从 `lumin.gw.reports` 订阅。单次循环最多接收 1024 个事件，避免通道洪峰阻塞策略决策。
 
+网关回报中的 `RESYNC_BEGIN/END` 进入同一事件循环。BEGIN 后仍接收并应用回报，但冻结子单决策及待发送子单，控制请求返回 `51001`；只有 END 的 `boot_id` 和实际收到的回报/预占记录数全部匹配才放行。重复 BEGIN、孤立 END、boot/count 不匹配或损坏的帧会停止进程。WAL/Redis 同时记录起止标记，启动回放遇到未闭合的 RESYNC 会拒绝恢复；这提供恢复窗口的安全边界，完整实体缺失检测和跨进程断点补偿仍需继续完善。
+
 启用时在 `config/trade_manager.toml` 与 `config/trade_gateway.toml` 同时设置 `t0_enabled = true`，并用相同的 `topic_suffix` 启动 `scripts/start_t0_strategy.sh`。普通核心默认关闭 T0 通道，不会因未部署 T0 进程而阻塞启动。
 
 运行时最小闭环：
@@ -35,4 +37,4 @@ Event → EventPump → T0Runtime → T0Instance
                     ChildOrderMsg（统一协议）
 ```
 
-WAL 记录使用版本化、十六进制编码的单行事件格式，包含控制、行情、信号、可用额度、回报和预占事件；解析失败会拒绝恢复。Redis 镜像使用单个 key 的完整 WAL 值，单次同步 SET 作为提交边界。WAL 仍是 MVP 的事件日志，后续可增加 checkpoint 压缩、TTL/归档和完整 RESYNC 实体重放。
+WAL 记录使用版本化、十六进制编码的单行事件格式，包含控制、行情、信号、可用额度、回报、预占及 RESYNC 起止事件；解析失败会拒绝恢复。Redis 镜像使用单个 key 的完整 WAL 值，单次同步 SET 作为提交边界。WAL 仍是 MVP 的事件日志，后续可增加 checkpoint 压缩、TTL/归档和完整 RESYNC 实体重放。

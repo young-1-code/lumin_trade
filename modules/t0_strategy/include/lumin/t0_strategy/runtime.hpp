@@ -23,6 +23,8 @@ enum class EventType : uint8_t {
     ReservationEvent,
     EntityControl,
     Timer,
+    ResyncBegin,
+    ResyncEnd,
 };
 
 struct Event {
@@ -35,6 +37,7 @@ struct Event {
     lumin::wire::ExecutionReport report{};
     lumin::wire::ResvEvent reservation{};
     lumin::wire::EntityCtrl control{};
+    lumin::wire::ResyncMark resync{};
 };
 
 // Durable event encoding shared by the local WAL and the optional Redis mirror.

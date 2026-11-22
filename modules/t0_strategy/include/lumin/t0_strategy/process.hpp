@@ -16,6 +16,7 @@ class IProcessTransport {
 public:
     virtual ~IProcessTransport() = default;
     virtual bool poll(Event& event) = 0;
+    virtual bool closed() const { return false; }
     virtual bool publish(const lumin::wire::ChildOrderMsg& order) = 0;
     virtual bool publish_cancel(const lumin::wire::ChildCancelMsg&) { return true; }
     virtual bool publish_ack(const lumin::wire::CtrlAck&) { return true; }
@@ -43,6 +44,7 @@ public:
     bool configure_wal(std::string path, bool recover, std::string* error = nullptr);
     bool configure_redis(RedisJournal* journal, bool recover, std::string* error = nullptr);
     bool persistence_failed() const { return persistence_failed_; }
+    bool resyncing() const { return resyncing_; }
     void set_transport(std::unique_ptr<IProcessTransport> transport) { transport_ = std::move(transport); }
     size_t pending_events() const { return runtime_.pump().size(); }
     size_t pending_orders() const { return runtime_.pending_orders(); }
@@ -56,6 +58,7 @@ private:
     bool recover_from(const std::function<bool(const std::function<void(uint64_t, const std::string&, int64_t)>&)>& replay,
                       std::string* error);
     bool append_event(const Event& event);
+    bool track_resync(const Event& event);
     T0Runtime runtime_;
     std::unique_ptr<IProcessTransport> transport_;
     std::atomic<bool> stopping_{false};
@@ -64,6 +67,9 @@ private:
     RedisJournal* redis_journal_{nullptr};
     bool replaying_{false};
     bool persistence_failed_{false};
+    bool resyncing_{false};
+    uint64_t resync_boot_id_{0};
+    uint32_t resync_records_{0};
     std::unordered_map<uint64_t, int64_t> published_deviation_;
 };
 

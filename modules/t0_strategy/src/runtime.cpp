@@ -99,6 +99,8 @@ bool encode_event(const Event& event, std::string& encoded) {
         case EventType::Market: output << "M|" << hex_encode(event.market.symbol.data(), event.market.symbol.size()) << '|' << event.market.md_seq << '|' << event.market.ts_ns << '|' << event.market.recv_ts_ns << '|' << event.market.last_e4; break;
         case EventType::Signal: output << "S|" << hex_encode(event.signal.symbol.data(), event.signal.symbol.size()) << '|' << event.signal.ts_ns << '|' << event.signal.direction << '|' << event.signal.confidence_ppm << '|' << std::bit_cast<uint32_t>(event.signal.score) << '|' << hex_encode(event.signal.model_version.data(), event.signal.model_version.size()) << '|' << hex_encode(event.signal.signal_id.data(), event.signal.signal_id.size()); break;
         case EventType::Timer: output << "T"; break;
+        case EventType::ResyncBegin: output << "B|" << hex_encode(&event.resync, sizeof(event.resync)); break;
+        case EventType::ResyncEnd: output << "E|" << hex_encode(&event.resync, sizeof(event.resync)); break;
         default: return false;
     }
     encoded = output.str();
@@ -109,12 +111,19 @@ bool decode_event(std::string_view encoded, Event& event) {
     const auto fields = split(encoded, '|');
     if (fields.size() < 2 || fields[0] != "v1") return false;
     event = Event{};
+    if (fields[1] == "B" || fields[1] == "E") {
+        if (fields.size() != 3 || !hex_decode(fields[2], &event.resync, sizeof(event.resync))) return false;
+        event.type = fields[1] == "B" ? EventType::ResyncBegin : EventType::ResyncEnd;
+        return true;
+    }
     if (fields[1] == "R" || fields[1] == "V" || fields[1] == "C") {
         if (fields.size() != 3) return false;
         if (fields[1] == "R") { event.type = EventType::ExecutionReport; if (!hex_decode(fields[2], &event.report, sizeof(event.report))) return false; event.t0_instance_id = event.report.parent_id; }
         else if (fields[1] == "V") { event.type = EventType::ReservationEvent; if (!hex_decode(fields[2], &event.reservation, sizeof(event.reservation))) return false; event.t0_instance_id = event.reservation.parent_id; }
         else { event.type = EventType::EntityControl; if (!hex_decode(fields[2], &event.control, sizeof(event.control))) return false; event.t0_instance_id = event.control.entity_id; }
-        return event.t0_instance_id != 0;
+        // Ordinary reports have parent_id=0 but still contribute to the
+        // shared stream's RESYNC record count. Only controls require an id.
+        return fields[1] != "C" || event.t0_instance_id != 0;
     }
     if (fields[1] == "A" && fields.size() == 7) {
         if (!parse_integer(fields[2], event.availability.t0_instance_id) || !parse_integer(fields[3], event.availability.available_trade_qty) || !parse_integer(fields[4], event.availability.snapshot_seq) || !parse_integer(fields[5], event.availability.effective_ts_ns) || !parse_integer(fields[6], event.availability.trading_day)) return false;
@@ -228,7 +237,9 @@ void T0Runtime::handle(const Event& event) {
             // cancel/reservation outputs can be emitted through the process
             // transport.  Keep this branch for forward-compatible transports.
             break;
-        case EventType::Timer: break;
+        case EventType::Timer:
+        case EventType::ResyncBegin:
+        case EventType::ResyncEnd: break;
     }
 }
 

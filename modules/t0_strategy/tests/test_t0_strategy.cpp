@@ -1,12 +1,15 @@
 #include "lumin/t0_strategy/t0_instance.hpp"
 #include "lumin/t0_strategy/runtime.hpp"
 #include "lumin/t0_strategy/process.hpp"
+#include "lumin/t0_strategy/shared_transport.hpp"
 
 #include <cassert>
 #include <cstring>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <unistd.h>
 
 using lumin::t0::Config;
 using lumin::t0::IntentSource;
@@ -24,6 +27,7 @@ public:
     std::vector<lumin::t0::Event> events;
     std::vector<lumin::wire::ChildOrderMsg> orders;
     std::vector<lumin::wire::T0EventMsg> t0_events;
+    std::vector<lumin::wire::CtrlAck> acks;
     bool fail_publish = false;
     size_t publish_attempts = 0;
     size_t fail_on_publish = 0;
@@ -44,6 +48,11 @@ public:
 
     bool publish_t0_event(const lumin::wire::T0EventMsg& event) override {
         t0_events.push_back(event);
+        return true;
+    }
+
+    bool publish_ack(const lumin::wire::CtrlAck& ack) override {
+        acks.push_back(ack);
         return true;
     }
 };
@@ -80,9 +89,75 @@ Market market(int64_t ts, int64_t price) {
     m.last_e4 = price;
     return m;
 }
+
+Event resync_event(bool begin, uint64_t boot_id, uint32_t count = 0) {
+    Event event;
+    event.type = begin ? lumin::t0::EventType::ResyncBegin : lumin::t0::EventType::ResyncEnd;
+    event.resync.boot_id = boot_id;
+    event.resync.record_count = count;
+    event.resync.ts_ns = 1;
+    return event;
+}
+
+void test_shared_resync_decoder() {
+    const char* previous_prefix = std::getenv("LUMIN_SHARED_MEMORY_PREFIX");
+    const bool had_prefix = previous_prefix != nullptr;
+    const std::string old_prefix = previous_prefix == nullptr ? "" : previous_prefix;
+    char prefix[] = "/tmp/lumin_t0_resync_shared-XXXXXX";
+    assert(::mkdtemp(prefix) != nullptr);
+    assert(::setenv("LUMIN_SHARED_MEMORY_PREFIX", prefix, 1) == 0);
+    const std::string suffix = "--t0-resync-" + std::to_string(::getpid());
+    const std::vector<std::string> topics{
+        std::string(lumin::gw::kTopicTmT0Cmd) + suffix,
+        std::string(lumin::gw::kTopicGwReports) + suffix,
+        std::string(lumin::gw::kTopicMdSnapshot) + suffix,
+        std::string(lumin::gw::kTopicMdSignal) + suffix,
+        std::string(lumin::gw::kTopicT0Evt) + suffix};
+    for (const auto& topic : topics) ::unlink(lumin::gw::detail::shared_path_for_topic(topic).c_str());
+    {
+        lumin::gw::Timing timing;
+        lumin::gw::FramePublisher<SpscPublisher, SpscSubscriber> command;
+        lumin::gw::FramePublisher<Pulisher, Subscriber> reports;
+        lumin::gw::FramePublisher<Pulisher, Subscriber> snapshots;
+        lumin::gw::FramePublisher<Pulisher, Subscriber> signals;
+        assert(command.create_or_recover(lumin::gw::kCapTmT0Cmd, topics[0], MemoryType::Shared, timing) == 0);
+        assert(reports.create_or_recover(lumin::gw::kCapGwReports, topics[1], MemoryType::Shared, timing) == 0);
+        assert(snapshots.create_or_recover(lumin::gw::kCapMdSnapshot, topics[2], MemoryType::Shared, timing) == 0);
+        assert(signals.create_or_recover(lumin::gw::kCapMdSignal, topics[3], MemoryType::Shared, timing) == 0);
+        lumin::t0::SharedTransport transport({suffix, timing});
+        std::string error;
+        assert(transport.init(&error) == 0);
+        const auto begin = resync_event(true, 77);
+        assert(reports.push(static_cast<uint16_t>(lumin::comm::MsgType::kResyncBegin),
+                            lumin::comm::kSrcGateway, &begin.resync, sizeof(begin.resync)) == 0);
+        Event decoded;
+        assert(transport.poll(decoded));
+        assert(decoded.type == lumin::t0::EventType::ResyncBegin && decoded.resync.boot_id == 77);
+        lumin::wire::ExecutionReport ordinary{};
+        ordinary.report_seq = 1;
+        assert(reports.push(static_cast<uint16_t>(lumin::comm::MsgType::kExecReport),
+                            lumin::comm::kSrcGateway, &ordinary, sizeof(ordinary)) == 0);
+        assert(transport.poll(decoded));
+        assert(decoded.type == lumin::t0::EventType::ExecutionReport && decoded.t0_instance_id == 0);
+        const auto end = resync_event(false, 77, 1);
+        assert(reports.push(static_cast<uint16_t>(lumin::comm::MsgType::kResyncEnd),
+                            lumin::comm::kSrcGateway, &end.resync, sizeof(end.resync)) == 0);
+        assert(transport.poll(decoded));
+        assert(decoded.type == lumin::t0::EventType::ResyncEnd && decoded.resync.record_count == 1);
+        assert(reports.push(static_cast<uint16_t>(lumin::comm::MsgType::kResyncBegin),
+                            lumin::comm::kSrcGateway, nullptr, 0) == 0);
+        assert(!transport.poll(decoded));
+        assert(transport.closed());
+    }
+    for (const auto& topic : topics) ::unlink(lumin::gw::detail::shared_path_for_topic(topic).c_str());
+    if (had_prefix) assert(::setenv("LUMIN_SHARED_MEMORY_PREFIX", old_prefix.c_str(), 1) == 0);
+    else assert(::unsetenv("LUMIN_SHARED_MEMORY_PREFIX") == 0);
+    assert(::rmdir(prefix) == 0);
+}
 }
 
 int main() {
+    test_shared_resync_decoder();
     T0Instance pending_start(config());
     assert(pending_start.request_start(99, 100'000));
     assert(pending_start.lifecycle() == lumin::t0::LifecycleState::Loaded);
@@ -408,6 +483,74 @@ int main() {
     assert(failed_process.run_once(3) == 0);
     assert(failed_transport_ptr->orders.size() == 2);
     assert(failed_process.pending_orders() == 0);
+
+    // A previously queued child remains withheld across loop iterations
+    // until every shared-stream replay record and the matching END arrive.
+    auto resync_transport = std::make_unique<FakeTransport>();
+    auto* resync_transport_ptr = resync_transport.get();
+    resync_transport->events = {failed_signal, failed_market};
+    resync_transport->fail_publish = true;
+    auto resync_instance = std::make_unique<T0Instance>(config());
+    resync_instance->set_reservation_result(8, true);
+    assert(resync_instance->start(1, 100'000));
+    assert(resync_instance->on_availability({config().t0_instance_id, 10'000, 1, 1, 20'000}));
+    T0Process resync_process(std::move(resync_transport));
+    assert(resync_process.runtime().add(std::move(resync_instance)));
+    assert(resync_process.run_once(2) == 2);
+    assert(resync_process.pending_orders() == 1);
+    resync_transport_ptr->fail_publish = false;
+    resync_transport_ptr->events.push_back(resync_event(true, 91));
+    Event replay_ordinary;
+    replay_ordinary.type = lumin::t0::EventType::ExecutionReport;
+    replay_ordinary.report.report_seq = 2;
+    resync_transport_ptr->events.push_back(replay_ordinary);
+    assert(resync_process.run_once(3) == 0);
+    assert(resync_process.resyncing());
+    assert(resync_process.pending_orders() == 1);
+    assert(resync_transport_ptr->orders.empty());
+    Event blocked_control = create_event;
+    blocked_control.control.action = 4;
+    resync_transport_ptr->events.push_back(blocked_control);
+    assert(resync_process.run_once(3) == 0);
+    assert(!resync_transport_ptr->acks.back().accepted && resync_transport_ptr->acks.back().err_code == 51001);
+    resync_transport_ptr->events.push_back(resync_event(false, 91, 1));
+    assert(resync_process.run_once(4) == 0);
+    assert(!resync_process.resyncing());
+    assert(resync_process.pending_orders() == 0);
+    assert(resync_transport_ptr->orders.size() == 1);
+
+    const std::vector<std::vector<Event>> invalid_replays{
+        {resync_event(false, 91)},
+        {resync_event(true, 91), resync_event(true, 91)},
+        {resync_event(true, 91), resync_event(false, 92)},
+        {resync_event(true, 91), resync_event(false, 91, 1)},
+        {resync_event(true, 0)}};
+    for (const auto& inputs : invalid_replays) {
+        auto invalid_transport = std::make_unique<FakeTransport>();
+        auto* invalid_transport_ptr = invalid_transport.get();
+        invalid_transport->events = inputs;
+        T0Process invalid_process(std::move(invalid_transport));
+        assert(invalid_process.run_once(3) == 0);
+        assert(invalid_process.persistence_failed() && invalid_process.stopping());
+        assert(invalid_transport_ptr->orders.empty());
+    }
+
+    const std::string resync_wal = "/tmp/lumin_t0_resync-" + std::to_string(::getpid()) + ".wal";
+    std::remove(resync_wal.c_str());
+    Journal resync_journal(resync_wal);
+    std::string encoded_resync;
+    assert(lumin::t0::encode_event(resync_event(true, 91), encoded_resync));
+    assert(resync_journal.append(0, encoded_resync, 1));
+    T0Process incomplete_recovery;
+    assert(!incomplete_recovery.configure_wal(resync_wal, true));
+    assert(lumin::t0::encode_event(replay_ordinary, encoded_resync));
+    assert(resync_journal.append(0, encoded_resync, 2));
+    assert(lumin::t0::encode_event(resync_event(false, 91, 1), encoded_resync));
+    assert(resync_journal.append(0, encoded_resync, 3));
+    T0Process complete_recovery;
+    assert(complete_recovery.configure_wal(resync_wal, true));
+    assert(!complete_recovery.resyncing());
+    std::remove(resync_wal.c_str());
 
     return 0;
 }

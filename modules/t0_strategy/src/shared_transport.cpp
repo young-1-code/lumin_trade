@@ -67,19 +67,29 @@ bool SharedTransport::poll_report(Event& event) {
     if (result == channel_status::kWouldBlock) return false;
     if (result != 0) return fail("T0 gateway report frame error");
     event = Event{};
+    const auto type = static_cast<comm::MsgType>(frame.hdr.msg_type);
+    if (type == comm::MsgType::kResyncBegin || type == comm::MsgType::kResyncEnd) {
+        if (frame.body_len != sizeof(wire::ResyncMark)) return fail("invalid T0 RESYNC marker");
+        std::memcpy(&event.resync, frame.body, sizeof(event.resync));
+        event.type = type == comm::MsgType::kResyncBegin ? EventType::ResyncBegin : EventType::ResyncEnd;
+        return true;
+    }
     if (static_cast<comm::MsgType>(frame.hdr.msg_type) == comm::MsgType::kExecReport &&
         frame.body_len == sizeof(wire::ExecutionReport)) {
         std::memcpy(&event.report, frame.body, sizeof(event.report));
         event.t0_instance_id = event.report.parent_id;
         event.type = EventType::ExecutionReport;
-        return event.t0_instance_id != 0;
+        // RESYNC_END counts every report sent on this shared stream, including
+        // ordinary orders and other strategies. The process counts first and
+        // the runtime then filters records by the local instance id.
+        return true;
     }
     if (static_cast<comm::MsgType>(frame.hdr.msg_type) == comm::MsgType::kResvEvent &&
         frame.body_len == sizeof(wire::ResvEvent)) {
         std::memcpy(&event.reservation, frame.body, sizeof(event.reservation));
         event.t0_instance_id = event.reservation.parent_id;
         event.type = EventType::ReservationEvent;
-        return event.t0_instance_id != 0;
+        return true;
     }
     return false;
 }

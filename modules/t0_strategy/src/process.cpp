@@ -3,6 +3,7 @@
 #include <chrono>
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <thread>
 
 namespace lumin::t0 {
@@ -24,9 +25,12 @@ bool T0Process::recover_from(
     replaying_ = true;
     bool decode_ok = true;
     bool ok = replay([this, &decode_ok](uint64_t, const std::string& encoded, int64_t ts_ns) {
+        if (!decode_ok) return;
         Event event;
         if (!decode_event(encoded, event)) { decode_ok = false; return; }
         event.now_ns = ts_ns;
+        if (!track_resync(event)) { decode_ok = false; return; }
+        if (event.type == EventType::ResyncBegin || event.type == EventType::ResyncEnd) return;
         if (event.type == EventType::EntityControl) {
             (void)handle_control(event.control, event.now_ns);
         } else if (runtime_.submit(event)) {
@@ -34,9 +38,40 @@ bool T0Process::recover_from(
         }
     });
     replaying_ = false;
-    ok = ok && decode_ok;
-    if (!ok && error) *error = "T0 WAL/Redis replay failed: malformed or unreadable record";
+    ok = ok && decode_ok && !resyncing_;
+    if (!ok && error) *error = "T0 WAL/Redis replay failed: malformed record or incomplete RESYNC";
     return ok;
+}
+
+bool T0Process::track_resync(const Event& event) {
+    bool valid = true;
+    if (event.type == EventType::ResyncBegin) {
+        valid = !resyncing_ && event.resync.boot_id != 0 && event.resync.record_count == 0;
+        if (valid) {
+            resyncing_ = true;
+            resync_boot_id_ = event.resync.boot_id;
+            resync_records_ = 0;
+        }
+    } else if (event.type == EventType::ResyncEnd) {
+        valid = resyncing_ && event.resync.boot_id == resync_boot_id_ &&
+                event.resync.record_count == resync_records_;
+        if (valid) {
+            resyncing_ = false;
+            resync_boot_id_ = 0;
+            resync_records_ = 0;
+        }
+    } else if (resyncing_ && (event.type == EventType::ExecutionReport ||
+                             event.type == EventType::ReservationEvent)) {
+        valid = resync_records_ != std::numeric_limits<uint32_t>::max();
+        if (valid) ++resync_records_;
+    }
+    if (!valid) {
+        // A mismatched replay boundary cannot safely release queued child
+        // orders. Stop before another decision or transport publish occurs.
+        persistence_failed_ = true;
+        stopping_.store(true);
+    }
+    return valid;
 }
 
 bool T0Process::configure_wal(std::string path, bool recover, std::string* error) {
@@ -53,6 +88,7 @@ bool T0Process::configure_redis(RedisJournal* journal, bool recover, std::string
 }
 
 size_t T0Process::run_once(int64_t now_ns) {
+    if (persistence_failed_) return 0;
     std::vector<Event> signals;
     if (transport_) {
         Event event;
@@ -63,6 +99,12 @@ size_t T0Process::run_once(int64_t now_ns) {
                 persistence_failed_ = true;
                 stopping_.store(true);
                 break;
+            }
+            if (!track_resync(event)) break;
+            if (event.type == EventType::ResyncBegin || event.type == EventType::ResyncEnd) {
+                event = Event{};
+                ++polled;
+                continue;
             }
             if (event.type == EventType::EntityControl) {
                 if (!handle_control(event.control, now_ns)) {
@@ -77,8 +119,16 @@ size_t T0Process::run_once(int64_t now_ns) {
             event = Event{};
             ++polled;
         }
+        if (transport_->closed()) {
+            persistence_failed_ = true;
+            stopping_.store(true);
+        }
     }
+    if (persistence_failed_) return 0;
     const size_t events = runtime_.dispatch_all();
+    // Keep applying gateway reports during replay, but do not decide or
+    // publish any queued children until a matching, complete END arrives.
+    if (resyncing_) return events;
     if (!publish_signal_events(signals)) {
         // A T0 event is part of the authoritative strategy stream.  If it
         // cannot be published, continuing to emit orders would leave the
@@ -193,6 +243,7 @@ bool T0Process::handle_control(const lumin::wire::EntityCtrl& control, int64_t n
         (void)transport_->publish_ack(response);
     };
     if (!valid_entity) { ack(false, 42201); return false; }
+    if (resyncing_) { ack(false, 51001); return false; }
     const auto action = control.action;
     if (action == 1) {
         Config config;
