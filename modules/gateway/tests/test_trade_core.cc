@@ -206,6 +206,37 @@ void test_unknown_report_commit_failure_does_not_persist_dedup_marker()
     assert(store->snapshot.processed_reports.empty());
 }
 
+void test_cancel_rejection_keeps_order_live_across_restart()
+{
+    auto store = std::make_shared<MemoryStateStore>();
+    uint64_t id = 0;
+    {
+        auto adapter = std::make_shared<ManualAdapter>();
+        GatewayCore gateway(adapter, store);
+        gateway.start();
+        id = gateway.place(request("cancel-retry"));
+        adapter->emit({ReportType::kAck, id, 1, 100000, 100, 0, {}});
+        adapter->emit({ReportType::kFill, id, 2, 100000, 40, 0, {}});
+        assert(gateway.cancel(id));
+        adapter->emit({ReportType::kCancelRejected, id, 3, 0, 0, 20002, {}});
+        assert(gateway.find(id)->status == OrderStatus::kCancelRejected);
+        assert(gateway.find(id)->leaves_qty == 60);
+    }
+    auto adapter = std::make_shared<ManualAdapter>();
+    GatewayCore restored(adapter, store);
+    restored.start();
+    assert(restored.cancel(id));
+    adapter->emit({ReportType::kFill, id, 4, 100000, 20, 0, {}});
+    assert(restored.find(id)->status == OrderStatus::kPartFilled);
+    assert(restored.find(id)->cum_qty == 60);
+    assert(restored.find(id)->leaves_qty == 40);
+    adapter->emit({ReportType::kCancelRejected, id, 5, 0, 0, 20002, {}});
+    assert(restored.cancel(id));
+    adapter->emit({ReportType::kCancelled, id, 6, 0, 0, 0, {}});
+    assert(restored.find(id)->status == OrderStatus::kPartFilledCancel);
+    assert(restored.find(id)->cum_qty == 60);
+}
+
 }  // namespace
 
 int main()
@@ -215,6 +246,7 @@ int main()
     test_redis_scan_failure_is_not_empty_state();
     test_memory_store_restart_preserves_order_and_sequence();
     test_unknown_report_commit_failure_does_not_persist_dedup_marker();
+    test_cancel_rejection_keeps_order_live_across_restart();
 
     auto adapter = std::make_shared<MockAdapter>();
     auto state = std::make_shared<MemoryStateStore>();

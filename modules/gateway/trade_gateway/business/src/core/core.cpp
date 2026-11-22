@@ -8,7 +8,8 @@ namespace {
 
 bool can_cancel(OrderStatus status)
 {
-    return status == OrderStatus::kReported || status == OrderStatus::kPartFilled;
+    return status == OrderStatus::kReported || status == OrderStatus::kPartFilled ||
+           status == OrderStatus::kCancelRejected;
 }
 
 bool can_apply_report(OrderStatus status, ReportType type)
@@ -17,13 +18,12 @@ bool can_apply_report(OrderStatus status, ReportType type)
         case ReportType::kAck:
             return status == OrderStatus::kUnreported;
         case ReportType::kFill:
-            return status == OrderStatus::kReported || status == OrderStatus::kPartFilled;
+            return can_cancel(status);
         case ReportType::kCancelled:
         case ReportType::kCancelRejected:
-            return status == OrderStatus::kReported || status == OrderStatus::kPartFilled;
+            return can_cancel(status);
         case ReportType::kReject:
-            return status == OrderStatus::kUnreported || status == OrderStatus::kReported ||
-                   status == OrderStatus::kPartFilled;
+            return status == OrderStatus::kUnreported || can_cancel(status);
     }
     return false;
 }
