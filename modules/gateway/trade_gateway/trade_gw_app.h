@@ -253,6 +253,12 @@ class TradeGwApp {
     }
 
  private:
+    template <typename Msg>
+    struct SnapshotRecord {
+        uint32_t src_id = comm::kSrcEngine;
+        Msg msg{};
+    };
+
     int drain_external_reports()
     {
         std::lock_guard<std::mutex> lock(external_reports_mutex_);
@@ -392,8 +398,8 @@ class TradeGwApp {
         return 0;
     }
 
-    // 0x0103、0x0105–0x0107 是引擎回执/状态/进度/事件,按线级原样投影到 fanout
-    // (src_id 保持引擎,seq 由 fanout 通道重编);子单、撤单和预占指令交给业务
+    // 0x0103、0x0105–0x0107 是引擎/T0 回执、状态、进度和事件,按线级原样投影到
+    // fanout (src_id 保持原生产者,seq 由 fanout 通道重编);子单、撤单和预占指令交给业务
     // handler，handler 的回报由同一 step 线程发布。
     int handle_engine_frame(const Frame& frame)
     {
@@ -501,7 +507,7 @@ class TradeGwApp {
         wire::finalize_crc32(projected, body);
         const int result = fanout_.push_raw(projected, body, body_len);
         if (result != 0) return result;
-        remember_engine_snapshot(static_cast<comm::MsgType>(hdr.msg_type), body, body_len);
+        remember_engine_snapshot(static_cast<comm::MsgType>(hdr.msg_type), hdr.src_id, body, body_len);
         return 0;
     }
 
@@ -550,16 +556,16 @@ class TradeGwApp {
         if (result != 0) return result;
         uint32_t fanout_count = 0;
         result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kCtrlAck),
-                            comm::kSrcEngine, ctrl_acks_, fanout_count);
+                            ctrl_acks_, fanout_count);
         if (result != 0) return result;
         result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kParentState),
-                            comm::kSrcEngine, parent_states_, fanout_count);
+                            parent_states_, fanout_count);
         if (result != 0) return result;
         result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kProgressSnapshot),
-                            comm::kSrcEngine, progress_snapshots_, fanout_count);
+                            progress_snapshots_, fanout_count);
         if (result != 0) return result;
         result = replay_map(fanout_, static_cast<uint16_t>(comm::MsgType::kT0Event),
-                            comm::kSrcEngine, t0_events_, fanout_count);
+                            t0_events_, fanout_count);
         if (result != 0) return result;
         for (const auto& entry : reservation_events_) {
             result = fanout_.push(static_cast<uint16_t>(comm::MsgType::kResvEvent), comm::kSrcGateway,
@@ -582,11 +588,12 @@ class TradeGwApp {
     }
 
     template <typename Msg, typename Publisher>
-    static int replay_map(Publisher& publisher, uint16_t msg_type, uint32_t src_id,
-                          const std::map<uint64_t, Msg>& records, uint32_t& count)
+    static int replay_map(Publisher& publisher, uint16_t msg_type,
+                          const std::map<uint64_t, SnapshotRecord<Msg>>& records, uint32_t& count)
     {
         for (const auto& entry : records) {
-            const int result = publisher.push(msg_type, src_id, &entry.second, sizeof(entry.second));
+            const int result = publisher.push(msg_type, entry.second.src_id,
+                                              &entry.second.msg, sizeof(entry.second.msg));
             if (result != 0) return result;
             ++count;
         }
@@ -599,7 +606,8 @@ class TradeGwApp {
         while (execution_reports_.size() > kMaxResyncReports) execution_reports_.pop_front();
     }
 
-    void remember_engine_snapshot(comm::MsgType type, const void* body, uint16_t body_len)
+    void remember_engine_snapshot(comm::MsgType type, uint32_t src_id,
+                                  const void* body, uint16_t body_len)
     {
         if (body == nullptr) return;
         switch (type) {
@@ -607,28 +615,28 @@ class TradeGwApp {
                 if (body_len == sizeof(wire::CtrlAck)) {
                     wire::CtrlAck msg{};
                     std::memcpy(&msg, body, sizeof(msg));
-                    ctrl_acks_[msg.ctrl_id] = msg;
+                    ctrl_acks_[msg.ctrl_id] = SnapshotRecord<wire::CtrlAck>{src_id, msg};
                 }
                 break;
             case comm::MsgType::kParentState:
                 if (body_len == sizeof(wire::ParentStateMsg)) {
                     wire::ParentStateMsg msg{};
                     std::memcpy(&msg, body, sizeof(msg));
-                    parent_states_[msg.parent_id] = msg;
+                    parent_states_[msg.parent_id] = SnapshotRecord<wire::ParentStateMsg>{src_id, msg};
                 }
                 break;
             case comm::MsgType::kProgressSnapshot:
                 if (body_len == sizeof(wire::ProgressSnapshotMsg)) {
                     wire::ProgressSnapshotMsg msg{};
                     std::memcpy(&msg, body, sizeof(msg));
-                    progress_snapshots_[msg.parent_id] = msg;
+                    progress_snapshots_[msg.parent_id] = SnapshotRecord<wire::ProgressSnapshotMsg>{src_id, msg};
                 }
                 break;
             case comm::MsgType::kT0Event:
                 if (body_len == sizeof(wire::T0EventMsg)) {
                     wire::T0EventMsg msg{};
                     std::memcpy(&msg, body, sizeof(msg));
-                    t0_events_[msg.instance_id] = msg;
+                    t0_events_[msg.instance_id] = SnapshotRecord<wire::T0EventMsg>{src_id, msg};
                 }
                 break;
             default:
@@ -658,10 +666,10 @@ class TradeGwApp {
     uint64_t reservation_event_count_ = 0;
     uint64_t external_report_seq_ = 0;
     static constexpr size_t kMaxResyncReports = 1024;
-    std::map<uint64_t, wire::CtrlAck> ctrl_acks_;
-    std::map<uint64_t, wire::ParentStateMsg> parent_states_;
-    std::map<uint64_t, wire::ProgressSnapshotMsg> progress_snapshots_;
-    std::map<uint64_t, wire::T0EventMsg> t0_events_;
+    std::map<uint64_t, SnapshotRecord<wire::CtrlAck>> ctrl_acks_;
+    std::map<uint64_t, SnapshotRecord<wire::ParentStateMsg>> parent_states_;
+    std::map<uint64_t, SnapshotRecord<wire::ProgressSnapshotMsg>> progress_snapshots_;
+    std::map<uint64_t, SnapshotRecord<wire::T0EventMsg>> t0_events_;
     std::map<std::pair<uint64_t, uint8_t>, wire::ResvEvent> reservation_events_;
     std::deque<wire::ExecutionReport> execution_reports_;
     uint64_t resync_epoch_ = 0;

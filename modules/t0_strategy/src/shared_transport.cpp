@@ -18,7 +18,7 @@ int SharedTransport::init(std::string* error) {
     const std::string report_topic = std::string(gw::kTopicGwReports) + suffix;
     const std::string market_topic = std::string(gw::kTopicMdSnapshot) + suffix;
     const std::string signal_topic = std::string(gw::kTopicMdSignal) + suffix;
-    engine_.set_src_id(comm::kSrcEngine);
+    engine_.set_src_id(comm::kSrcT0);
     if (engine_.create_or_recover(gw::kCapT0Evt, std::string(gw::kTopicT0Evt) + suffix,
                                   MemoryType::Shared, config_.timing) != 0) {
         if (error) *error = "cannot create engine event channel";
@@ -136,7 +136,7 @@ bool SharedTransport::poll_signal(Event& event) {
 }
 
 bool SharedTransport::push(uint16_t type, const void* body, uint16_t size) {
-    return !closed_ && initialized_ && engine_.push(type, comm::kSrcEngine, body, size) == 0;
+    return !closed_ && initialized_ && engine_.push(type, comm::kSrcT0, body, size) == 0;
 }
 bool SharedTransport::publish(const wire::ChildOrderMsg& order) {
     return push(static_cast<uint16_t>(comm::MsgType::kChildOrder), &order, sizeof(order));

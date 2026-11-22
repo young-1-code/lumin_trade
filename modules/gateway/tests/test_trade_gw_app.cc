@@ -31,6 +31,7 @@ namespace {
 using lumin::comm::kSrcEngine;
 using lumin::comm::kSrcGateway;
 using lumin::comm::kSrcMdGateway;
+using lumin::comm::kSrcT0;
 using lumin::comm::MsgType;
 using lumin::gw::TradeGwApp;
 using lumin::gw::TradeGwConfig;
@@ -111,6 +112,23 @@ void test_fanout_projection_and_resync()
     assert(body_len == sizeof(parent));
     assert(std::memcmp(body, &parent, sizeof(parent)) == 0);
 
+    // T0 uses its own source id even though it shares the 0x0107 payload
+    // family. The source must survive both the live projection and RESYNC
+    // replay so query consumers can distinguish engine and T0 snapshots.
+    lumin::wire::T0EventMsg t0{};
+    t0.instance_id = 200;
+    t0.evt = 2;
+    t0.ts_ns = 123;
+    t0.direction = 1;
+    t0.confidence_ppm = 800000;
+    push_frame(engine_pub, static_cast<uint16_t>(MsgType::kT0Event), kSrcT0, 8, &t0, sizeof(t0));
+    assert(app.step(get_ns_monotonic()) == 0);
+    assert(pop_and_decode(fanout_sub, hdr, body, body_len));
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kT0Event));
+    assert(hdr.src_id == kSrcT0);
+    assert(body_len == sizeof(t0));
+    assert(std::memcmp(body, &t0, sizeof(t0)) == 0);
+
     // 首个 step:fanout 已被投影帧刷新,不再补心跳;reports 尚未发过帧
     // (last_frame_mono=0),按契约立即发一次启动心跳。先排空,后续 step
     // 才能用「通道为空」判断没有新帧。
@@ -123,7 +141,7 @@ void test_fanout_projection_and_resync()
 
     // --- ② 引擎 boot A 建立,不触发 RESYNC ---
     const lumin::wire::HeartbeatBody boot_a{0xAAAA, 0};
-    push_frame(engine_pub, static_cast<uint16_t>(MsgType::kHeartbeat), kSrcEngine, 8, &boot_a, sizeof(boot_a));
+    push_frame(engine_pub, static_cast<uint16_t>(MsgType::kHeartbeat), kSrcEngine, 9, &boot_a, sizeof(boot_a));
     assert(app.step(get_ns_monotonic()) == 0);
     assert(app.engine_boot_id() == 0xAAAA);
     assert(!app.engine_boot_changed());
@@ -132,7 +150,7 @@ void test_fanout_projection_and_resync()
 
     // --- ② 引擎 boot B 变化 → RESYNC 对 ---
     const lumin::wire::HeartbeatBody boot_b{0xBBBB, 0};
-    push_frame(engine_pub, static_cast<uint16_t>(MsgType::kHeartbeat), kSrcEngine, 9, &boot_b, sizeof(boot_b));
+    push_frame(engine_pub, static_cast<uint16_t>(MsgType::kHeartbeat), kSrcEngine, 10, &boot_b, sizeof(boot_b));
     assert(app.step(get_ns_monotonic()) == 0);
     assert(app.engine_boot_id() == 0xBBBB);
     assert(app.engine_boot_changed());
@@ -148,7 +166,7 @@ void test_fanout_projection_and_resync()
         assert(mark.boot_id == 0xBBBB);
         assert(mark.record_count == 0);
     }
-    // fanout 重放一条最新 ParentState:BEGIN → ParentState → END。
+    // fanout 重放最新 ParentState/T0Event:BEGIN → snapshots → END。
     assert(pop_and_decode(fanout_sub, hdr, body, body_len));
     assert(hdr.src_id == kSrcGateway);
     assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kResyncBegin));
@@ -160,10 +178,15 @@ void test_fanout_projection_and_resync()
     assert(body_len == sizeof(parent));
     assert(std::memcmp(body, &parent, sizeof(parent)) == 0);
     assert(pop_and_decode(fanout_sub, hdr, body, body_len));
+    assert(hdr.src_id == kSrcT0);
+    assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kT0Event));
+    assert(body_len == sizeof(t0));
+    assert(std::memcmp(body, &t0, sizeof(t0)) == 0);
+    assert(pop_and_decode(fanout_sub, hdr, body, body_len));
     assert(hdr.src_id == kSrcGateway);
     assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kResyncEnd));
     std::memcpy(&mark, body, sizeof(mark));
-    assert(mark.boot_id == 0xBBBB && mark.record_count == 1);
+    assert(mark.boot_id == 0xBBBB && mark.record_count == 2);
 
     // --- ③ md.snapshot 只计数,不投影 ---
     uint8_t md_body[16]{};
@@ -184,7 +207,7 @@ void test_fanout_projection_and_resync()
     assert(pop_and_decode(fanout_sub, hdr, body, body_len));
     assert(hdr.msg_type == static_cast<uint16_t>(MsgType::kHeartbeat));
     assert(hdr.src_id == kSrcGateway);
-    assert(hdr.seq == 5);  // 投影 1 → RESYNC_BEGIN/快照/END 2/3/4 → 到期心跳 5
+    assert(hdr.seq == 7);  // 投影 1/2 → RESYNC_BEGIN/快照/END 3..6 → 到期心跳 7
 }
 
 void test_external_report_bridge()

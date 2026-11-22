@@ -45,9 +45,10 @@ enum class MsgType : uint16_t {
 // 区分帧来源(如心跳 boot_id 变化判生产者重启)。
 // ---------------------------------------------------------------------------
 inline constexpr uint32_t kSrcGateway = 0;       // trade_gateway;4 预留 query_gateway(仅消费)
-inline constexpr uint32_t kSrcEngine = 1;        // 策略引擎;4 预留 query_gateway(仅消费)
+inline constexpr uint32_t kSrcEngine = 1;        // 策略引擎;5 预留 T0;4 预留 query_gateway(仅消费)
 inline constexpr uint32_t kSrcMdGateway = 2;     // 行情网关;4 预留 query_gateway(仅消费)
 inline constexpr uint32_t kSrcTradeManager = 3; // trade-manager;只发布命令
+inline constexpr uint32_t kSrcT0 = 5;            // 独立 T0 策略进程
 
 // ---------------------------------------------------------------------------
 // 通信层错误码(Spec §8):5xxxx 系统异常段内的 51xxx 通信子段;可失败函数
