@@ -70,13 +70,24 @@ class RedisCache {
     // failure; a failed GET must never be treated as an empty durable state.
     bool ping() { return client_.ping(); }
 
+    // The initial keyspace scan is the source for local recovery.  A failed
+    // scan must stay distinguishable from an empty namespace so state owners
+    // can fail closed instead of starting with an incomplete snapshot.
+    bool initial_scan_ok() const { return initial_scan_ok_.load(std::memory_order_acquire); }
+    // Name used by durable state owners; kept alongside initial_scan_ok for
+    // callers that want to describe the recovery boundary directly.
+    bool durable_load_ok() const { return initial_scan_ok(); }
+
     // 启动后台写线程，并从 Redis 加载前缀下的所有数据到本地。
     // 应在进程接受请求前调用；重复调用是安全的。
     void start()
     {
         std::lock_guard<std::mutex> lock(queue_mutex_);
         if (running_) return;
-        for (const auto& entry : client_.scan(key_prefix_)) {
+        std::vector<std::pair<std::string, std::string>> entries;
+        const bool scan_ok = client_.scan_checked(key_prefix_, entries);
+        initial_scan_ok_.store(scan_ok, std::memory_order_release);
+        for (const auto& entry : entries) {
             auto stored = std::make_shared<const std::string>(entry.second);
             auto& shard = shard_for(entry.first);
             std::unique_lock<std::shared_mutex> cache_lock(shard.mutex);
@@ -422,6 +433,7 @@ class RedisCache {
     std::thread worker_;
     bool running_ = false;
     bool stopping_ = false;
+    std::atomic<bool> initial_scan_ok_{true};
     std::atomic<std::size_t> pending_writes_{0};
     struct AtomicStats {
         std::atomic<std::size_t> local_hits{0}, redis_hits{0}, misses{0}, writes{0}, write_failures{0};

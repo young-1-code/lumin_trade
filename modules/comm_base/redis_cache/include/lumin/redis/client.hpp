@@ -23,6 +23,17 @@ class Client {
     virtual bool expire(std::string_view key, std::int64_t seconds) = 0;
     virtual std::int64_t ttl(std::string_view key) = 0;
     virtual std::vector<std::pair<std::string, std::string>> scan(std::string_view prefix) = 0;
+    // Checked variant used during durable state recovery.  The legacy vector
+    // API cannot distinguish an empty keyspace from a failed SCAN, so network
+    // clients should override this method and return false on transport or
+    // malformed-reply errors.  Existing lightweight clients remain source
+    // compatible through the default adapter.
+    virtual bool scan_checked(std::string_view prefix,
+                              std::vector<std::pair<std::string, std::string>>& out)
+    {
+        out = scan(prefix);
+        return true;
+    }
     virtual bool hget(std::string_view key, std::string_view field, std::string& value) = 0;
     virtual bool hset(std::string_view key, std::string_view field, std::string_view value) = 0;
     virtual bool hdel(std::string_view key, std::string_view field) = 0;
@@ -95,6 +106,11 @@ class PooledClient final : public Client {
     std::vector<std::pair<std::string, std::string>> scan(std::string_view prefix) override
     {
         return call([&](Client& c) { return c.scan(prefix); }, std::vector<std::pair<std::string, std::string>>{});
+    }
+    bool scan_checked(std::string_view prefix,
+                      std::vector<std::pair<std::string, std::string>>& out) override
+    {
+        return call([&](Client& c) { return c.scan_checked(prefix, out); });
     }
     bool hget(std::string_view key, std::string_view field, std::string& value) override
     {

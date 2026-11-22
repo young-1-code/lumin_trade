@@ -370,7 +370,11 @@ bool RedisStrategyStateStore::load(uint64_t parent_id, StrategySnapshot& snapsho
 bool RedisStrategyStateStore::load_all(std::vector<StrategySnapshot>& snapshots)
 {
     snapshots.clear();
-    if (!cache_.ping()) return false;
+    // RedisCache preloads the namespace during construction.  An empty local
+    // snapshot is only authoritative when that scan completed successfully;
+    // otherwise a transient SCAN outage could make the engine start with no
+    // executors and silently abandon live parent orders.
+    if (!cache_.durable_load_ok() || !cache_.ping()) return false;
     const std::string prefix = std::string(cache_.key_prefix()) + key_prefix_;
     for (const auto& entry : cache_.local_snapshot()) {
         if (entry.first.rfind(prefix, 0) != 0 || entry.first.size() == prefix.size()) continue;

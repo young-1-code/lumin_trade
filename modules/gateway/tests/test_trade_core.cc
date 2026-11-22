@@ -49,6 +49,16 @@ class MemoryRedis final : public lumin::redis::Client {
         }
         return result;
     }
+    bool scan_checked(std::string_view prefix,
+                      std::vector<std::pair<std::string, std::string>>& out) override
+    {
+        if (scan_fails) {
+            out.clear();
+            return false;
+        }
+        out = scan(prefix);
+        return true;
+    }
     bool hget(std::string_view, std::string_view, std::string&) override { return false; }
     bool hset(std::string_view, std::string_view, std::string_view) override { return false; }
     bool hdel(std::string_view, std::string_view) override { return false; }
@@ -57,6 +67,7 @@ class MemoryRedis final : public lumin::redis::Client {
     bool hincrby(std::string_view, std::string_view, std::int64_t, std::int64_t&) override { return false; }
 
     std::unordered_map<std::string, std::string> values;
+    bool scan_fails = false;
 };
 
 class ManualAdapter final : public ITradingAdapter {
@@ -134,6 +145,15 @@ void test_corrupt_redis_state_is_read_only()
     assert(adapter->state() == AdapterState::kDisconnected);
 }
 
+void test_redis_scan_failure_is_not_empty_state()
+{
+    MemoryRedis redis;
+    redis.scan_fails = true;
+    lumin::redis::RedisCache cache(redis, "lumin:gateway:");
+    assert(!cache.durable_load_ok());
+    assert(!cache.initial_scan_ok());
+}
+
 void test_memory_store_restart_preserves_order_and_sequence()
 {
     auto store = std::make_shared<MemoryStateStore>();
@@ -181,6 +201,7 @@ int main()
 {
     test_redis_recovery();
     test_corrupt_redis_state_is_read_only();
+    test_redis_scan_failure_is_not_empty_state();
     test_memory_store_restart_preserves_order_and_sequence();
     test_unknown_report_commit_failure_does_not_persist_dedup_marker();
 

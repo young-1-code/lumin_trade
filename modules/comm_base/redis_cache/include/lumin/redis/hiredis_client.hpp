@@ -32,6 +32,8 @@ class HiredisClient final : public Client {
     bool expire(std::string_view, std::int64_t) override;
     std::int64_t ttl(std::string_view) override;
     std::vector<std::pair<std::string, std::string>> scan(std::string_view) override;
+    bool scan_checked(std::string_view,
+                      std::vector<std::pair<std::string, std::string>>&) override;
     bool hget(std::string_view, std::string_view, std::string&) override;
     bool hset(std::string_view, std::string_view, std::string_view) override;
     bool hdel(std::string_view, std::string_view) override;

@@ -195,27 +195,52 @@ bool HiredisClient::hgetall(std::string_view k, std::vector<std::pair<std::strin
 }
 std::vector<std::pair<std::string, std::string>> HiredisClient::scan(std::string_view prefix)
 {
-    std::lock_guard l(mutex_);
     std::vector<std::pair<std::string, std::string>> out;
+    (void)scan_checked(prefix, out);
+    return out;
+}
+
+bool HiredisClient::scan_checked(std::string_view prefix,
+                                 std::vector<std::pair<std::string, std::string>>& out)
+{
+    std::lock_guard l(mutex_);
+    out.clear();
     std::string cursor = "0";
     do {
         auto* r = command(*impl_, [&](auto* c) {
             return redisCommand(c, "SCAN %s MATCH %b* COUNT 256", cursor.c_str(), prefix.data(), prefix.size());
         });
-        if (!r || r->type != REDIS_REPLY_ARRAY) {
+        if (!r || r->type != REDIS_REPLY_ARRAY || r->elements < 2 || r->element[0] == nullptr ||
+            r->element[1] == nullptr || r->element[1]->type != REDIS_REPLY_ARRAY) {
             if (r) freeReplyObject(r);
-            return out;
+            out.clear();
+            return false;
         }
         cursor.assign(r->element[0]->str, r->element[0]->len);
         for (size_t i = 0; i < r->element[1]->elements; i++) {
             auto* k = r->element[1]->element[i];
+            if (k == nullptr || k->type != REDIS_REPLY_STRING) {
+                freeReplyObject(r);
+                out.clear();
+                return false;
+            }
             auto* value_reply = command(*impl_, [&](auto* c) { return redisCommand(c, "GET %b", k->str, k->len); });
             if (value_reply && value_reply->type == REDIS_REPLY_STRING)
                 out.emplace_back(std::string(k->str, k->len), std::string(value_reply->str, value_reply->len));
+            else if (value_reply != nullptr && value_reply->type != REDIS_REPLY_NIL) {
+                freeReplyObject(value_reply);
+                freeReplyObject(r);
+                out.clear();
+                return false;
+            } else if (value_reply == nullptr) {
+                freeReplyObject(r);
+                out.clear();
+                return false;
+            }
             if (value_reply) freeReplyObject(value_reply);
         }
         freeReplyObject(r);
     } while (cursor != "0");
-    return out;
+    return true;
 }
 }  // namespace lumin::redis
