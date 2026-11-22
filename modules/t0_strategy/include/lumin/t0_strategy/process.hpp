@@ -52,13 +52,23 @@ public:
 
 private:
     bool handle_control(const lumin::wire::EntityCtrl& control, int64_t now_ns);
-    bool publish_cancels(const std::vector<lumin::wire::ChildCancelMsg>& cancels);
+    void queue_cancels(const std::vector<lumin::wire::ChildCancelMsg>& cancels);
+    bool flush_cancels();
+    bool flush_releases();
+    void confirm_release(const lumin::wire::ResvEvent& event);
     bool publish_signal_events(const std::vector<Event>& signals);
     bool publish_exposure_events(int64_t now_ns);
     bool recover_from(const std::function<bool(const std::function<void(uint64_t, const std::string&, int64_t)>&)>& replay,
                       std::string* error);
     bool append_event(const Event& event);
     bool track_resync(const Event& event);
+    bool remember_decision(const Event& event);
+    void confirm_order(const lumin::wire::ExecutionReport& report);
+    bool flush_orders(int64_t now_ns);
+    struct CommittedDecision {
+        lumin::wire::ChildOrderMsg order{};
+        int32_t grid_index{-1};
+    };
     T0Runtime runtime_;
     std::unique_ptr<IProcessTransport> transport_;
     std::atomic<bool> stopping_{false};
@@ -71,6 +81,10 @@ private:
     uint64_t resync_boot_id_{0};
     uint32_t resync_records_{0};
     std::unordered_map<uint64_t, int64_t> published_deviation_;
+    std::unordered_map<uint64_t, CommittedDecision> committed_decisions_;
+    std::unordered_map<uint64_t, lumin::wire::ChildOrderMsg> unconfirmed_orders_;
+    std::unordered_map<uint64_t, lumin::wire::ChildCancelMsg> pending_cancels_;
+    std::unordered_map<uint64_t, lumin::wire::ResvRequest> pending_releases_;
 };
 
 }  // namespace lumin::t0

@@ -30,6 +30,13 @@ public:
     void on_close_window();
     std::vector<Intent> decide(int64_t now_ns);
     void on_execution_report(const lumin::wire::ExecutionReport& report);
+    // Rebuild a committed decision before replaying its authoritative reports.
+    // grid_index=-1 identifies flat/protect intents; grid orders use the exact
+    // index because rounded prices can be shared by more than one level.
+    bool restore_child_order(const lumin::wire::ChildOrderMsg& order, int32_t grid_index);
+    int32_t child_grid_index(uint64_t client_order_id) const;
+    void advance_order_sequence(uint64_t sequence);
+    uint64_t next_order_sequence() const { return next_order_seq_; }
     std::vector<lumin::wire::ChildCancelMsg> cancel_orders(uint8_t reason) const;
     lumin::wire::ChildOrderMsg to_wire(const Intent& intent) const;
     lumin::wire::ResvRequest make_reserve_request(uint64_t request_id, int64_t now_ns) const;
@@ -61,7 +68,7 @@ private:
     Signal last_signal_{};
     bool has_signal_{false};
     int64_t deviation_qty_{0};
-    int64_t next_order_seq_{1};
+    uint64_t next_order_seq_{1};
     GridBook grid_;
     std::unordered_map<uint64_t, Child> children_;
     bool pause_requested_{false};

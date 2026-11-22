@@ -1,6 +1,8 @@
 #include "lumin/t0_strategy/runtime.hpp"
 
 #include <bit>
+#include <algorithm>
+#include <charconv>
 #include <cstring>
 #include <filesystem>
 #include <fcntl.h>
@@ -44,13 +46,8 @@ bool hex_decode(std::string_view encoded, void* output, size_t size) {
 }
 template <typename T>
 bool parse_integer(std::string_view value, T& output) {
-    try {
-        size_t used = 0;
-        const std::string text(value);
-        if constexpr (std::is_signed_v<T>) output = static_cast<T>(std::stoll(text, &used));
-        else output = static_cast<T>(std::stoull(text, &used));
-        return used == text.size();
-    } catch (...) { return false; }
+    const auto result = std::from_chars(value.data(), value.data() + value.size(), output);
+    return result.ec == std::errc{} && result.ptr == value.data() + value.size();
 }
 std::vector<std::string> split(std::string_view value, char separator) {
     std::vector<std::string> result;
@@ -101,6 +98,7 @@ bool encode_event(const Event& event, std::string& encoded) {
         case EventType::Timer: output << "T"; break;
         case EventType::ResyncBegin: output << "B|" << hex_encode(&event.resync, sizeof(event.resync)); break;
         case EventType::ResyncEnd: output << "E|" << hex_encode(&event.resync, sizeof(event.resync)); break;
+        case EventType::ChildDecision: output << "O|" << hex_encode(&event.order, sizeof(event.order)) << '|' << event.grid_index; break;
         default: return false;
     }
     encoded = output.str();
@@ -111,6 +109,13 @@ bool decode_event(std::string_view encoded, Event& event) {
     const auto fields = split(encoded, '|');
     if (fields.size() < 2 || fields[0] != "v1") return false;
     event = Event{};
+    if (fields[1] == "O") {
+        if (fields.size() != 4 || !hex_decode(fields[2], &event.order, sizeof(event.order)) ||
+            !parse_integer(fields[3], event.grid_index)) return false;
+        event.type = EventType::ChildDecision;
+        event.t0_instance_id = event.order.parent_id;
+        return event.t0_instance_id != 0 && event.order.client_order_id != 0;
+    }
     if (fields[1] == "B" || fields[1] == "E") {
         if (fields.size() != 3 || !hex_decode(fields[2], &event.resync, sizeof(event.resync))) return false;
         event.type = fields[1] == "B" ? EventType::ResyncBegin : EventType::ResyncEnd;
@@ -157,6 +162,12 @@ void IntentSender::requeue_orders(std::vector<lumin::wire::ChildOrderMsg> orders
     orders.insert(orders.end(), std::make_move_iterator(orders_.begin()),
                   std::make_move_iterator(orders_.end()));
     orders_.swap(orders);
+}
+
+void IntentSender::discard_order(uint64_t client_order_id) {
+    orders_.erase(std::remove_if(orders_.begin(), orders_.end(), [client_order_id](const auto& order) {
+        return order.client_order_id == client_order_id;
+    }), orders_.end());
 }
 
 void EventPump::push(Event event) { queue_.push_back(std::move(event)); }
@@ -239,19 +250,29 @@ void T0Runtime::handle(const Event& event) {
             break;
         case EventType::Timer:
         case EventType::ResyncBegin:
-        case EventType::ResyncEnd: break;
+        case EventType::ResyncEnd:
+        case EventType::ChildDecision: break;
     }
 }
 
 size_t T0Runtime::decide_all(int64_t now_ns) {
     size_t count = 0;
     for (auto& pair : instances_) {
+        pair.second->advance_order_sequence(next_order_seq_);
         for (const Intent& intent : pair.second->decide(now_ns)) {
             sender_.enqueue(intent, pair.second->config());
             ++count;
         }
+        next_order_seq_ = std::max(next_order_seq_, pair.second->next_order_sequence());
     }
     return count;
+}
+
+bool T0Runtime::restore_child_order(const lumin::wire::ChildOrderMsg& order, int32_t grid_index) {
+    T0Instance* instance = find(order.parent_id);
+    if (instance == nullptr || !instance->restore_child_order(order, grid_index)) return false;
+    next_order_seq_ = std::max(next_order_seq_, instance->next_order_sequence());
+    return true;
 }
 
 std::vector<lumin::wire::ChildOrderMsg> T0Runtime::drain_orders() { return sender_.drain_orders(); }
@@ -283,35 +304,60 @@ bool Journal::append(uint64_t t0_instance_id, const std::string& event, int64_t 
 }
 
 bool Journal::replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const {
+    std::error_code error;
+    const auto status = std::filesystem::status(path_, error);
+    if (error == std::errc::no_such_file_or_directory) return true;
+    if (error || !std::filesystem::is_regular_file(status)) return false;
     std::ifstream input(path_);
-    if (!input) return true;
+    if (!input) return false;
     std::string line;
+    std::streamoff complete_bytes = 0;
     while (std::getline(input, line)) {
-        if (input.eof()) break;  // ignore a partially written final line
+        if (input.eof()) {
+            // A torn tail was never committed by append(). Remove it before
+            // another append, otherwise the next valid record would become
+            // part of the malformed line on the following restart.
+            input.close();
+            std::filesystem::resize_file(path_, static_cast<uintmax_t>(complete_bytes), error);
+            if (error) return false;
+            const int fd = ::open(path_.c_str(), O_WRONLY);
+            if (fd < 0) return false;
+            const int result = ::fsync(fd);
+            (void)::close(fd);
+            return result == 0;
+        }
         std::istringstream stream(line);
         uint64_t id = 0;
         int64_t ts = 0;
         std::string event;
         if (!(stream >> id >> ts >> event)) {
-            // append() always writes a newline, so an unterminated final line
-            // is a torn record. Ignore that tail while rejecting corruption
-            // in any complete record.
-            if (input.eof()) break;
             return false;
         }
         handler(id, event, ts);
+        complete_bytes = input.tellg();
+    }
+    return !input.bad();
+}
+
+bool RedisJournal::read_snapshot(std::string& value) const {
+    // The initial checked SCAN is the single-writer journal's recovery
+    // snapshot. A failed GET followed by a successful PING proves neither
+    // absence nor completeness, so never use that pair to create empty state.
+    if (!cache_.durable_load_ok()) return false;
+    value.clear();
+    const std::string full_key = std::string(cache_.key_prefix()) + key_;
+    for (const auto& entry : cache_.local_snapshot()) {
+        if (entry.first == full_key) { value = entry.second; break; }
     }
     return true;
 }
 
 bool RedisJournal::append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns) {
-    // RedisCache::get returns false both for a missing key and for a failed
-    // command.  Probe the connection first and again after a failed read so a
-    // transient outage cannot make us overwrite the durable journal with a
-    // newly created empty value.
-    if (!cache_.ping()) return false;
     std::string current;
-    if (!cache_.get(key_, current) && !cache_.ping()) return false;
+    if (!read_snapshot(current)) return false;
+    // Redis SET is atomic; an unterminated journal cannot be a committed
+    // snapshot and must not be joined to a new record.
+    if (!current.empty() && current.back() != '\n') return false;
     std::ostringstream line;
     line << t0_instance_id << '\t' << ts_ns << '\t' << event << '\n';
     current += line.str();
@@ -320,11 +366,8 @@ bool RedisJournal::append(uint64_t t0_instance_id, const std::string& event, int
 
 bool RedisJournal::replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const {
     std::string current;
-    if (!cache_.get(key_, current)) {
-        // An absent journal is a valid first start, but an unavailable Redis
-        // store must fail recovery closed.
-        return cache_.ping();
-    }
+    if (!read_snapshot(current)) return false;
+    if (!current.empty() && current.back() != '\n') return false;
     return replay_text(current, handler);
 }
 

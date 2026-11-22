@@ -25,6 +25,7 @@ enum class EventType : uint8_t {
     Timer,
     ResyncBegin,
     ResyncEnd,
+    ChildDecision,
 };
 
 struct Event {
@@ -38,6 +39,8 @@ struct Event {
     lumin::wire::ResvEvent reservation{};
     lumin::wire::EntityCtrl control{};
     lumin::wire::ResyncMark resync{};
+    lumin::wire::ChildOrderMsg order{};
+    int32_t grid_index{-1};
 };
 
 // Durable event encoding shared by the local WAL and the optional Redis mirror.
@@ -54,6 +57,7 @@ public:
     // accept it. The caller can then fail closed and let its supervisor retry
     // without silently losing the generated child intents.
     void requeue_orders(std::vector<lumin::wire::ChildOrderMsg> orders);
+    void discard_order(uint64_t client_order_id);
     size_t size() const { return orders_.size(); }
 
 private:
@@ -83,6 +87,8 @@ public:
     size_t decide_all(int64_t now_ns);
     std::vector<lumin::wire::ChildOrderMsg> drain_orders();
     void requeue_orders(std::vector<lumin::wire::ChildOrderMsg> orders);
+    void discard_order(uint64_t client_order_id) { sender_.discard_order(client_order_id); }
+    bool restore_child_order(const lumin::wire::ChildOrderMsg& order, int32_t grid_index);
     size_t pending_orders() const { return sender_.size(); }
     EventPump& pump() { return pump_; }
     const EventPump& pump() const { return pump_; }
@@ -92,6 +98,9 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<T0Instance>> instances_;
     EventPump pump_;
     IntentSender sender_;
+    // All T0 instances in this runtime share the low 32-bit sequence. Their
+    // account/day prefix retains bit63=1, separate from the algorithm engine.
+    uint64_t next_order_seq_{1};
 };
 
 class Journal final {
@@ -113,8 +122,10 @@ public:
         : cache_(cache), key_(std::move(key)) {}
     bool append(uint64_t t0_instance_id, const std::string& event, int64_t ts_ns);
     bool replay(const std::function<void(uint64_t, const std::string&, int64_t)>& handler) const;
+    bool durable_load_ok() const { return cache_.durable_load_ok(); }
 
 private:
+    bool read_snapshot(std::string& value) const;
     lumin::redis::RedisCache& cache_;
     std::string key_;
 };

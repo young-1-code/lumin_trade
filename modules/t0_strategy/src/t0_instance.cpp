@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <utility>
 
 namespace lumin::t0 {
@@ -193,7 +195,7 @@ bool T0Instance::guard(const Intent& intent, int64_t now_ns) const {
         if (child.side == kBuy) pending_buy += remaining;
         else pending_sell += remaining;
     }
-    return intent.symbol == config_.symbol && IntentGuard::check(
+    return intent.client_order_id != 0 && intent.symbol == config_.symbol && IntentGuard::check(
         intent, GuardContext{deviation_qty_, pending_buy, pending_sell, market_.last_e4,
                              config_.max_deviation_qty, config_.band_step_ppm, config_.chase_limit_ppm,
                              availability_.available_trade_qty, now_ns, last_signal_.ts_ns,
@@ -303,7 +305,41 @@ std::vector<lumin::wire::ChildCancelMsg> T0Instance::cancel_orders(uint8_t reaso
 }
 
 uint64_t T0Instance::next_client_order_id() {
+    if (next_order_seq_ > std::numeric_limits<uint32_t>::max()) return 0;
     return (config_.t0_instance_id & 0xFFFFFFFF00000000ULL) | static_cast<uint64_t>(next_order_seq_++);
+}
+
+void T0Instance::advance_order_sequence(uint64_t sequence) {
+    next_order_seq_ = std::max(next_order_seq_, sequence);
+}
+
+int32_t T0Instance::child_grid_index(uint64_t client_order_id) const {
+    const auto child = children_.find(client_order_id);
+    return child == children_.end() ? -2 : child->second.level;
+}
+
+bool T0Instance::restore_child_order(const lumin::wire::ChildOrderMsg& order, int32_t grid_index) {
+    const uint64_t sequence = order.client_order_id & 0xFFFFFFFFULL;
+    const bool grid = order.source == static_cast<uint8_t>(IntentSource::Grid);
+    if (order.parent_id != config_.t0_instance_id || order.client_order_id == 0 || sequence == 0 ||
+        (order.client_order_id & 0xFFFFFFFF00000000ULL) != (config_.t0_instance_id & 0xFFFFFFFF00000000ULL) ||
+        std::string(order.symbol, strnlen(order.symbol, sizeof(order.symbol))) != config_.symbol ||
+        order.acct_id != config_.acct_id || order.prod_id != config_.prod_id ||
+        order.qty <= 0 || order.price <= 0 || (order.side != kBuy && order.side != kSell) ||
+        order.source < static_cast<uint8_t>(IntentSource::Grid) ||
+        order.source > static_cast<uint8_t>(IntentSource::Protect) ||
+        (grid && (grid_index < 0 || static_cast<size_t>(grid_index) >= grid_.states().size())) ||
+        (grid && (order.side == kSell) != (static_cast<uint32_t>(grid_index) >= config_.band_levels)) ||
+        (!grid && grid_index != -1)) return false;
+    const auto existing = children_.find(order.client_order_id);
+    if (existing != children_.end()) {
+        return existing->second.level == grid_index && existing->second.side == order.side &&
+               existing->second.requested == order.qty;
+    }
+    children_.emplace(order.client_order_id, Child{grid_index, order.side, order.qty, 0});
+    if (grid) grid_.mark_ordered(static_cast<size_t>(grid_index));
+    advance_order_sequence(sequence + 1);
+    return true;
 }
 
 lumin::wire::ChildOrderMsg T0Instance::to_wire(const Intent& intent) const {
