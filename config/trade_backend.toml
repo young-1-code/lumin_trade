@@ -8,5 +8,12 @@ market_replay = false
 market_replay_interval_ms = 3000
 trade_manager_grpc_addr = "127.0.0.1:55052"
 trade_manager_grpc_token = ""
+# For remote gRPC, use https:// and configure the issuing CA as needed.
+# trade_manager_grpc_tls_ca_file = "/etc/lumin/tls/server-ca.crt"
+# trade_manager_grpc_tls_cert_file = "/etc/lumin/tls/trade-backend.crt"
+# trade_manager_grpc_tls_key_file = "/etc/lumin/tls/trade-backend.key"
 query_gateway_grpc_addr = "127.0.0.1:55054"
 query_gateway_grpc_token = ""
+# query_gateway_grpc_tls_ca_file = "/etc/lumin/tls/server-ca.crt"
+# query_gateway_grpc_tls_cert_file = "/etc/lumin/tls/trade-backend.crt"
+# query_gateway_grpc_tls_key_file = "/etc/lumin/tls/trade-backend.key"

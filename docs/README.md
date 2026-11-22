@@ -22,6 +22,7 @@ docs/
 | 文档 | 内容 |
 |---|---|
 | [AI信号源使用说明](guides/AI信号源使用说明.md) | `modules/ai_signal` 的目录、调用、数据约定和测试命令 |
+| [gRPC TLS 配置](guides/grpc-security.md) | 交易管理与只读查询服务的 TLS、双向证书和 BFF 配置 |
 
 模块怎么构建、边界在哪，还是看该模块自己的 `README.md`。这里只收跨文件、不适合塞进模块 README 的说明。
 
