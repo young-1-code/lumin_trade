@@ -15,6 +15,7 @@ import { createTradeMysqlRepository, loadMysqlConfig } from './storage/tradeMysq
 import type { AuthUser } from './auth/authService.js';
 import { CODES } from './domain/seed.js';
 import type { GrpcTlsOptions } from './gateway/grpcTransport.js';
+import { LedgerQueryClient, TradeHistoryQueryClient, type TradeQueryClient } from './gateway/tradeQuery.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
@@ -42,6 +43,9 @@ export interface AppOptions {
   storageMode?: 'memory' | 'mysql' | 'database';
   /** Reject local write fallbacks when no trade-manager/gateway is configured. */
   requireRealData?: boolean;
+  tradeQuery?: TradeQueryClient;
+  /** Only enabled by embedded tests/local demos; production must use trade-manager. */
+  allowLocalQuery?: boolean;
   envFile?: string;
   /** 测试或嵌入场景注入带账户授权范围的认证服务。 */
   auth?: AuthService;
@@ -117,7 +121,15 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       ? new TradeHistoryGrpcClient(options.tradeManagerAddress, options.tradeManagerToken, options.tradeManagerTls)
       : undefined
   );
-  const shouldHydrateTradeHistory = options.hydrateTradeHistory ?? Boolean(useDatabase && tradeHistory);
+  const allowLocalQuery = options.allowLocalQuery ?? storageMode === 'memory';
+  const tradeQuery = options.tradeQuery
+    ?? (tradeHistory ? new TradeHistoryQueryClient(tradeHistory) : undefined)
+    ?? (allowLocalQuery ? new LedgerQueryClient(ledger) : undefined);
+  const localQuery = tradeQuery instanceof LedgerQueryClient;
+  // Durable query mode must not rebuild a second business ledger in BFF
+  // memory. Hydration remains available only for explicitly enabled embedded
+  // tests/local projections.
+  const shouldHydrateTradeHistory = options.hydrateTradeHistory ?? Boolean(allowLocalQuery && useDatabase && tradeHistory);
   if (tradeHistory && shouldHydrateTradeHistory) {
     try {
       const snapshot = await tradeHistory.snapshot(ledger.accounts().map((account) => account.acctId));
@@ -137,6 +149,8 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     auth,
     idempotency,
     tradeManager,
+    tradeQuery,
+    localQuery,
     allowLocalMutations: !useDatabase && !options.requireRealData,
   });
   await registerPush(app, {

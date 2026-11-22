@@ -23,6 +23,9 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
   BFF 从 admin-backend 的 MySQL 表读取资金账号、账号权限和登录用户；交易订单、成交、
   持仓、资金及母单事实仍由 trade-manager/query_gateway 提供。数据库模式不加载本地
   seed，也不会在网关未连接时静默回退到内存写入。
+- 订单、成交、母单查询统一通过 `TradeQueryClient` 读取 trade-manager 的持久化事实。
+  生产模式未连接查询服务时直接返回 503，不回退到本地内存数据；内存查询适配器只用于
+  `storage_mode = "memory"` 的测试和本地嵌入运行。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
 - T0 实例的 REST 查询和创建/动作在当前进程链路可用。BFF 先通过 `CreateT0/T0Action` 写入
   trade-manager，再建立本地只读镜像；命令回执期间实例会带 `controlPending`，不会把

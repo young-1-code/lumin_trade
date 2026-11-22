@@ -1,6 +1,7 @@
 import type http2 from 'node:http2';
 import { GrpcTransport, type GrpcTlsOptions } from './grpcTransport.js';
 import type { Fill, Order, ParentOrder, Side } from '../domain/types.js';
+import { codeName } from '../domain/seed.js';
 
 type Decoded = Map<number, bigint | string>;
 
@@ -161,7 +162,7 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
       acctId: accountNames.get(id(bigint(fields, 5))) ?? id(bigint(fields, 5)),
       bizType: bizType(bigint(fields, 16)),
       code: string(fields, 6),
-      codeName: string(fields, 6),
+      codeName: codeName(string(fields, 6)),
       side: side(bigint(fields, 15)),
       orderType: orderType(bigint(fields, 17)),
       price: id(signed(fields, 9)) || null,
@@ -188,7 +189,7 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
       acctId: accountNames.get(id(bigint(fields, 5))) ?? id(bigint(fields, 5)),
       bizType: bizType(bigint(fields, 16)),
       code: string(fields, 6),
-      codeName: string(fields, 6),
+      codeName: codeName(string(fields, 6)),
       side: side(bigint(fields, 15)),
       targetQty: quantity,
       filledQty,
@@ -213,7 +214,7 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
       orderId: `GW-${orderId}`,
       acctId: accountNames.get(id(bigint(fields, 6))) ?? id(bigint(fields, 6)),
       code: string(fields, 7),
-      codeName: string(fields, 7),
+      codeName: codeName(string(fields, 7)),
       side: order?.side ?? 'buy',
       price,
       quantity,

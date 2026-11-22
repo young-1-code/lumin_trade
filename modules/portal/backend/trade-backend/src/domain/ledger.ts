@@ -381,12 +381,12 @@ export class Ledger {
     return [...this.watchlistCatalog];
   }
 
-  boot(accountIds?: readonly string[]) {
+  boot(accountIds?: readonly string[], includeOrders = true) {
     return {
       accounts: this.accounts().filter((account) => !accountIds || accountIds.includes(account.acctId)),
       codes: this.codes(),
       watchlist: this.watchlist(),
-      orders: this.listOrders({ accountIds }),
+      orders: includeOrders ? this.listOrders({ accountIds }) : [],
       serverTime: Date.now(),
     };
   }

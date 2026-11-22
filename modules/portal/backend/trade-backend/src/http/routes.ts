@@ -6,6 +6,7 @@ import {
   ApiError,
   type CancelBatchFilter,
   type ParentAction,
+  type ParentOrder,
   type ParentStatus,
   type PlaceOrderRequest,
   type CreateT0Request,
@@ -13,12 +14,16 @@ import {
 } from '../domain/types.js';
 import type { IdempotencyStore } from './idempotency.js';
 import type { TradeManagerClient } from '../gateway/tradeManagerGrpc.js';
+import type { TradeQueryClient } from '../gateway/tradeQuery.js';
 
 interface Deps {
   ledger: Ledger;
   auth: AuthService;
   idempotency: IdempotencyStore;
   tradeManager?: TradeManagerClient;
+  tradeQuery?: TradeQueryClient;
+  /** True only for the explicit memory-mode test/demo adapter. */
+  localQuery?: boolean;
   /** Production must never mutate the process-local projection as a fallback. */
   allowLocalMutations?: boolean;
 }
@@ -75,6 +80,21 @@ function operationScope(request: FastifyRequest, userId: string, acctId?: string
 export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   const { ledger, auth, idempotency } = deps;
   const allowLocalMutations = deps.allowLocalMutations ?? true;
+  const localProjection = deps.localQuery ?? false;
+  const requireTradeQuery = (): TradeQueryClient => {
+    if (!deps.tradeQuery) {
+      throw new ApiError(50304, '交易查询服务未连接，无法读取交易事实', 503);
+    }
+    return deps.tradeQuery;
+  };
+  const requireLocalProjection = (message: string): void => {
+    if (!localProjection) throw new ApiError(50305, message, 503);
+  };
+  const localIdempotency = !deps.tradeManager;
+  const replayLocal = (request: FastifyRequest, reply: FastifyReply, scope: string): boolean =>
+    localIdempotency && replay(idempotency, request, reply, scope);
+  const rememberResult = (request: FastifyRequest, data: unknown, scope: string): unknown =>
+    localIdempotency ? remember(idempotency, request, data, scope) : { code: 0, message: 'ok', data };
   const requireWritePath = () => {
     if (!allowLocalMutations && !deps.tradeManager) {
       throw new ApiError(50302, '交易写入服务未连接，已禁止使用本地内存回退', 503);
@@ -130,10 +150,13 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.get('/api/v1/boot', (request, reply) => {
+  app.get('/api/v1/boot', async (request, reply) => {
     try {
       const session = guard(request);
-      ok(reply, ledger.boot(accountIds(session)));
+      const accounts = accountIds(session);
+      const base = ledger.boot(accounts, false);
+      const durableOrders = await requireTradeQuery().listOrders({ accountIds: accounts });
+      ok(reply, { ...base, orders: durableOrders });
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -156,17 +179,20 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       auth.requireAccount(session, input?.acctId);
       requireWritePath();
       const scope = operationScope(request, session.userId, input.acctId);
-      if (replay(idempotency, request, reply, scope)) {
+      if (replayLocal(request, reply, scope)) {
         return;
       }
       const keyHeader = request.headers['idempotency-key'];
       const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
         ? keyHeader
         : `http-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const order = deps.tradeManager
-        ? ledger.ingestGatewayOrder(await deps.tradeManager.placeOrder(input, commandKey, session.name), session.name)
+      const managerOrder = deps.tradeManager
+        ? await deps.tradeManager.placeOrder(input, commandKey, session.name)
+        : undefined;
+      const order = managerOrder
+        ? (deps.localQuery ? ledger.ingestGatewayOrder(managerOrder, session.name) : managerOrder)
         : ledger.placeOrder(input, session.name);
-      void reply.status(200).send(remember(idempotency, request, order, scope));
+      void reply.status(200).send(rememberResult(request, order, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -177,10 +203,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const session = guard(request);
       requireWritePath();
       const { orderId } = request.params as { orderId: string };
-      const current = ledger.getOrder(orderId);
+      const current = await requireTradeQuery().getOrder(orderId, accountIds(session));
       auth.requireAccount(session, current.acctId);
       const scope = operationScope(request, session.userId, current.acctId);
-      if (replay(idempotency, request, reply, scope)) {
+      if (replayLocal(request, reply, scope)) {
         return;
       }
       if (deps.tradeManager) {
@@ -190,8 +216,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           : `cancel-${Date.now()}-${Math.random().toString(36).slice(2)}`;
         await deps.tradeManager.cancelOrder(orderId, commandKey, session.name, current.acctId);
       }
-      ledger.cancelOrder(orderId, session.name);
-      void reply.status(200).send(remember(idempotency, request, null, scope));
+      if (!deps.tradeManager || deps.localQuery) ledger.cancelOrder(orderId, session.name);
+      void reply.status(200).send(rememberResult(request, null, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -205,12 +231,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const requestedAccount = filter?.acctId;
       if (requestedAccount) auth.requireAccount(session, requestedAccount);
       const scope = operationScope(request, session.userId, requestedAccount);
-      if (replay(idempotency, request, reply, scope)) {
+      if (replayLocal(request, reply, scope)) {
         return;
       }
+      let managerCancelled = 0;
       if (deps.tradeManager) {
-        const candidates = ledger
-          .listOrders({ acctId: requestedAccount, accountIds: accountIds(session) })
+        const candidates = (await requireTradeQuery().listOrders({ acctId: requestedAccount, accountIds: accountIds(session) }))
           .filter((order) => order.status === 'submitted' || order.status === 'partial')
           .filter((order) => !filter.ids?.length || filter.ids.includes(order.orderId))
           .filter((order) => !filter.bizType || order.bizType === filter.bizType)
@@ -231,34 +257,41 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           if (managerResult.cancelled !== candidates.length) {
             throw new ApiError(20002, '交易管理器未能撤销全部委托', 502);
           }
+          managerCancelled = managerResult.cancelled;
         }
       }
-      const result = ledger.cancelBatch(filter, session.name, accountIds(session));
-      void reply.status(200).send(remember(idempotency, request, result, scope));
+      const result = deps.tradeManager && !deps.localQuery
+        ? { cancelled: managerCancelled }
+        : ledger.cancelBatch(filter, session.name, accountIds(session));
+      void reply.status(200).send(rememberResult(request, result, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.get('/api/v1/orders', (request, reply) => {
+  app.get('/api/v1/orders', async (request, reply) => {
     try {
       const session = guard(request);
       const query = request.query as { acctId?: string; status?: string };
       if (query.acctId) auth.requireAccount(session, query.acctId);
-      ok(reply, ledger.listOrders({ ...query, accountIds: accountIds(session) }));
+      const accounts = accountIds(session);
+      const durable = await requireTradeQuery().listOrders({ ...query, accountIds: accounts });
+      ok(reply, durable);
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.get('/api/v1/fills', (request, reply) => {
+  app.get('/api/v1/fills', async (request, reply) => {
     try {
       const session = guard(request);
       const query = request.query as { acctId?: string; date?: string };
       // 成交页如果没有显式账户，默认当前会话的首选账户；永远不返回会话范围外的数据。
       const acctId = query.acctId ?? session.accounts[0]?.acctId;
       if (acctId) auth.requireAccount(session, acctId);
-      ok(reply, ledger.listFills({ ...query, acctId, accountIds: accountIds(session) }));
+      const accounts = accountIds(session);
+      const durable = await requireTradeQuery().listFills({ ...query, acctId, accountIds: accounts });
+      ok(reply, durable);
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -267,6 +300,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/api/v1/positions', (request, reply) => {
     try {
       const session = guard(request);
+      requireLocalProjection('持仓、资金查询服务尚未接入交易事实中心');
       const { acct } = request.query as { acct?: string };
       ok(reply, ledger.positions(auth.requireAccount(session, acct)));
     } catch (caught) {
@@ -274,23 +308,25 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.get('/api/v1/parent-orders', (request, reply) => {
+  app.get('/api/v1/parent-orders', async (request, reply) => {
     try {
       const session = guard(request);
       const { status } = request.query as { status?: ParentStatus };
-      ok(reply, ledger.listParents(status, accountIds(session)));
+      const accounts = accountIds(session);
+      const durable = await requireTradeQuery().listParents({ status, accountIds: accounts });
+      ok(reply, durable);
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.get('/api/v1/parent-orders/:parentId', (request, reply) => {
+  app.get('/api/v1/parent-orders/:parentId', async (request, reply) => {
     try {
       const session = guard(request);
       const { parentId } = request.params as { parentId: string };
-      const detail = ledger.getParent(parentId);
-      auth.requireAccount(session, detail.parent.acctId);
-      ok(reply, detail);
+      const durable = await requireTradeQuery().getParent(parentId, accountIds(session));
+      auth.requireAccount(session, durable.parent.acctId);
+      ok(reply, durable);
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -302,28 +338,34 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const input = request.body as { acctId?: string };
       auth.requireAccount(session, input?.acctId);
       requireWritePath();
+      if (deps.tradeManager && !deps.tradeManager.createParent) {
+        throw new ApiError(50303, '母单命令通道尚未接入', 503);
+      }
       // Validate before crossing the process boundary. A malformed request
       // must never create an orphan parent in trade-manager.
       ledger.validateCreateParent(request.body as never);
       const scope = operationScope(request, session.userId, input.acctId);
-      if (replay(idempotency, request, reply, scope)) {
+      if (replayLocal(request, reply, scope)) {
         return;
       }
       const keyHeader = request.headers['idempotency-key'];
       const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
         ? keyHeader
         : `parent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-      const createdParent = deps.tradeManager?.createParent
-        ? ledger.createParent(
-            request.body as never,
-            session.name,
-            (await deps.tradeManager.createParent(request.body as never, commandKey, session.name)).parentId,
-          )
-        : ledger.createParent(request.body as never, session.name);
-      const parent = deps.tradeManager?.createParent
-        ? ledger.markParentControlPending(createdParent.parentId)
-        : createdParent;
-      void reply.status(200).send(remember(idempotency, request, parent, scope));
+      let parent: ParentOrder;
+      if (deps.tradeManager?.createParent) {
+        const created = await deps.tradeManager.createParent(request.body as never, commandKey, session.name);
+        if (deps.localQuery) {
+          const createdParent = ledger.createParent(request.body as never, session.name, created.parentId);
+          parent = ledger.markParentControlPending(createdParent.parentId);
+        } else {
+          const durable = await requireTradeQuery().getParent(created.parentId, accountIds(session));
+          parent = { ...durable.parent, controlPending: true };
+        }
+      } else {
+        parent = ledger.createParent(request.body as never, session.name);
+      }
+      void reply.status(200).send(rememberResult(request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -334,9 +376,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const session = guard(request);
       const { parentId } = request.params as { parentId: string };
       const body = request.body as { action: ParentAction } & Record<string, unknown>;
-      const current = ledger.getParent(parentId);
+      const current = await requireTradeQuery().getParent(parentId, accountIds(session));
       auth.requireAccount(session, current.parent.acctId);
       requireWritePath();
+      if (deps.tradeManager && !deps.tradeManager.parentAction) {
+        throw new ApiError(50303, '母单控制命令通道尚未接入', 503);
+      }
       // Validate the local state and amend payload before forwarding to the
       // external strategy process, otherwise a rejected BFF request could
       // still mutate the live strategy.
@@ -350,13 +395,15 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         }
       }
       const scope = operationScope(request, session.userId, current.parent.acctId);
-      if (replay(idempotency, request, reply, scope)) {
+      if (replayLocal(request, reply, scope)) {
         return;
       }
       // Apply the optimistic transition before crossing the process boundary.
       // A fast strategy CtrlAck can otherwise arrive between the trade-manager RPC
       // and this local update and be lost or immediately overwritten.
-      const optimistic = ledger.parentAction(parentId, body.action, body, session.name);
+      const optimistic = deps.localQuery
+        ? ledger.parentAction(parentId, body.action, body, session.name)
+        : { ...current.parent, controlPending: Boolean(deps.tradeManager?.parentAction) };
       if (deps.tradeManager?.parentAction) {
         const keyHeader = request.headers['idempotency-key'];
         const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
@@ -373,12 +420,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           // If a CtrlAck already settled the optimistic action, preserve that
           // authoritative result. Otherwise restore the full pre-action
           // snapshot, including amend quantity and signal parameters.
-          if (ledger.getParent(parentId).parent.controlPending) ledger.rollbackParentControl(parentId);
+          if (deps.localQuery && ledger.getParent(parentId).parent.controlPending) ledger.rollbackParentControl(parentId);
           throw caught;
         }
       }
-      const parent = deps.tradeManager?.parentAction ? ledger.getParent(parentId).parent : optimistic;
-      void reply.status(200).send(remember(idempotency, request, parent, scope));
+      const parent = deps.tradeManager?.parentAction && !deps.localQuery
+        ? optimistic
+        : deps.tradeManager?.parentAction ? ledger.getParent(parentId).parent : optimistic;
+      void reply.status(200).send(rememberResult(request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -387,6 +436,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/api/v1/t0-instances', (request, reply) => {
     try {
       const session = guard(request);
+      requireLocalProjection('T0 查询服务尚未接入交易事实中心');
       ok(reply, ledger.listInstances(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
@@ -396,6 +446,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/api/v1/t0-instances/:instanceId', (request, reply) => {
     try {
       const session = guard(request);
+      requireLocalProjection('T0 查询服务尚未接入交易事实中心');
       const { instanceId } = request.params as { instanceId: string };
       const detail = ledger.getInstance(instanceId);
       auth.requireAccount(session, detail.instance.acctId);
@@ -408,6 +459,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/t0-instances', async (request, reply) => {
     try {
       const session = guard(request);
+      requireLocalProjection('T0 命令事实查询服务尚未接入，暂不接受本地状态写入');
       const input = request.body as CreateT0Request;
       auth.requireAccount(session, input?.acctId);
       requireT0WritePath('create');
@@ -415,7 +467,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       // creating a durable command in trade-manager.
       ledger.validateCreateInstance(input);
       const scope = operationScope(request, session.userId, input.acctId);
-      if (replay(idempotency, request, reply, scope)) {
+      if (replayLocal(request, reply, scope)) {
         return;
       }
       const keyHeader = request.headers['idempotency-key'];
@@ -454,7 +506,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       } else {
         instance = ledger.createInstance(input, session.name);
       }
-      void reply.status(200).send(remember(idempotency, request, instance, scope));
+      void reply.status(200).send(rememberResult(request, instance, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -463,6 +515,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/t0-instances/:instanceId/actions', async (request, reply) => {
     try {
       const session = guard(request);
+      requireLocalProjection('T0 命令事实查询服务尚未接入，暂不接受本地状态写入');
       const { instanceId } = request.params as { instanceId: string };
       const body = request.body as { action: T0Action } & Record<string, unknown>;
       const { action } = body;
@@ -476,7 +529,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
         throw new ApiError(40901, 'T0 上一个动作仍在等待策略确认', 409);
       }
       const scope = operationScope(request, session.userId, current.instance.acctId);
-      if (replay(idempotency, request, reply, scope)) {
+      if (replayLocal(request, reply, scope)) {
         return;
       }
       const keyHeader = request.headers['idempotency-key'];
@@ -501,7 +554,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       } else {
         instance = ledger.instanceAction(instanceId, action, session.name);
       }
-      void reply.status(200).send(remember(idempotency, request, instance, scope));
+      void reply.status(200).send(rememberResult(request, instance, scope));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -510,6 +563,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/api/v1/risk-alerts', (request, reply) => {
     try {
       const session = guard(request);
+      requireLocalProjection('风控告警查询服务尚未接入交易事实中心');
       ok(reply, ledger.listAlerts(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
@@ -519,6 +573,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/api/v1/audit-logs', (request, reply) => {
     try {
       const session = guard(request);
+      requireLocalProjection('审计查询服务尚未接入交易事实中心');
       ok(reply, ledger.listAudits(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
