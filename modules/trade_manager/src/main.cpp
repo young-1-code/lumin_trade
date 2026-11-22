@@ -123,17 +123,19 @@ int serve_grpc(const std::string& address,
     lumin::trade_manager::TradeManagerGrpcService service(manager, auth_token);
     lumin::trade_manager::TradeHistoryGrpcService history_service(repository, auth_token);
     lumin::trade_manager::TradeAccountQueryGrpcService account_query_service(repository, auth_token);
+    lumin::trade_manager::TradeOperationalQueryGrpcService operational_query_service(repository, auth_token);
     grpc::ServerBuilder builder;
     builder.AddListeningPort(address, lumin::gw::grpc_server_credentials(security));
     builder.RegisterService(&service);
     builder.RegisterService(&history_service);
     builder.RegisterService(&account_query_service);
+    builder.RegisterService(&operational_query_service);
     std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
     if (server == nullptr) {
         FLUX_ERROR(flux::get("trade-manager"), "gRPC server failed to bind at {}", address);
         return 1;
     }
-    FLUX_INFO(flux::get("trade-manager"), "gRPC command/history/account-query services ready at {}", address);
+    FLUX_INFO(flux::get("trade-manager"), "gRPC command/history/account-query/operational-query services ready at {}", address);
     std::atomic<bool> stop{false};
     std::thread dispatcher([&]() {
         while (!stop.load(std::memory_order_acquire)) {

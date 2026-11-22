@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { WebSocket } from 'ws';
 import { buildApp } from '../src/main.js';
@@ -419,6 +422,52 @@ describe('trade-backend REST', () => {
       headers: auth(token),
     });
     expect((yesterday.json() as Envelope<unknown[]>).data).toHaveLength(0);
+  });
+});
+
+describe('trade-backend single-port frontend hosting', () => {
+  let app: FastifyInstance;
+  let dist: string;
+
+  beforeEach(async () => {
+    dist = await mkdtemp(path.join(os.tmpdir(), 'lumin-trade-web-'));
+    await writeFile(path.join(dist, 'index.html'), '<!doctype html><html><body><div id="root">spa</div></body></html>');
+    await writeFile(path.join(dist, 'app.js'), 'console.log("trade-web");');
+    await writeFile(path.join(dist, 'assets.css'), 'body { color: red; }');
+    app = await buildApp({ liveQuotes: false, serveFrontend: true, frontendDist: dist });
+    await app.ready();
+  });
+
+  afterEach(async () => {
+    await app.close();
+    await rm(dist, { recursive: true, force: true });
+  });
+
+  test('serves static files and falls back to index.html for React routes', async () => {
+    const root = await app.inject({ method: 'GET', url: '/' });
+    expect(root.statusCode).toBe(200);
+    expect(root.headers['content-type']).toContain('text/html');
+    expect(root.body).toContain('id="root"');
+
+    const route = await app.inject({ method: 'GET', url: '/order' });
+    expect(route.statusCode).toBe(200);
+    expect(route.body).toContain('id="root"');
+
+    const asset = await app.inject({ method: 'GET', url: '/app.js' });
+    expect(asset.statusCode).toBe(200);
+    expect(asset.headers['content-type']).toContain('text/javascript');
+    expect(asset.body).toContain('trade-web');
+  });
+
+  test('keeps API and WebSocket paths out of SPA fallback', async () => {
+    const api = await app.inject({ method: 'GET', url: '/api/v1/does-not-exist' });
+    expect(api.statusCode).toBe(404);
+    expect(api.headers['content-type']).toContain('application/json');
+    expect(api.json()).toMatchObject({ code: 40401 });
+
+    const asset = await app.inject({ method: 'GET', url: '/assets/missing.js' });
+    expect(asset.statusCode).toBe(404);
+    expect(asset.json()).toMatchObject({ code: 40401 });
   });
 });
 

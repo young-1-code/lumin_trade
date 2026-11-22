@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 export interface TradeBackendConfig {
   host: string;
   port: number;
+  serve_frontend: boolean;
+  frontend_dist_dir: string;
   api_mode: string;
   env_file: string;
   storage_mode: string;
@@ -47,6 +49,8 @@ export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
   return {
     host: String(values.host ?? '0.0.0.0'),
     port: Number(values.port ?? 19990),
+    serve_frontend: Boolean(values.serve_frontend ?? false),
+    frontend_dist_dir: String(values.frontend_dist_dir ?? 'modules/portal/frontend/trade-web/dist'),
     api_mode: String(values.api_mode ?? 'real'),
     env_file: String(values.env_file ?? 'config/env.toml'),
     storage_mode: String(values.storage_mode ?? 'memory').toLowerCase(),

@@ -2,6 +2,12 @@
 
 lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
 
+生产单机模式下，BFF 也可以直接提供 `trade-web/dist`：配置
+`serve_frontend = true` 后，`/`、`/assets/*` 和 React Router 页面由同一个
+Fastify 进程返回，`/api/v1` 和 `/ws` 继续使用原有 REST/WebSocket 路由。构建
+前端后启动 `trade-backend`，浏览器只需访问 `http://<host>:19990/`；开发时仍然
+建议使用 Vite 的 `9990` 和 BFF 的 `19990` 分开运行。
+
 ## 职责
 
 - 对外提供 `/api/v1` REST 与 `/ws` 推送，契约见 `docs/specs/portal/web交易终端设计.md`。
@@ -30,6 +36,11 @@ lumin 交易 BFF，只服务 `modules/portal/frontend/trade-web`。
   的实现。trade-manager 现在通过 `TradeAccountQueryService.GetPositions/GetFunds/GetMarginDebt`
   提供该查询；资金和持仓响应带 `as_of_ts_ns`，当前 MySQL 实现读取盘后快照，没有快照时返回
   明确错误，不使用 BFF 订单账本推导。
+- T0、风控和审计查询使用独立的 `TradeOperationalQueryClient` 契约。生产配置会通过
+  `TradeOperationalQueryService` 读取 T0 实例和详情；当前 trade-manager 可从持久化 T0
+  订单投影提供实例/子单详情。风控告警和审计事实表尚未启用时，服务返回 `UNIMPLEMENTED`
+  并由 BFF 转为 50306，绝不把旧的 `Ledger.alerts`/`Ledger.audits` 当成生产数据；这些本地
+  集合只在显式 memory 测试适配器中可见。
 - 数值以字符串传输（int64 万分之一、比例 ppm），金额运算一律用 BigInt。变更请求带 `Idempotency-Key`，重复提交回放第一次的结果。
 - T0 实例的 REST 查询和创建/动作在当前进程链路可用。BFF 先通过 `CreateT0/T0Action` 写入
   trade-manager，再建立本地只读镜像；命令回执期间实例会带 `controlPending`，不会把

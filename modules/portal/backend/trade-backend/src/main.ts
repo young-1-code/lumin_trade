@@ -1,4 +1,8 @@
 import Fastify, { type FastifyInstance } from 'fastify';
+import fs from 'node:fs';
+import { promises as fsPromises } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AuthService } from './auth/authService.js';
 import { Ledger } from './domain/ledger.js';
 import { IdempotencyStore } from './http/idempotency.js';
@@ -17,6 +21,7 @@ import { CODES } from './domain/seed.js';
 import type { GrpcTlsOptions } from './gateway/grpcTransport.js';
 import { LedgerQueryClient, TradeHistoryQueryClient, type TradeQueryClient } from './gateway/tradeQuery.js';
 import { LedgerAccountQueryClient, TradeManagerAccountQueryClient, type TradeAccountQueryClient } from './gateway/tradeAccountQuery.js';
+import { LedgerOperationalQueryClient, TradeManagerOperationalQueryClient, type TradeOperationalQueryClient } from './gateway/tradeOperationalQuery.js';
 
 export interface AppOptions {
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
@@ -45,12 +50,108 @@ export interface AppOptions {
   /** Reject local write fallbacks when no trade-manager/gateway is configured. */
   requireRealData?: boolean;
   tradeQuery?: TradeQueryClient;
+  operationalQuery?: TradeOperationalQueryClient;
   accountQuery?: TradeAccountQueryClient;
   /** Only enabled by embedded tests/local demos; production must use trade-manager. */
   allowLocalQuery?: boolean;
   envFile?: string;
   /** 测试或嵌入场景注入带账户授权范围的认证服务。 */
   auth?: AuthService;
+  /** Serve the built trade-web SPA from this Fastify instance. */
+  serveFrontend?: boolean;
+  /** Absolute path to trade-web's Vite build output. */
+  frontendDist?: string;
+}
+
+const DEFAULT_FRONTEND_DIST = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../frontend/trade-web/dist',
+);
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.css': 'text/css; charset=utf-8',
+  '.gif': 'image/gif',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
+
+function isInside(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+async function registerFrontend(app: FastifyInstance, frontendDist: string): Promise<void> {
+  const root = path.resolve(frontendDist);
+  const indexPath = path.join(root, 'index.html');
+  try {
+    await fsPromises.access(indexPath, fs.constants.R_OK);
+  } catch {
+    throw new Error(`trade-web dist 目录不存在或不可读: ${root}`);
+  }
+
+  // Fastify's not-found handler runs after the API and WebSocket routes. This
+  // keeps /api and /ws authoritative while allowing BrowserRouter paths such as
+  // /order and /algo to fall back to the SPA entry document.
+  app.setNotFoundHandler(async (request, reply) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return reply.code(404).send({ code: 40401, message: '接口不存在', data: null });
+    }
+
+    const requestPath = request.url.split('?', 1)[0];
+    if (requestPath.startsWith('/api/') || requestPath === '/ws') {
+      return reply.code(404).send({ code: 40401, message: '接口不存在', data: null });
+    }
+
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(requestPath);
+    } catch {
+      return reply.code(400).send({ code: 40001, message: '资源路径无效', data: null });
+    }
+
+    const relativePath = decodedPath.replace(/^\/+/, '');
+    const requestedFile = path.resolve(root, relativePath);
+    if (!isInside(root, requestedFile)) {
+      return reply.code(400).send({ code: 40001, message: '资源路径无效', data: null });
+    }
+
+    let filePath: string | null = null;
+    try {
+      const stat = await fsPromises.stat(requestedFile);
+      if (stat.isFile()) {
+        filePath = requestedFile;
+      }
+    } catch {
+      // A missing path may still be a React Router route. It falls back to the
+      // SPA entry below unless it looks like a static asset request.
+    }
+
+    if (filePath === null && (decodedPath.startsWith('/assets/') || path.extname(decodedPath) !== '')) {
+      return reply.code(404).send({ code: 40401, message: '静态资源不存在', data: null });
+    }
+    filePath ??= indexPath;
+
+    const extension = path.extname(filePath).toLowerCase();
+    reply.type(CONTENT_TYPES[extension] ?? 'application/octet-stream');
+    reply.header(
+      'cache-control',
+      filePath === indexPath ? 'no-cache' : 'public, max-age=31536000, immutable',
+    );
+    if (request.method === 'HEAD') {
+      return reply.send();
+    }
+    return reply.send(fs.createReadStream(filePath));
+  });
 }
 
 function positiveInterval(value: number | undefined, fallback: number): number {
@@ -133,6 +234,11 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       ? new TradeManagerAccountQueryClient(options.tradeManagerAddress, options.tradeManagerToken, options.tradeManagerTls)
       : undefined)
     ?? (allowLocalQuery ? new LedgerAccountQueryClient(ledger) : undefined);
+  const operationalQuery = options.operationalQuery
+    ?? (options.tradeManagerAddress
+      ? new TradeManagerOperationalQueryClient(options.tradeManagerAddress, options.tradeManagerToken, options.tradeManagerTls)
+      : undefined)
+    ?? (allowLocalQuery ? new LedgerOperationalQueryClient(ledger) : undefined);
   // Durable query mode must not rebuild a second business ledger in BFF
   // memory. Hydration remains available only for explicitly enabled embedded
   // tests/local projections.
@@ -158,6 +264,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     tradeManager,
     tradeQuery,
     accountQuery,
+    operationalQuery,
     localQuery,
     allowLocalMutations: !useDatabase && !options.requireRealData,
   });
@@ -170,7 +277,10 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
       options.marketReplayIntervalMs,
       3_000,
     ),
-    onAudit: (actor, action, target, detail, acctId) => ledger.audit(actor, action, target, detail, acctId),
+    // Audit records are facts owned by the operational query service in
+    // durable mode. Keep the local callback only for the explicit memory
+    // adapter used by tests and offline demos.
+    onAudit: localQuery ? (actor, action, target, detail, acctId) => ledger.audit(actor, action, target, detail, acctId) : undefined,
   });
   if (gatewayReports) {
     app.addHook('onClose', async () => {
@@ -181,6 +291,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     app.addHook('onClose', async () => {
       await storage?.close();
     });
+  }
+  if (options.serveFrontend) {
+    await registerFrontend(app, options.frontendDist ?? DEFAULT_FRONTEND_DIST);
   }
   return app;
 }
@@ -207,6 +320,12 @@ async function main(): Promise<void> {
     storageMode: config.storage_mode as 'memory' | 'mysql' | 'database',
     requireRealData: config.require_real_data,
     envFile: config.env_file,
+    serveFrontend: config.serve_frontend,
+    frontendDist: path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../../../..',
+      config.frontend_dist_dir,
+    ),
     // In production there is no quote replay fallback. A replay can still be
     // explicitly enabled for a local experiment by setting market_replay=true.
     liveQuotes: config.market_replay,

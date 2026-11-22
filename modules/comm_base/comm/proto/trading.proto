@@ -135,6 +135,19 @@ service TradeAccountQueryService {
   rpc GetMarginDebt(TradeAccountQuery) returns (TradeMarginDebtRow);
 }
 
+// Strategy/risk/audit facts are queried separately from the order/account
+// snapshots.  This keeps the BFF from reconstructing T0 state from orders and
+// gives the operational fact store its own retention and authorization
+// boundary.  Risk and audit RPCs may return UNIMPLEMENTED until their durable
+// fact tables are enabled; callers must surface that as unavailable instead of
+// falling back to a process-local projection.
+service TradeOperationalQueryService {
+  rpc GetT0Instances(TradeT0Query) returns (stream TradeT0Row);
+  rpc GetT0Detail(TradeT0DetailQuery) returns (TradeT0DetailRsp);
+  rpc GetRiskAlerts(TradeAccountQuery) returns (stream TradeRiskAlertRow);
+  rpc GetAuditLogs(TradeAccountQuery) returns (stream TradeAuditLogRow);
+}
+
 message TradeCommandAck {
   uint64 command_id = 1;
   uint64 order_id = 2;
@@ -276,6 +289,85 @@ message TradeFillRow {
 
 message TradeAccountQuery {
   uint64 account_id = 1;
+}
+
+message TradeT0Query {
+  uint64 account_id = 1;
+  uint32 limit = 2;
+}
+
+message TradeT0DetailQuery {
+  uint64 instance_id = 1;
+  uint64 account_id = 2;
+}
+
+message TradeT0Row {
+  uint64 instance_id = 1;
+  uint32 account_id = 2;
+  string symbol = 3;
+  uint32 status = 4; // 1=LOADED, 2=RUNNING, 3=PAUSED, 4=FINISHED
+  int64 base_qty = 5;
+  int64 buy_qty = 6;
+  int64 sell_qty = 7;
+  int64 net_exposure = 8;
+  int64 exposure_limit = 9;
+  int64 pnl_e4 = 10;
+  uint32 return_ppm = 11;
+  uint32 signal_count = 12;
+  int64 updated_at_ns = 13;
+  string effective_start_date = 14;
+  string effective_end_date = 15;
+  string start_time = 16;
+  string end_time = 17;
+  string forced_close_at = 18;
+  uint32 buy_signal_ppm = 19;
+  uint32 sell_signal_ppm = 20;
+  int64 qty_per_level = 21;
+  int64 max_deviation_qty = 22;
+  uint32 band_step_ppm = 23;
+  uint32 band_levels = 24;
+  uint32 confidence_low_ppm = 25;
+  uint32 confidence_high_ppm = 26;
+}
+
+message TradeT0SignalRow {
+  int64 ts_ns = 1;
+  uint32 side = 2;
+  int64 price_e4 = 3;
+  int64 quantity = 4;
+}
+
+message TradeT0ExposureRow {
+  int64 ts_ns = 1;
+  int64 exposure = 2;
+}
+
+message TradeT0DetailRsp {
+  TradeT0Row instance = 1;
+  repeated TradeT0SignalRow signals = 2;
+  repeated TradeT0ExposureRow exposure = 3;
+  repeated TradeOrderRow children = 4;
+}
+
+message TradeRiskAlertRow {
+  string alert_id = 1;
+  string level = 2;
+  uint32 account_id = 3;
+  string symbol = 4;
+  string rule = 5;
+  string message = 6;
+  int64 ts_ns = 7;
+  bool read = 8;
+}
+
+message TradeAuditLogRow {
+  string log_id = 1;
+  string actor = 2;
+  uint32 account_id = 3;
+  string action = 4;
+  string target = 5;
+  string detail = 6;
+  int64 ts_ns = 7;
 }
 
 message TradePositionRow {

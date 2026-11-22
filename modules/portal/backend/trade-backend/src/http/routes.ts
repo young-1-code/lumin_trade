@@ -16,6 +16,7 @@ import type { IdempotencyStore } from './idempotency.js';
 import type { TradeManagerClient } from '../gateway/tradeManagerGrpc.js';
 import type { TradeQueryClient } from '../gateway/tradeQuery.js';
 import type { TradeAccountQueryClient } from '../gateway/tradeAccountQuery.js';
+import type { TradeOperationalQueryClient } from '../gateway/tradeOperationalQuery.js';
 
 interface Deps {
   ledger: Ledger;
@@ -24,6 +25,7 @@ interface Deps {
   tradeManager?: TradeManagerClient;
   tradeQuery?: TradeQueryClient;
   accountQuery?: TradeAccountQueryClient;
+  operationalQuery?: TradeOperationalQueryClient;
   /** True only for the explicit memory-mode test/demo adapter. */
   localQuery?: boolean;
   /** Production must never mutate the process-local projection as a fallback. */
@@ -94,6 +96,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       throw new ApiError(50305, '持仓、资金查询服务尚未接入交易事实中心', 503);
     }
     return deps.accountQuery;
+  };
+  const requireOperationalQuery = (): TradeOperationalQueryClient => {
+    if (!deps.operationalQuery) {
+      throw new ApiError(50306, 'T0、风控和审计查询服务尚未接入交易事实中心', 503);
+    }
+    return deps.operationalQuery;
   };
   const requireLocalProjection = (message: string): void => {
     if (!localProjection) throw new ApiError(50305, message, 503);
@@ -445,22 +453,20 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.get('/api/v1/t0-instances', (request, reply) => {
+  app.get('/api/v1/t0-instances', async (request, reply) => {
     try {
       const session = guard(request);
-      requireLocalProjection('T0 查询服务尚未接入交易事实中心');
-      ok(reply, ledger.listInstances(accountIds(session)));
+      ok(reply, await requireOperationalQuery().listT0Instances(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.get('/api/v1/t0-instances/:instanceId', (request, reply) => {
+  app.get('/api/v1/t0-instances/:instanceId', async (request, reply) => {
     try {
       const session = guard(request);
-      requireLocalProjection('T0 查询服务尚未接入交易事实中心');
       const { instanceId } = request.params as { instanceId: string };
-      const detail = ledger.getInstance(instanceId);
+      const detail = await requireOperationalQuery().getT0Detail(instanceId, accountIds(session));
       auth.requireAccount(session, detail.instance.acctId);
       ok(reply, detail);
     } catch (caught) {
@@ -572,21 +578,19 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.get('/api/v1/risk-alerts', (request, reply) => {
+  app.get('/api/v1/risk-alerts', async (request, reply) => {
     try {
       const session = guard(request);
-      requireLocalProjection('风控告警查询服务尚未接入交易事实中心');
-      ok(reply, ledger.listAlerts(accountIds(session)));
+      ok(reply, await requireOperationalQuery().listRiskAlerts(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }
   });
 
-  app.get('/api/v1/audit-logs', (request, reply) => {
+  app.get('/api/v1/audit-logs', async (request, reply) => {
     try {
       const session = guard(request);
-      requireLocalProjection('审计查询服务尚未接入交易事实中心');
-      ok(reply, ledger.listAudits(accountIds(session)));
+      ok(reply, await requireOperationalQuery().listAuditLogs(accountIds(session)));
     } catch (caught) {
       sendError(reply, caught);
     }

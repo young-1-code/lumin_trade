@@ -557,4 +557,158 @@ grpc::Status TradeAccountQueryGrpcService::GetMarginDebt(
     return grpc::Status::OK;
 }
 
+TradeOperationalQueryGrpcService::TradeOperationalQueryGrpcService(
+    std::shared_ptr<TradeRepository> repository,
+    std::string auth_token)
+    : repository_(std::move(repository)), auth_token_(std::move(auth_token))
+{
+}
+
+bool TradeOperationalQueryGrpcService::authorized(const grpc::ServerContext* context) const
+{
+    if (auth_token_.empty()) return true;
+    if (context == nullptr) return false;
+    const auto metadata = context->client_metadata();
+    const auto it = metadata.find("x-lumin-service-token");
+    return it != metadata.end() && std::string(it->second.data(), it->second.size()) == auth_token_;
+}
+
+namespace {
+
+uint32_t t0_status(OrderState state)
+{
+    switch (state) {
+        case OrderState::kAcked:
+        case OrderState::kPartFilled: return 2;  // RUNNING
+        case OrderState::kFilled:
+        case OrderState::kCancelled:
+        case OrderState::kRejected:
+        case OrderState::kExpired: return 4;    // FINISHED
+        default: return 1;                       // LOADED
+    }
+}
+
+void fill_t0_row(const TradeOrder& order, lumin::trading::v1::TradeT0Row& row)
+{
+    row.set_instance_id(order.order_id);
+    row.set_account_id(order.acct_id);
+    row.set_symbol(order.symbol);
+    row.set_status(t0_status(order.state));
+    row.set_base_qty(order.qty);
+    row.set_buy_qty(order.side == static_cast<uint8_t>(wire::Side::kBuy) ? order.filled_qty : 0);
+    row.set_sell_qty(order.side == static_cast<uint8_t>(wire::Side::kSell) ? order.filled_qty : 0);
+    row.set_net_exposure(0);
+    row.set_exposure_limit(order.qty);
+    row.set_pnl_e4(0);
+    row.set_return_ppm(0);
+    row.set_signal_count(0);
+    row.set_updated_at_ns(order.updated_ts_ns);
+    // The command table currently stores the durable instance identity and
+    // lifecycle projection. Detailed strategy parameters and signal/exposure
+    // history are filled by the future T0 fact projector; do not infer them
+    // from ordinary order/fill rows.
+    row.set_start_time("09:30");
+    row.set_end_time("14:50");
+    row.set_forced_close_at("14:50");
+}
+
+void fill_order_row(const TradeOrder& order, lumin::trading::v1::TradeOrderRow& row)
+{
+    row.set_order_id(order.order_id);
+    row.set_parent_id(order.parent_id);
+    row.set_client_order_id(order.client_order_id);
+    row.set_cl_ord_id(order.cl_ord_id);
+    row.set_account_id(order.acct_id);
+    row.set_symbol(order.symbol);
+    row.set_order_kind(static_cast<uint32_t>(order.kind));
+    row.set_state(static_cast<uint32_t>(order.state));
+    row.set_price_e4(order.price);
+    row.set_quantity(order.qty);
+    row.set_filled_quantity(order.filled_qty);
+    row.set_average_fill_price_e4(order.avg_fill_price);
+    row.set_version(order.version);
+    row.set_updated_at_ns(order.updated_ts_ns);
+    row.set_side(order.side);
+    row.set_biz(order.biz);
+    row.set_order_type(order.type);
+}
+
+}  // namespace
+
+grpc::Status TradeOperationalQueryGrpcService::GetT0Instances(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeT0Query* request,
+    grpc::ServerWriter<lumin::trading::v1::TradeT0Row>* writer)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (context == nullptr || request == nullptr || writer == nullptr || repository_ == nullptr || request->account_id() == 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid T0 query");
+    }
+    if (request->limit() > 1000) return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "T0 query limit exceeds 1000");
+    std::vector<TradeOrder> orders;
+    const int result = repository_->list_orders(request->account_id(), 0, request->limit(), orders);
+    if (result != 0) return grpc::Status(grpc::StatusCode::INTERNAL, "T0 query repository failed");
+    for (const TradeOrder& order : orders) {
+        if (order.kind != OrderKind::kT0) continue;
+        if (context->IsCancelled()) return grpc::Status(grpc::StatusCode::CANCELLED, "request cancelled");
+        lumin::trading::v1::TradeT0Row row;
+        fill_t0_row(order, row);
+        if (!writer->Write(row)) break;
+    }
+    return grpc::Status::OK;
+}
+
+grpc::Status TradeOperationalQueryGrpcService::GetT0Detail(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeT0DetailQuery* request,
+    lumin::trading::v1::TradeT0DetailRsp* response)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (context == nullptr || request == nullptr || response == nullptr || repository_ == nullptr ||
+        request->instance_id() == 0 || request->account_id() == 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid T0 detail query");
+    }
+    TradeOrder instance{};
+    if (!repository_->get_order(request->instance_id(), instance) || instance.kind != OrderKind::kT0 ||
+        instance.acct_id != request->account_id()) {
+        return grpc::Status(grpc::StatusCode::NOT_FOUND, "T0 instance not found");
+    }
+    fill_t0_row(instance, *response->mutable_instance());
+    std::vector<TradeOrder> orders;
+    const int result = repository_->list_orders(request->account_id(), request->instance_id(), 1000, orders);
+    if (result != 0) return grpc::Status(grpc::StatusCode::INTERNAL, "T0 detail repository failed");
+    for (const TradeOrder& order : orders) {
+        if (order.order_id == instance.order_id || order.parent_id != instance.order_id) continue;
+        fill_order_row(order, *response->add_children());
+    }
+    return grpc::Status::OK;
+}
+
+grpc::Status TradeOperationalQueryGrpcService::GetRiskAlerts(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeAccountQuery* request,
+    grpc::ServerWriter<lumin::trading::v1::TradeRiskAlertRow>* writer)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (context == nullptr || request == nullptr || writer == nullptr || request->account_id() == 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid risk alert query");
+    }
+    // Risk facts are not represented by the current trade-manager schema yet.
+    // Returning UNIMPLEMENTED prevents the BFF from presenting its old local
+    // seed as if it were an authoritative risk record.
+    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "risk alert fact store is not configured");
+}
+
+grpc::Status TradeOperationalQueryGrpcService::GetAuditLogs(
+    grpc::ServerContext* context,
+    const lumin::trading::v1::TradeAccountQuery* request,
+    grpc::ServerWriter<lumin::trading::v1::TradeAuditLogRow>* writer)
+{
+    if (!authorized(context)) return grpc::Status(grpc::StatusCode::UNAUTHENTICATED, "service token required");
+    if (context == nullptr || request == nullptr || writer == nullptr || request->account_id() == 0) {
+        return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "invalid audit query");
+    }
+    return grpc::Status(grpc::StatusCode::UNIMPLEMENTED, "audit fact store is not configured");
+}
+
 }  // namespace lumin::trade_manager

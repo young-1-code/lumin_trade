@@ -27,8 +27,9 @@ export function useRealtimeBridge(acctId: string | null): void {
   useEffect(() => {
     const codes = watchlistKey ? watchlistKey.split(',') : [];
     let hasOpened = false;
+    const configuredWsUrl = import.meta.env.VITE_WS_URL as string | undefined;
     const wsUrl =
-      (import.meta.env.VITE_WS_URL as string | undefined) ??
+      configuredWsUrl ||
       `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
     const transport =
       apiMode === 'mock'

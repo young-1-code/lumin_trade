@@ -104,7 +104,10 @@ function signedField(fields: Decoded, number: number): bigint {
 
 function stringField(fields: Decoded, number: number): string {
   const value = fields.get(number);
-  return typeof value === 'string' ? value : '';
+  if (typeof value === 'string') return value;
+  if (Buffer.isBuffer(value)) return value.toString('utf8');
+  if (Array.isArray(value) && value.length > 0) return value[0].toString('utf8');
+  return '';
 }
 
 function nestedFields(fields: Decoded, number: number): Decoded[] {

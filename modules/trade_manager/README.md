@@ -4,7 +4,8 @@
 
 ## 实现边界
 
-- 北向：C++20 gRPC `TradeCommandService` 和流式 `TradeHistoryService`；
+- 北向：C++20 gRPC `TradeCommandService`、流式 `TradeHistoryService`、账户事实查询和
+  `TradeOperationalQueryService`；
 - 南向：`lumin.tm.gateway.cmd`、`lumin.tm.strategy.cmd`，以及启用 T0 时的 `lumin.tm.t0.cmd` SPSC 命令通道；
 - 旁路消费：通用多订阅 `lumin.eng.evt`、可选 `lumin.t0.evt`、`lumin.gw.reports`；
 - 恢复：按来源/通道把 boot、seq 和空洞计数写入 `trade_manager_checkpoint`，检测到 boot 变化或通道静默时重订阅；
@@ -43,8 +44,10 @@ LUMIN_TRADE_MANAGER_MYSQL_URL='mysql://user:password@host:3306/lumin_trade_test'
 未设置 `LUMIN_TRADE_MANAGER_MYSQL_URL` 时该测试返回 skipped；普通 CTest 不依赖 MySQL。
 
 有 gRPC C++ 依赖时会生成 trading.proto 绑定，并额外提供
-`lumin::trade_manager::TradeManagerGrpcService` 与
-`lumin::trade_manager::TradeHistoryGrpcService`；监听地址和存储模式配置在
+`lumin::trade_manager::TradeManagerGrpcService`、
+`lumin::trade_manager::TradeHistoryGrpcService`、
+`lumin::trade_manager::TradeAccountQueryGrpcService` 和
+`lumin::trade_manager::TradeOperationalQueryGrpcService`；监听地址和存储模式配置在
 `config/trade_manager.toml`，使用 `bash scripts/start_trade_manager.sh` 启动。
 非回环监听必须配置 `grpc_token` 或环境变量
 `LUMIN_TRADE_MANAGER_GRPC_TOKEN`；BFF 使用对应的

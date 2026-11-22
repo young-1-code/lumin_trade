@@ -7,6 +7,8 @@ import { GrpcTransport } from '../src/gateway/grpcTransport.js';
 import { TradeManagerGrpcClient } from '../src/gateway/tradeManagerGrpc.js';
 import { TradeHistoryGrpcClient } from '../src/gateway/tradeHistoryGrpc.js';
 import { TradeGatewayReportStream } from '../src/gateway/tradeGatewayReports.js';
+import { TradeManagerAccountQueryClient } from '../src/gateway/tradeAccountQuery.js';
+import { TradeManagerOperationalQueryClient } from '../src/gateway/tradeOperationalQuery.js';
 
 const certFile = fileURLToPath(new URL('../../../../comm_base/tomlplusplus/tests/fixtures/tls/test-cert.pem', import.meta.url));
 const keyFile = fileURLToPath(new URL('../../../../comm_base/tomlplusplus/tests/fixtures/tls/test-key.pem', import.meta.url));
@@ -17,6 +19,27 @@ function grpcFrame(payload: number[]): Buffer {
   const header = Buffer.alloc(5);
   header.writeUInt32BE(payload.length, 1);
   return Buffer.concat([header, Buffer.from(payload)]);
+}
+
+function pbVarint(value: bigint): Buffer {
+  const bytes: number[] = [];
+  let current = value;
+  do {
+    let byte = Number(current & 0x7fn);
+    current >>= 7n;
+    if (current !== 0n) byte |= 0x80;
+    bytes.push(byte);
+  } while (current !== 0n);
+  return Buffer.from(bytes);
+}
+
+function pbField(number: number, value: bigint): Buffer {
+  return Buffer.concat([pbVarint(BigInt(number << 3)), pbVarint(value)]);
+}
+
+function pbString(number: number, value: string): Buffer {
+  const body = Buffer.from(value);
+  return Buffer.concat([pbVarint(BigInt((number << 3) | 2)), pbVarint(BigInt(body.length)), body]);
 }
 
 describe('gRPC transport security', () => {
@@ -39,14 +62,48 @@ describe('gRPC transport security', () => {
     server.on('stream', (stream, headers) => {
       seen.push(String(headers[':path']));
       expect(headers['x-lumin-service-token']).toBe('test-service');
-      stream.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
-      stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+      const riskQuery = String(headers[':path']).endsWith('/GetRiskAlerts');
+      stream.respond(
+        riskQuery
+          ? { ':status': 200, 'content-type': 'application/grpc', 'grpc-status': '12', 'grpc-message': 'not%20configured' }
+          : { ':status': 200, 'content-type': 'application/grpc' },
+        { waitForTrailers: !riskQuery },
+      );
+      if (!riskQuery) stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
       if (String(headers[':path']).endsWith('/PlaceOrder')) {
         // ack.order_id=42, ack.state=PERSISTED
         stream.end(grpcFrame([16, 42, 50, 9, ...Buffer.from('PERSISTED')]));
       } else if (String(headers[':path']).endsWith('/Subscribe')) {
         // Execution report with report_seq=1, client_order_id=42, cl_ord_id=42.
         stream.end(grpcFrame([8, 1, 16, 42, 24, 42, 64, 1]));
+      } else if (String(headers[':path']).endsWith('/GetPositions')) {
+        // account=1001, symbol=600519, qty=100, available=80, avg=16880000,
+        // mark=16900000, market value=1690000000, pnl=2000000.
+        stream.end(grpcFrame([
+          8, 233, 7, 18, 6, ...Buffer.from('600519'),
+          24, 100, 32, 80, 40, 160, 156, 128, 8,
+          48, 128, 191, 135, 8, 56, 128, 137, 122,
+          64, 128, 137, 122, 72, 128, 128, 128, 128, 128, 128, 128, 128, 128, 1,
+        ]));
+      } else if (String(headers[':path']).endsWith('/GetFunds')) {
+        // account=1001, available=100000, frozen=200, market value=1690000000,
+        // total asset=1690100000.
+        stream.end(grpcFrame([
+          8, 233, 7, 16, 160, 141, 6, 24, 200, 1,
+          32, 128, 181, 237, 165, 6, 40, 160, 194, 243, 165, 6, 48, 128, 128, 128, 128, 128, 128, 128, 128, 128, 1,
+        ]));
+      } else if (String(headers[':path']).endsWith('/GetMarginDebt')) {
+        stream.end(grpcFrame([8, 233, 7, 16, 128, 225, 235, 23, 24, 128, 194, 215, 47, 32, 160, 234, 243, 1, 40, 128, 128, 128, 128, 128, 128, 128, 128, 128, 1, 48, 1]));
+      } else if (String(headers[':path']).endsWith('/GetT0Instances')) {
+        const row = Buffer.concat([
+          pbField(1, 0x800000000000002an), pbField(2, 1001n), pbString(3, '600519'),
+          pbField(4, 2n), pbField(5, 100n), pbField(6, 20n), pbField(7, 20n),
+          pbField(8, 0n), pbField(9, 100n), pbField(10, 250000n), pbField(12, 4n),
+          pbString(18, '14:50'),
+        ]);
+        stream.end(Buffer.concat([grpcFrame([...row]) ]));
+      } else if (String(headers[':path']).endsWith('/GetRiskAlerts')) {
+        stream.end();
       } else stream.end();
     });
     server.listen(0, '127.0.0.1');
@@ -64,6 +121,15 @@ describe('gRPC transport security', () => {
       expect(order.orderId).toBe('GW-42');
       const history = new TradeHistoryGrpcClient(origin, 'test-service', credentials);
       expect(await history.snapshot(['A1001'])).toEqual({ orders: [], fills: [], parents: [] });
+      const account = new TradeManagerAccountQueryClient(origin, 'test-service', credentials);
+      const accountFacts = await account.positions('A1001');
+      expect(accountFacts.positions[0]).toMatchObject({ code: '600519', qty: 100, availableQty: 80 });
+      expect(accountFacts.funds).toMatchObject({ available: '100000', frozen: '200' });
+      expect(accountFacts.marginDebt).toMatchObject({ debtBalance: '50000000', interest: '100000000' });
+      const operational = new TradeManagerOperationalQueryClient(origin, 'test-service', credentials);
+      const instances = await operational.listT0Instances(['A1001']);
+      expect(instances[0]).toMatchObject({ instanceId: 'T0-9223372036854775850', code: '600519', status: 'RUNNING', baseQty: 100 });
+      await expect(operational.listRiskAlerts(['A1001'])).rejects.toMatchObject({ code: 50306, status: 503 });
       await new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => reject(new Error('report did not arrive')), 2000);
         reports.start((report) => {
@@ -73,7 +139,7 @@ describe('gRPC transport security', () => {
           resolve();
         });
       });
-      expect(seen).toHaveLength(4);
+      expect(seen).toHaveLength(9);
       const untrusted = new TradeHistoryGrpcClient(origin);
       await expect(untrusted.snapshot(['A1001'])).rejects.toThrow();
     } finally {

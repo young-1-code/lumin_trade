@@ -95,4 +95,28 @@ private:
     std::string auth_token_;
 };
 
+class TradeOperationalQueryGrpcService final : public lumin::trading::v1::TradeOperationalQueryService::Service {
+public:
+    explicit TradeOperationalQueryGrpcService(std::shared_ptr<TradeRepository> repository, std::string auth_token = {});
+
+    grpc::Status GetT0Instances(grpc::ServerContext* context,
+                                const lumin::trading::v1::TradeT0Query* request,
+                                grpc::ServerWriter<lumin::trading::v1::TradeT0Row>* writer) override;
+    grpc::Status GetT0Detail(grpc::ServerContext* context,
+                             const lumin::trading::v1::TradeT0DetailQuery* request,
+                             lumin::trading::v1::TradeT0DetailRsp* response) override;
+    grpc::Status GetRiskAlerts(grpc::ServerContext* context,
+                               const lumin::trading::v1::TradeAccountQuery* request,
+                               grpc::ServerWriter<lumin::trading::v1::TradeRiskAlertRow>* writer) override;
+    grpc::Status GetAuditLogs(grpc::ServerContext* context,
+                              const lumin::trading::v1::TradeAccountQuery* request,
+                              grpc::ServerWriter<lumin::trading::v1::TradeAuditLogRow>* writer) override;
+
+private:
+    bool authorized(const grpc::ServerContext* context) const;
+
+    std::shared_ptr<TradeRepository> repository_;
+    std::string auth_token_;
+};
+
 }  // namespace lumin::trade_manager
