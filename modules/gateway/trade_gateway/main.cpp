@@ -161,8 +161,8 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& e
                 return 1;
             }
             redis_cache = std::make_unique<lumin::redis::RedisCache>(*redis_client, "lumin:gateway:");
-            if (!redis_client->ping()) {
-                log_line("trade-gateway", "Redis connection lost while loading state cache");
+            if (!redis_cache->durable_load_ok() || !redis_client->ping()) {
+                log_line("trade-gateway", "Redis state scan failed or connection lost; refusing stateful startup");
                 return 1;
             }
             redis_child_state = std::make_shared<lumin::trade_gateway::RedisStateStore>(*redis_cache, "state");
@@ -178,6 +178,10 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& e
     auto child_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
     if (demo) child_adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kFill);
     auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(child_adapter, child_state);
+    if (!child_core->persistence_healthy()) {
+        log_line("trade-gateway", "order state recovery failed; refusing startup");
+        return 1;
+    }
     child_core->start();
     lumin::gw::ReservationLedger reservations;
 #ifdef LUMIN_GATEWAY_HAS_REDIS

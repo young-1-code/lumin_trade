@@ -25,6 +25,7 @@ class MemoryRedis final : public lumin::redis::Client {
     }
     bool set(std::string_view key, std::string_view value) override
     {
+        ++set_calls;
         values[std::string(key)] = std::string(value);
         return true;
     }
@@ -68,6 +69,7 @@ class MemoryRedis final : public lumin::redis::Client {
 
     std::unordered_map<std::string, std::string> values;
     bool scan_fails = false;
+    unsigned set_calls = 0;
 };
 
 class ManualAdapter final : public ITradingAdapter {
@@ -152,6 +154,15 @@ void test_redis_scan_failure_is_not_empty_state()
     lumin::redis::RedisCache cache(redis, "lumin:gateway:");
     assert(!cache.durable_load_ok());
     assert(!cache.initial_scan_ok());
+    auto store = std::make_shared<RedisStateStore>(cache);
+    auto adapter = std::make_shared<MockAdapter>();
+    GatewayCore gateway(adapter, store);
+    gateway.start();
+    assert(!gateway.persistence_healthy());
+    assert(adapter->state() == AdapterState::kDisconnected);
+    assert(gateway.place(request("scan-failed")) == 0);
+    assert(!store->commit(StateSnapshot{}));
+    assert(redis.set_calls == 0);
 }
 
 void test_memory_store_restart_preserves_order_and_sequence()

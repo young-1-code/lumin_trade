@@ -219,6 +219,7 @@ bool decode_snapshot(std::string_view encoded, StateSnapshot& snapshot)
 
 bool RedisStateStore::load(StateSnapshot& snapshot)
 {
+    if (!cache_.durable_load_ok()) return false;
     std::string encoded;
     if (!cache_.get(key_, encoded)) {
         // RedisCache cannot encode a missing key separately from a failed
@@ -235,7 +236,7 @@ bool RedisStateStore::load(StateSnapshot& snapshot)
 
 bool RedisStateStore::commit(const StateSnapshot& snapshot)
 {
-    if (snapshot.version != StateSnapshot::kVersion || snapshot.next_cl_ord_id == 0 ||
+    if (!cache_.durable_load_ok() || snapshot.version != StateSnapshot::kVersion || snapshot.next_cl_ord_id == 0 ||
         snapshot.orders.size() > kMaxEntries || snapshot.idempotency.size() > kMaxEntries ||
         snapshot.processed_reports.size() > kMaxEntries)
         return false;
