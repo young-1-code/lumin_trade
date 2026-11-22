@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/main.js';
 import { TradeQueryClient } from '../src/gateway/tradeQuery.js';
+import type { TradeAccountQueryClient } from '../src/gateway/tradeAccountQuery.js';
 import type { Fill, Order, ParentDetail, ParentOrder } from '../src/domain/types.js';
 
 interface Envelope<T = unknown> {
@@ -53,6 +54,16 @@ function queryClient(): TradeQueryClient {
   };
 }
 
+function accountQuery(): TradeAccountQueryClient {
+  return {
+    positions: async (acctId) => ({
+      positions: [],
+      funds: { acctId, available: '100', frozen: '0', marketValue: '0', totalAsset: '100' },
+      marginDebt: null,
+    }),
+  };
+}
+
 describe('trade-manager durable query source', () => {
   let app: FastifyInstance | undefined;
 
@@ -64,6 +75,7 @@ describe('trade-manager durable query source', () => {
     app = await buildApp({
       liveQuotes: false,
       tradeQuery: queryClient(),
+      accountQuery: accountQuery(),
     });
     await app.ready();
     const token = await login(app);
@@ -89,6 +101,10 @@ describe('trade-manager durable query source', () => {
     const detail = await app.inject({ method: 'GET', url: '/api/v1/parent-orders/P-900', headers: auth(token) });
     expect(detail.statusCode).toBe(200);
     expect((detail.json() as Envelope<ParentDetail>).data.parent.parentId).toBe('P-900');
+
+    const positions = await app.inject({ method: 'GET', url: '/api/v1/positions?acct=A1001', headers: auth(token) });
+    expect(positions.statusCode).toBe(200);
+    expect((positions.json() as Envelope<{ funds: { totalAsset: string } }>).data.funds.totalAsset).toBe('100');
   });
 
   test('fails closed when durable query source is selected but unavailable', async () => {

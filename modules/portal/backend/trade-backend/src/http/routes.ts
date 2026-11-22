@@ -15,6 +15,7 @@ import {
 import type { IdempotencyStore } from './idempotency.js';
 import type { TradeManagerClient } from '../gateway/tradeManagerGrpc.js';
 import type { TradeQueryClient } from '../gateway/tradeQuery.js';
+import type { TradeAccountQueryClient } from '../gateway/tradeAccountQuery.js';
 
 interface Deps {
   ledger: Ledger;
@@ -22,6 +23,7 @@ interface Deps {
   idempotency: IdempotencyStore;
   tradeManager?: TradeManagerClient;
   tradeQuery?: TradeQueryClient;
+  accountQuery?: TradeAccountQueryClient;
   /** True only for the explicit memory-mode test/demo adapter. */
   localQuery?: boolean;
   /** Production must never mutate the process-local projection as a fallback. */
@@ -86,6 +88,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       throw new ApiError(50304, '交易查询服务未连接，无法读取交易事实', 503);
     }
     return deps.tradeQuery;
+  };
+  const requireAccountQuery = (): TradeAccountQueryClient => {
+    if (!deps.accountQuery) {
+      throw new ApiError(50305, '持仓、资金查询服务尚未接入交易事实中心', 503);
+    }
+    return deps.accountQuery;
   };
   const requireLocalProjection = (message: string): void => {
     if (!localProjection) throw new ApiError(50305, message, 503);
@@ -297,12 +305,16 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
   });
 
-  app.get('/api/v1/positions', (request, reply) => {
+  app.get('/api/v1/positions', async (request, reply) => {
     try {
       const session = guard(request);
-      requireLocalProjection('持仓、资金查询服务尚未接入交易事实中心');
       const { acct } = request.query as { acct?: string };
-      ok(reply, ledger.positions(auth.requireAccount(session, acct)));
+      const accountId = auth.requireAccount(session, acct);
+      if (localProjection) {
+        ok(reply, ledger.positions(accountId));
+        return;
+      }
+      ok(reply, await requireAccountQuery().positions(accountId));
     } catch (caught) {
       sendError(reply, caught);
     }
