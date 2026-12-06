@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import PlainTextResponse
 
 from .calendar import TradingCalendar
 from .models import Interval
@@ -47,12 +48,60 @@ def create_app(service: KlineService | None = None) -> FastAPI:
 
     app = FastAPI(title="Lumin Kline Service", version="0.2.0", lifespan=lifespan)
 
+    def health_payload() -> dict[str, Any]:
+        return runtime.health()
+
     @app.get("/health")
+    @app.get("/healthz")
     async def health() -> dict[str, Any]:
         if runtime.error:
             raise HTTPException(status_code=503, detail=runtime.error)
-        return {"status": "ok" if runtime.journal.identity else "waiting_for_producer",
-                "journal_offset": str(runtime.journal.offset)}
+        return health_payload()
+
+    @app.get("/readyz")
+    async def ready() -> dict[str, Any]:
+        payload = health_payload()
+        if runtime.error:
+            raise HTTPException(status_code=503, detail=runtime.error)
+        if not runtime.ready:
+            raise HTTPException(status_code=503, detail="waiting for market-data journal")
+        return payload
+
+    @app.get("/metrics", response_class=PlainTextResponse)
+    async def metrics() -> str:
+        health = health_payload()
+        ready = 1 if health["ready"] else 0
+        error = 1 if runtime.error else 0
+        lines = [
+            "# HELP lumin_kline_ready Whether the K-line journal consumer is ready.",
+            "# TYPE lumin_kline_ready gauge",
+            f"lumin_kline_ready {ready}",
+            "# HELP lumin_kline_error Whether the K-line consumer has stopped on an error.",
+            "# TYPE lumin_kline_error gauge",
+            f"lumin_kline_error {error}",
+            "# HELP lumin_kline_journal_offset Current consumed source journal byte offset.",
+            "# TYPE lumin_kline_journal_offset gauge",
+            f"lumin_kline_journal_offset {health['journal_offset']}",
+            "# HELP lumin_kline_polls_total Journal polling attempts.",
+            "# TYPE lumin_kline_polls_total counter",
+            f"lumin_kline_polls_total {health['poll_count']}",
+            "# HELP lumin_kline_records_processed_total Source journal records processed.",
+            "# TYPE lumin_kline_records_processed_total counter",
+            f"lumin_kline_records_processed_total {health['records_processed']}",
+            "# HELP lumin_kline_bars_emitted_total Bar updates emitted to storage and subscribers.",
+            "# TYPE lumin_kline_bars_emitted_total counter",
+            f"lumin_kline_bars_emitted_total {health['bars_emitted']}",
+            "# HELP lumin_kline_flushes_total Successful checkpoint flushes.",
+            "# TYPE lumin_kline_flushes_total counter",
+            f"lumin_kline_flushes_total {health['flush_count']}",
+            "# HELP lumin_kline_flush_failures_total Failed checkpoint flushes.",
+            "# TYPE lumin_kline_flush_failures_total counter",
+            f"lumin_kline_flush_failures_total {health['flush_failures']}",
+            "# HELP lumin_kline_pending_bars Number of final bars waiting for Parquet flush.",
+            "# TYPE lumin_kline_pending_bars gauge",
+            f"lumin_kline_pending_bars {health['pending_bars']}",
+        ]
+        return "\n".join(lines) + "\n"
 
     @app.get("/api/v1/market/bars")
     async def bars(symbol: str, interval: str = "1m", start_ns: int | None = None,

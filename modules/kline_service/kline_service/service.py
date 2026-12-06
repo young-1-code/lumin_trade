@@ -49,11 +49,21 @@ class KlineService:
         self._flush_seconds = flush_seconds
         self._dirty = False
         self.error: str | None = None
+        self.poll_count = 0
+        self.records_processed = 0
+        self.bars_emitted = 0
+        self.flush_count = 0
+        self.flush_failures = 0
+        self.last_poll_at_ns: int | None = None
+        self.last_bar_at_ns: int | None = None
 
     def _process(self) -> list[Bar]:
         with self._lock:
             updates = []
             records = self.journal.read()
+            self.poll_count += 1
+            self.last_poll_at_ns = time.time_ns()
+            self.records_processed += len(records)
             ended = False
             for offset, record in records:
                 event = record.get("event")
@@ -82,6 +92,9 @@ class KlineService:
                 self.journal.accept(offset, record)
                 self._dirty = True
             self.store.add_many(updates)
+            self.bars_emitted += len(updates)
+            if updates:
+                self.last_bar_at_ns = max(bar.updated_ts_ns for bar in updates)
             if ended or self.store.pending_count >= self.store.batch_size or time.monotonic() - self._last_flush >= self._flush_seconds:
                 self._commit()
             return updates
@@ -91,11 +104,38 @@ class KlineService:
         # replacement replays the journal; version de-duplication is idempotent.
         if not self._dirty:
             return
-        self.store.flush()
-        self.checkpoint.save({"schema": 1, "cursor": self.journal.snapshot(),
-                              "aggregator": self.aggregator.snapshot(), "boot_floor": self._boot_floor})
+        try:
+            self.store.flush()
+            self.checkpoint.save({"schema": 1, "cursor": self.journal.snapshot(),
+                                  "aggregator": self.aggregator.snapshot(), "boot_floor": self._boot_floor})
+        except Exception:
+            self.flush_failures += 1
+            raise
+        self.flush_count += 1
         self._last_flush = time.monotonic()
         self._dirty = False
+
+    @property
+    def ready(self) -> bool:
+        """Whether the consumer has observed a valid producer journal."""
+        return self.error is None and self.journal.identity is not None
+
+    def health(self) -> dict[str, Any]:
+        return {
+            "status": "error" if self.error else ("ok" if self.ready else "waiting_for_producer"),
+            "ready": self.ready,
+            "error": self.error,
+            "journal_offset": self.journal.offset,
+            "journal_identity": self.journal.identity,
+            "pending_bars": self.store.pending_count,
+            "poll_count": self.poll_count,
+            "records_processed": self.records_processed,
+            "bars_emitted": self.bars_emitted,
+            "flush_count": self.flush_count,
+            "flush_failures": self.flush_failures,
+            "last_poll_at_ns": self.last_poll_at_ns,
+            "last_bar_at_ns": self.last_bar_at_ns,
+        }
 
     async def poll(self) -> int:
         if self.error:

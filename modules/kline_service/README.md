@@ -56,9 +56,16 @@ PYTHONPATH=modules/kline_service /tmp/lumin_kline_venv/bin/python -m kline_servi
 
 ```text
 GET /health
+GET /healthz
+GET /readyz
+GET /metrics
 GET /api/v1/market/bars?symbol=600519&interval=5m&limit=200
 WS  /ws/kline/600519/5m
 ```
+
+`/healthz` 是进程存活检查；`/readyz` 只有在已发现行情 Bar 日志且没有消费错误时返回
+200。服务刚启动、等待 `market_data` 创建日志时，`/healthz` 返回 200 而 `/readyz` 返回
+503。`/metrics` 提供消费位点、处理记录数、输出 Bar 数和落盘失败数等 Prometheus 指标。
 
 浏览器通过 BFF 的 `GET /api/v1/market/bars` 查询，使用已有 Bearer token；WebSocket 在已有 `/ws?token=<wsToken>` 连接中发送：
 
