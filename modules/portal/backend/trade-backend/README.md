@@ -86,6 +86,10 @@ TWAP/POV/VWAP/智能执行母单控制。生产部署仍需增加 TLS/mTLS 和�
 
 ## K 线历史与推送
 
+服务还提供无需登录的部署检查：`GET /healthz` 只检查 BFF 进程存活，`GET /readyz` 检查
+生产依赖是否已配置，`GET /metrics` 提供依赖配置状态的 Prometheus 指标。K 线服务本身的
+行情日志就绪状态由内部 `kline-service/readyz` 管理；BFF 不会把 K 线网络可达误报为行情已就绪。
+
 `config/trade_backend.toml` 中的 `kline_service_url` 指向私网 K 线服务
 （默认 `http://127.0.0.1:8080`）。历史接口
 `GET /api/v1/market/bars?symbol=600519&interval=5m&limit=200` 使用现有 Bearer 鉴权，

@@ -425,6 +425,23 @@ describe('trade-backend REST', () => {
   });
 });
 
+describe('trade-backend health endpoints', () => {
+  test('exposes liveness, readiness and metrics without authentication', async () => {
+    const app = await buildApp({ liveQuotes: false });
+    await app.ready();
+    expect((await app.inject('/healthz')).statusCode).toBe(200);
+    expect((await app.inject('/healthz')).json()).toEqual({ status: 'ok' });
+    const ready = await app.inject('/readyz');
+    expect(ready.statusCode).toBe(200);
+    expect(ready.json().status).toBe('ready');
+    const metrics = await app.inject('/metrics');
+    expect(metrics.statusCode).toBe(200);
+    expect(metrics.headers['content-type']).toContain('text/plain');
+    expect(metrics.body).toContain('lumin_trade_backend_ready 1');
+    await app.close();
+  });
+});
+
 describe('trade-backend single-port frontend hosting', () => {
   let app: FastifyInstance;
   let dist: string;

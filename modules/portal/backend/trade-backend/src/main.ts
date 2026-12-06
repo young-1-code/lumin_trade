@@ -261,6 +261,40 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
   });
 
   const kline = options.kline ?? (options.klineServiceUrl ? new KlineClient(options.klineServiceUrl) : undefined);
+  const dependencyState = () => ({
+    storage: useDatabase ? 'connected' : 'memory',
+    tradeManager: tradeManager ? 'configured' : 'missing',
+    tradeQuery: tradeQuery ? 'configured' : 'missing',
+    accountQuery: accountQuery ? 'configured' : 'missing',
+    operationalQuery: operationalQuery ? 'configured' : 'missing',
+    kline: kline ? 'configured' : 'missing',
+  });
+  const productionDependenciesReady = !options.requireRealData || Boolean(
+    tradeManager && tradeQuery && accountQuery && operationalQuery && kline,
+  );
+  app.get('/healthz', async (_request, reply) => reply.code(200).send({ status: 'ok' }));
+  app.get('/readyz', async (_request, reply) => {
+    const dependencies = dependencyState();
+    const ready = productionDependenciesReady;
+    return reply.code(ready ? 200 : 503).send({
+      status: ready ? 'ready' : 'not_ready',
+      dependencies,
+    });
+  });
+  app.get('/metrics', async (_request, reply) => {
+    const dependencies = dependencyState();
+    const labels = Object.entries(dependencies).map(([name, state]) =>
+      `lumin_trade_backend_dependency_ready{dependency="${name}"} ${state === 'configured' || state === 'connected' ? 1 : 0}`,
+    );
+    return reply.type('text/plain; version=0.0.4').send([
+      '# HELP lumin_trade_backend_ready Whether production dependencies are configured.',
+      '# TYPE lumin_trade_backend_ready gauge',
+      `lumin_trade_backend_ready ${productionDependenciesReady ? 1 : 0}`,
+      '# HELP lumin_trade_backend_dependency_ready Whether a named dependency is configured.',
+      '# TYPE lumin_trade_backend_dependency_ready gauge',
+      ...labels,
+    ].join('\n') + '\n');
+  });
   registerRoutes(app, {
     kline,
     ledger,
