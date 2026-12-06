@@ -96,7 +96,21 @@ export function controlPlaneMetrics({ role, state }) {
   const worker = state.controlPlane?.worker || {};
   const ready = worker.state === 'READY' ? 1 : 0;
   const running = worker.state === 'STOPPED' ? 0 : 1;
+  const storage = state.storage || {};
+  const storageMode = String(storage.mode || 'unknown').replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const storageState = String(storage.state || 'UNKNOWN').replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const storageReady = !state.storage || storageState === 'READY' || storageState === 'MEMORY' ? 1 : 0;
+  const outbox = Array.isArray(state.outbox) ? state.outbox : [];
+  const pendingOutbox = outbox.filter((item) => String(item?.state || '').toUpperCase() !== 'DELIVERED').length;
+  const failedOutbox = outbox.filter((item) => Boolean(item?.last_error || item?.lastError)).length;
+  const adminReady = ready && storageReady;
   const lines = [
+    '# HELP lumin_admin_ready Whether the admin-backend runtime is ready to serve its configured role.',
+    '# TYPE lumin_admin_ready gauge',
+    `lumin_admin_ready{role="${roleLabel}"} ${adminReady}`,
+    '# HELP lumin_admin_storage_ready Whether the configured admin state store is ready.',
+    '# TYPE lumin_admin_storage_ready gauge',
+    `lumin_admin_storage_ready{mode="${storageMode}",state="${storageState}"} ${storageReady}`,
     '# HELP lumin_admin_control_plane_worker_ready Whether the admin-backend control-plane worker is ready.',
     '# TYPE lumin_admin_control_plane_worker_ready gauge',
     `lumin_admin_control_plane_worker_ready{role="${roleLabel}"} ${ready}`,
@@ -106,6 +120,12 @@ export function controlPlaneMetrics({ role, state }) {
     '# HELP lumin_admin_control_plane_worker_runs_total Number of completed control-plane aggregation runs.',
     '# TYPE lumin_admin_control_plane_worker_runs_total counter',
     `lumin_admin_control_plane_worker_runs_total{role="${roleLabel}"} ${Number(worker.runCount || 0)}`,
+    '# HELP lumin_admin_outbox_pending Number of admin outbox records not yet delivered.',
+    '# TYPE lumin_admin_outbox_pending gauge',
+    `lumin_admin_outbox_pending ${pendingOutbox}`,
+    '# HELP lumin_admin_outbox_failed Number of admin outbox records with a delivery error.',
+    '# TYPE lumin_admin_outbox_failed gauge',
+    `lumin_admin_outbox_failed ${failedOutbox}`,
   ];
   return `${lines.join('\n')}\n`;
 }

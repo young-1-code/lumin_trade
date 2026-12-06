@@ -41,7 +41,18 @@ test('worker lifecycle is explicit and exposes Prometheus metrics', () => {
   worker.start();
   assert.equal(worker.isRunning(), true);
   assert.equal(controlPlaneReadiness({ role: 'worker', state }).ready, true);
-  assert.match(controlPlaneMetrics({ role: 'worker', state }), /lumin_admin_control_plane_worker_ready\{role="worker"\} 1/);
+  state.storage = { mode: 'mysql', state: 'READY' };
+  state.outbox = [
+    { state: 'PENDING', last_error: null },
+    { state: 'DELIVERED', last_error: null },
+    { state: 'PENDING', last_error: 'temporary failure' },
+  ];
+  const metrics = controlPlaneMetrics({ role: 'worker', state });
+  assert.match(metrics, /lumin_admin_ready\{role="worker"\} 1/);
+  assert.match(metrics, /lumin_admin_storage_ready\{mode="mysql",state="READY"\} 1/);
+  assert.match(metrics, /lumin_admin_control_plane_worker_ready\{role="worker"\} 1/);
+  assert.match(metrics, /lumin_admin_outbox_pending 2/);
+  assert.match(metrics, /lumin_admin_outbox_failed 1/);
   worker.stop();
   assert.equal(worker.isRunning(), false);
   assert.equal(state.controlPlane.worker.state, 'STOPPED');

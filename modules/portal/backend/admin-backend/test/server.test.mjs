@@ -38,6 +38,16 @@ test('single-port mode serves admin-web and preserves API 404 responses', async 
   assert.equal(missingApi.body.code, 40401);
 });
 
+test('metrics exposes storage and outbox readiness without authentication', async (t) => {
+  if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners');
+  const metrics = await requestText('/metrics');
+  assert.equal(metrics.status, 200);
+  assert.match(metrics.headers.get('content-type') || '', /text\/plain/);
+  assert.match(metrics.text, /lumin_admin_ready\{role="all"\}/);
+  assert.match(metrics.text, /lumin_admin_storage_ready/);
+  assert.match(metrics.text, /lumin_admin_outbox_pending 0/);
+});
+
 test('login and role-protected overview', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/monitor/overview', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 200); assert.equal(r.body.code, 0); assert.equal(r.body.data.metrics.engines.running, 8); });
 test('risk endpoint rejects administrator', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/risk/thresholds', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 403); assert.equal(r.body.code, 40301); });
 test('mutation routes require scoped idempotency keys', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/products', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ name: 'missing-key' }) }); assert.equal(r.status, 422); assert.equal(r.body.code, 42203); });
