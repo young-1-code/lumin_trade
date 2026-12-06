@@ -153,7 +153,18 @@ std::string mysql_error_text(MYSQL* db)
 
 bool exec_sql(MYSQL* db, const std::string& sql)
 {
-    return db != nullptr && mysql_query(db, sql.c_str()) == 0;
+    if (db == nullptr || mysql_query(db, sql.c_str()) != 0) return false;
+    // mysql_query() leaves a result set pending for SELECT statements.  The
+    // repository mostly issues writes through this helper, but startup also
+    // uses it for a zero-row schema probe.  Always consume and release a
+    // result set so the next command is not rejected as "commands out of
+    // sync" by libmysqlclient.
+    if (mysql_field_count(db) != 0) {
+        MYSQL_RES* result = mysql_store_result(db);
+        if (result == nullptr) return false;
+        mysql_free_result(result);
+    }
+    return true;
 }
 
 uint32_t bounded_limit(uint32_t limit) { return limit == 0 ? 100 : std::min<uint32_t>(limit, 1000); }
