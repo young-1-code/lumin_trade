@@ -125,16 +125,6 @@ public:
                                 StreamCheckpoint& checkpoint) const = 0;
     virtual int save_checkpoint(const StreamCheckpoint& checkpoint) = 0;
 
-    // Allocate a stable, monotonically increasing sequence in the shared
-    // account×trading-day identifier space.  The idempotency key is persisted
-    // with the allocation so a retry (or manager restart) returns the same
-    // sequence instead of relying on a probabilistic hash.
-    virtual int allocate_scoped_sequence(uint32_t account_id,
-                                         uint16_t date_days,
-                                         uint8_t id_namespace,
-                                         const std::string& idempotency_key,
-                                         uint32_t& sequence) = 0;
-
     virtual size_t command_count() const = 0;
     virtual size_t outbox_count() const = 0;
     virtual size_t pending_outbox_count() const = 0;
@@ -196,12 +186,6 @@ public:
                         uint32_t source_id,
                         StreamCheckpoint& checkpoint) const override;
     int save_checkpoint(const StreamCheckpoint& checkpoint) override;
-    int allocate_scoped_sequence(uint32_t account_id,
-                                 uint16_t date_days,
-                                 uint8_t id_namespace,
-                                 const std::string& idempotency_key,
-                                 uint32_t& sequence) override;
-
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

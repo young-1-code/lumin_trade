@@ -236,7 +236,7 @@ void test_ack_and_fill_restore_pending_state() {
     add_events(*raw, signal_market(5, 99'000));
     assert(filled.run_once(5) == 2);
     assert(raw->sent.size() == 1 && raw->sent.front().client_order_id != first.client_order_id);
-    assert((raw->sent.front().client_order_id & 0xFFFFFFFFULL) > (first.client_order_id & 0xFFFFFFFFULL));
+    assert(raw->sent.front().client_order_id > first.client_order_id);
     std::remove(path.c_str());
 }
 
@@ -244,7 +244,7 @@ void test_multiple_instances_share_persistent_sequence() {
     const auto path = wal_path("sequence");
     std::remove(path.c_str());
     std::unordered_set<uint64_t> ids;
-    uint64_t highest_sequence = 0;
+    uint64_t highest_id = 0;
     {
         auto transport = std::make_unique<Transport>();
         auto* raw = transport.get();
@@ -257,8 +257,8 @@ void test_multiple_instances_share_persistent_sequence() {
         assert(raw->sent.size() == 2);
         for (const auto& order : raw->sent) {
             assert(ids.insert(order.client_order_id).second);
-            assert((order.client_order_id >> 63) == 1);
-            highest_sequence = std::max(highest_sequence, order.client_order_id & 0xFFFFFFFFULL);
+            assert((order.client_order_id >> 63) == 0);
+            highest_id = std::max(highest_id, order.client_order_id);
             raw->events.push_back(report(order, lumin::wire::RptType::kFill, order.qty));
         }
         assert(process.run_once(3) == 2);
@@ -272,7 +272,7 @@ void test_multiple_instances_share_persistent_sequence() {
     assert(raw->sent.size() == 2);
     for (const auto& order : raw->sent) {
         assert(ids.insert(order.client_order_id).second);
-        assert((order.client_order_id & 0xFFFFFFFFULL) > highest_sequence);
+        assert(order.client_order_id > highest_id);
     }
     std::remove(path.c_str());
 }

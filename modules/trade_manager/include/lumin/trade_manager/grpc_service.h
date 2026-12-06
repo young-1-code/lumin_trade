@@ -11,6 +11,7 @@
 
 #include <grpcpp/grpcpp.h>
 
+#include "comm/snowflake_id.h"
 #include "lumin/trade_manager/manager.h"
 #include "trading.grpc.pb.h"
 
@@ -41,9 +42,7 @@ public:
 
 private:
     static uint64_t hash_key(const std::string& value);
-    uint64_t allocate_scoped_id(uint32_t account_id,
-                                const std::string& idempotency_key,
-                                uint8_t id_namespace) const;
+    uint64_t allocate_id() { return id_generator_.next(); }
     static grpc::Status fill_response(const CommandAck& ack,
                                       const std::string& request_id,
                                       const std::string& idempotency_digest,
@@ -53,6 +52,7 @@ private:
 
     TradeManagerCore& core_;
     std::string auth_token_;
+    lumin::comm::SnowflakeIdGenerator id_generator_;
     std::mutex mutex_;
 };
 

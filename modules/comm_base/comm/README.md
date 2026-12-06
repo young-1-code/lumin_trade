@@ -12,6 +12,7 @@ header-only、C++17、无异常:消费进程以 `-I modules/comm_base` 引 `"com
 ```
 modules/comm_base/comm/
 ├─ id_registry.h                   # §2.3 msg_type 分配表 / src_id / 51xxx 错误码 / §4.2 u64 ID 位布局
+├─ snowflake_id.h                  # 母单/子单 64 位 Snowflake 生成器（时间戳/worker/序号）
 ├─ wire/
 │  ├─ msg_header.h                 # §2.2 40B 统一帧头 + CRC32 + encode/decode_frame + seq 空洞
 │  ├─ engine_gateway_msgs.h        # §3.1/§3.2 引擎<->网关 13 结构(96B 子单/124B 回报/200B EntityCtrl...)

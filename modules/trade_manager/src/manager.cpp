@@ -1,6 +1,5 @@
 #include "lumin/trade_manager/manager.h"
 
-#include <algorithm>
 #include <cstring>
 
 #include "comm/codec/time.h"
@@ -8,15 +7,6 @@
 
 namespace lumin::trade_manager {
 namespace {
-
-uint64_t choose_id(uint64_t supplied, uint64_t& next)
-{
-    if (supplied != 0) {
-        next = std::max(next, supplied + 1);
-        return supplied;
-    }
-    return next++;
-}
 
 void make_command_base(TradeCommand& target,
                        uint64_t command_id,
@@ -68,9 +58,9 @@ int TradeManagerCore::submit_order(wire::TradeOrderCommand command, CommandAck& 
     if (repository_ == nullptr || command.qty <= 0 || command.acct_id == 0 || command.symbol[0] == '\0') {
         return kTmErrInvalidArgument;
     }
-    command.command_id = choose_id(command.command_id, next_command_id_);
-    command.order_id = choose_id(command.order_id, next_order_id_);
-    command.client_order_id = choose_id(command.client_order_id, next_client_order_id_);
+    if (command.command_id == 0) command.command_id = next_command_id();
+    if (command.order_id == 0) command.order_id = command.command_id;
+    if (command.client_order_id == 0) command.client_order_id = command.order_id;
     if (command.ts_ns == 0) command.ts_ns = static_cast<int64_t>(command.command_id);
 
     TradeCommand metadata{};
@@ -117,7 +107,7 @@ int TradeManagerCore::submit_cancel(wire::TradeCancelCommand command, CommandAck
 {
     std::lock_guard<std::mutex> lock(mutex_);
     if (repository_ == nullptr || command.client_order_id == 0) return kTmErrInvalidArgument;
-    command.command_id = choose_id(command.command_id, next_command_id_);
+    if (command.command_id == 0) command.command_id = next_command_id();
     if (command.order_id == 0) command.order_id = command.client_order_id;
     if (command.request_id == 0) command.request_id = command.command_id;
 
@@ -155,16 +145,9 @@ int TradeManagerCore::submit_entity(wire::TradeEntityCommand command, CommandAck
         (command.control.action == 1 && command.control.acct_id == 0) ||
         (command.control.entity_id == 0 && command.control.action != 1))
         return kTmErrInvalidArgument;
-    command.command_id = choose_id(command.command_id, next_command_id_);
+    if (command.command_id == 0) command.command_id = next_command_id();
     command.request_id = command.request_id == 0 ? command.command_id : command.request_id;
-    if (command.control.entity_id == 0) command.control.entity_id = choose_id(0, next_order_id_);
-    // Parent rows share the repository's order-id key space, so advance the
-    // client-order allocator past an auto/generated parent id as well. This
-    // keeps ordinary order_id and client_order_id aligned for the gateway
-    // report lookup even when a parent is created before the next order.
-    if (command.control.action == 1) {
-        next_client_order_id_ = std::max(next_client_order_id_, command.control.entity_id + 1);
-    }
+    if (command.control.entity_id == 0) command.control.entity_id = command.command_id;
     if (command.control.ctrl_id == 0) command.control.ctrl_id = command.command_id;
 
     TradeCommand metadata{};
@@ -219,17 +202,7 @@ int TradeManagerCore::dispatch_once(int64_t now_ns, int64_t retry_delay_ns, Outb
 
 uint64_t TradeManagerCore::next_command_id()
 {
-    return next_command_id_++;
-}
-
-uint64_t TradeManagerCore::next_order_id()
-{
-    return next_order_id_++;
-}
-
-uint64_t TradeManagerCore::next_client_order_id()
-{
-    return next_client_order_id_++;
+    return id_generator_.next();
 }
 
 }  // namespace lumin::trade_manager

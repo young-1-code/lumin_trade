@@ -2,7 +2,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <chrono>
 #include <string>
 #include <utility>
 
@@ -62,7 +61,9 @@ uint8_t action_type(uint32_t action)
 }  // namespace
 
 TradeManagerGrpcService::TradeManagerGrpcService(TradeManagerCore& core, std::string auth_token)
-    : core_(core), auth_token_(std::move(auth_token)) {}
+    : core_(core),
+      auth_token_(std::move(auth_token)),
+      id_generator_(lumin::comm::SnowflakeIdGenerator::from_env(1, "LUMIN_PARENT_ID_WORKER_ID")) {}
 
 bool TradeManagerGrpcService::authorized(const grpc::ServerContext* context) const
 {
@@ -92,14 +93,10 @@ grpc::Status TradeManagerGrpcService::PlaceOrder(grpc::ServerContext* context,
     wire::TradeOrderCommand command{};
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    // Allocators are process-local, while the repository survives a restart.
-    // Derive externally visible IDs from the scoped idempotency key so a new
-    // manager instance cannot reuse command/order 1 and collide with MySQL.
+    // command_id remains deterministic for idempotent retries; the externally
+    // visible order ID is allocated by the process-local Snowflake generator.
     command.command_id = hash_key("order-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.order_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), "order:" + request->idempotency_key(), 1);
-    if (command.order_id == 0) {
-        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable order id");
-    }
+    command.order_id = allocate_id();
     command.client_order_id = command.order_id;
     command.acct_id = static_cast<uint32_t>(request->account_id());
     command.prod_id = request->product_id();
@@ -170,10 +167,7 @@ grpc::Status TradeManagerGrpcService::CreateParent(grpc::ServerContext* context,
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
     command.command_id = hash_key("parent-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.control.entity_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()), "parent:" + request->idempotency_key(), 1);
-    if (command.control.entity_id == 0) {
-        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable parent id");
-    }
+    command.control.entity_id = allocate_id();
     command.control.ctrl_id = command.command_id;
     command.control.acct_id = static_cast<uint32_t>(request->account_id());
     command.control.prod_id = request->product_id();
@@ -255,11 +249,7 @@ grpc::Status TradeManagerGrpcService::CreateT0(grpc::ServerContext* context,
     command.request_id = hash_key(request->request_id());
     command.idempotency_hash = hash_key(std::to_string(request->account_id()) + ":" + request->idempotency_key());
     command.command_id = hash_key("t0-command:" + std::to_string(request->account_id()) + ":" + request->idempotency_key());
-    command.control.entity_id = allocate_scoped_id(static_cast<uint32_t>(request->account_id()),
-                                                    "t0:" + request->idempotency_key(), 2);
-    if (command.control.entity_id == 0) {
-        return grpc::Status(grpc::StatusCode::RESOURCE_EXHAUSTED, "unable to allocate durable T0 instance id");
-    }
+    command.control.entity_id = allocate_id();
     command.control.ctrl_id = command.command_id;
     command.control.acct_id = static_cast<uint32_t>(request->account_id());
     command.control.prod_id = request->product_id();
@@ -330,31 +320,6 @@ uint64_t TradeManagerGrpcService::hash_key(const std::string& value)
         hash *= 1099511628211ULL;
     }
     return hash == 0 ? 1 : hash;
-}
-
-uint64_t TradeManagerGrpcService::allocate_scoped_id(uint32_t account_id,
-                                                      const std::string& idempotency_key,
-                                                      uint8_t id_namespace) const
-{
-    const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count();
-    const uint16_t date_days = lumin::comm::date_days_from_epoch_ns(now);
-    const auto repository = core_.repository();
-    if (!repository) return 0;
-    uint32_t sequence = 0;
-    if (id_namespace == 0) return 0;
-    // Ordinary and parent IDs share namespace 1 because both are stored in
-    // trade_order.order_id and use the same account/date/sequence layout.
-    // T0 uses namespace 2 and the bit-63-separated t0_instance_id layout.
-    const std::string scoped_key = idempotency_key;
-    if (repository->allocate_scoped_sequence(account_id, date_days, id_namespace, scoped_key, sequence) != 0 || sequence == 0) {
-        return 0;
-    }
-    if (id_namespace == 2) {
-        return lumin::comm::make_t0_instance_id(static_cast<uint16_t>(account_id), date_days, sequence);
-    }
-    return lumin::comm::make_cl_ord_id(static_cast<uint16_t>(account_id), date_days, sequence);
 }
 
 grpc::Status TradeManagerGrpcService::fill_response(const CommandAck& ack,

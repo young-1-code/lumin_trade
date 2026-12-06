@@ -76,9 +76,9 @@ enum class ParamKey : uint16_t {
 };
 
 // ---------------------------------------------------------------------------
-// u64 标识符位布局(Spec §4.2)。ClOrdID 与 parent_id 共用同一布局,可统一
-// parse_id64 解桶(账本按 acct+date 分桶 O(1) 回查);t0_instance_id 以
-// bit63=1 与母单 ID 空间隔离,风控预占表/G6 集合按裸 u64 键无需判型。
+// u64 标识符契约。母单、普通订单、子单和 T0 实例都使用非负 64 位值；
+// 新生成的业务 ID 由 comm/snowflake_id.h 提供的 SnowflakeIdGenerator 产生。
+// 旧的组包函数保留用于读取历史数据和兼容线协议，不再用于新建订单。
 // ---------------------------------------------------------------------------
 
 // parse_id64 的解桶结果:与 make_cl_ord_id 的位段一一对应
@@ -88,7 +88,7 @@ struct IdParts {
     uint32_t seq;        // [31:00] 账户×日 委托序号
 };
 
-// ClOrdID 组包:[63:48]acct | [47:32]date | [31:0]seq；序号由调用方的持久化分配器提供（最终柜台 ClOrdID 由 trade_gateway 分配）
+// 历史 ClOrdID 组包:[63:48]acct | [47:32]date | [31:0]seq。
 constexpr uint64_t make_cl_ord_id(uint16_t acct_id, uint16_t date_days, uint32_t seq)
 {
     return (static_cast<uint64_t>(acct_id) << 48) | (static_cast<uint64_t>(date_days) << 32) |
@@ -106,8 +106,7 @@ constexpr IdParts parse_id64(uint64_t id)
     };
 }
 
-// parent_id 组包:与 ClOrdID 同式,bit63 恒 0(acct_id≤4096 保证首位为 0),
-// 从而与 bit63=1 的 t0_instance_id 空间天然隔离
+// 历史 parent_id 组包，与 ClOrdID 同式。
 constexpr uint64_t make_parent_id(uint16_t acct_id, uint16_t date_days, uint32_t seq)
 {
     return make_cl_ord_id(acct_id, date_days, seq);

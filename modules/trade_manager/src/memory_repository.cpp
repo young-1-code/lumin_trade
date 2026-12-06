@@ -4,7 +4,6 @@
 #include <map>
 #include <mutex>
 #include <set>
-#include <tuple>
 
 namespace lumin::trade_manager {
 namespace {
@@ -42,11 +41,6 @@ struct MemoryTradeRepository::Impl {
     std::map<uint64_t, TradeOrder> orders;
     std::map<uint64_t, TradeFill> fill_rows;
     std::map<std::pair<std::string, uint32_t>, StreamCheckpoint> checkpoints;
-    // The sequence is shared by ordinary and parent IDs, which occupy the
-    // same wire layout.  Persisting the idempotency key makes allocation
-    // stable across retries while the scope counter guarantees uniqueness.
-    std::map<std::tuple<uint32_t, uint16_t, uint8_t, std::string>, uint32_t> scoped_sequences;
-    std::map<std::tuple<uint32_t, uint16_t, uint8_t>, uint32_t> next_scoped_sequence;
     std::set<uint64_t> event_ids;
     std::set<uint64_t> fill_ids;
     std::set<uint64_t> ledger_event_ids;
@@ -486,29 +480,6 @@ int MemoryTradeRepository::save_checkpoint(const StreamCheckpoint& checkpoint)
     if (checkpoint.stream_name.empty()) return kTmErrInvalidArgument;
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->checkpoints[{checkpoint.stream_name, checkpoint.source_id}] = checkpoint;
-    return 0;
-}
-
-int MemoryTradeRepository::allocate_scoped_sequence(uint32_t account_id,
-                                                     uint16_t date_days,
-                                                     uint8_t id_namespace,
-                                                     const std::string& idempotency_key,
-                                                     uint32_t& sequence)
-{
-    if (account_id == 0 || id_namespace == 0 || idempotency_key.empty()) return kTmErrInvalidArgument;
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    const auto key = std::make_tuple(account_id, date_days, id_namespace, idempotency_key);
-    const auto existing = impl_->scoped_sequences.find(key);
-    if (existing != impl_->scoped_sequences.end()) {
-        sequence = existing->second;
-        return 0;
-    }
-    const auto scope = std::make_tuple(account_id, date_days, id_namespace);
-    uint32_t& next = impl_->next_scoped_sequence[scope];
-    if (next == 0) next = 1;
-    sequence = next++;
-    if (sequence == 0) return kTmErrConflict;
-    impl_->scoped_sequences.emplace(key, sequence);
     return 0;
 }
 

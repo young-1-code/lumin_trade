@@ -13,6 +13,12 @@ target_link_libraries(test_id_registry PRIVATE lumin::comm)
 target_compile_options(test_id_registry PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_id_registry COMMAND test_id_registry)
 
+# Snowflake 母单/子单 ID：同 worker 不重复、跨 worker 隔离、最高位保持 0
+add_executable(test_snowflake_id test_snowflake_id.cc)
+target_link_libraries(test_snowflake_id PRIVATE lumin::comm)
+target_compile_options(test_snowflake_id PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_snowflake_id COMMAND test_snowflake_id)
+
 # codec 契约回归(Spec §1.3/§4.3):定点换算/标的代码/信号 ID hex/传输时间戳
 add_executable(test_codec test_codec.cc)
 target_link_libraries(test_codec PRIVATE lumin::comm)

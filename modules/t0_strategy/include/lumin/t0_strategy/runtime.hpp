@@ -98,8 +98,8 @@ private:
     std::unordered_map<uint64_t, std::unique_ptr<T0Instance>> instances_;
     EventPump pump_;
     IntentSender sender_;
-    // All T0 instances in this runtime share the low 32-bit sequence. Their
-    // account/day prefix retains bit63=1, separate from the algorithm engine.
+    // Legacy snapshot watermark retained for journal compatibility. New child
+    // IDs come from the shared Snowflake generator in T0Instance.
     uint64_t next_order_seq_{1};
 };
 

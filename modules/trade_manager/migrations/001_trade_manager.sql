@@ -130,30 +130,6 @@ CREATE TABLE IF NOT EXISTS trade_manager_checkpoint (
     PRIMARY KEY (stream_name, source_id)
 ) ENGINE=InnoDB;
 
--- Durable account×trading-day ID allocator.  The scope row is locked while a
--- sequence is consumed; the key row makes retries/restarts return the same
--- sequence for the same idempotency key.  Ordinary and parent IDs share the
--- namespace because they use the same wire bit layout.
-CREATE TABLE IF NOT EXISTS trade_id_allocator_scope (
-    acct_id INT UNSIGNED NOT NULL,
-    trading_day SMALLINT UNSIGNED NOT NULL,
-    id_namespace TINYINT UNSIGNED NOT NULL,
-    next_sequence BIGINT UNSIGNED NOT NULL,
-    PRIMARY KEY (acct_id, trading_day, id_namespace)
-) ENGINE=InnoDB;
-
-CREATE TABLE IF NOT EXISTS trade_id_allocator_key (
-    acct_id INT UNSIGNED NOT NULL,
-    trading_day SMALLINT UNSIGNED NOT NULL,
-    id_namespace TINYINT UNSIGNED NOT NULL,
-    idempotency_key VARCHAR(191) NOT NULL,
-    sequence BIGINT UNSIGNED NOT NULL,
-    PRIMARY KEY (acct_id, trading_day, id_namespace, idempotency_key),
-    UNIQUE KEY uk_trade_id_allocator_sequence (acct_id, trading_day, id_namespace, sequence),
-    CONSTRAINT fk_trade_id_allocator_scope FOREIGN KEY (acct_id, trading_day, id_namespace)
-        REFERENCES trade_id_allocator_scope (acct_id, trading_day, id_namespace)
-) ENGINE=InnoDB;
-
 -- 盘后任务事实。任务按 batch/version 幂等写入，修正通过新版本追加，不能覆盖历史。
 CREATE TABLE IF NOT EXISTS reconciliation_batch (
     batch_id BIGINT UNSIGNED NOT NULL,

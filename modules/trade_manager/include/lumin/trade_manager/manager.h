@@ -11,6 +11,7 @@
 #include <memory>
 #include <mutex>
 
+#include "comm/snowflake_id.h"
 #include "lumin/trade_manager/repository.h"
 
 namespace lumin::trade_manager {
@@ -38,13 +39,10 @@ public:
 
 private:
     uint64_t next_command_id();
-    uint64_t next_order_id();
-    uint64_t next_client_order_id();
 
     std::shared_ptr<TradeRepository> repository_;
-    uint64_t next_command_id_ = 1;
-    uint64_t next_order_id_ = 1;
-    uint64_t next_client_order_id_ = 1;
+    lumin::comm::SnowflakeIdGenerator id_generator_ =
+        lumin::comm::SnowflakeIdGenerator::from_env(4, "LUMIN_PARENT_ID_WORKER_ID");
     std::mutex mutex_;
 };
 

@@ -4,9 +4,13 @@
 #include <memory>
 #include <string>
 
-#include "comm/id_registry.h"
-
 namespace {
+
+void assert_snowflake(uint64_t id)
+{
+    assert(id != 0);
+    assert((id >> 63) == 0);
+}
 
 void test_place_and_duplicate()
 {
@@ -28,11 +32,7 @@ void test_place_and_duplicate()
     assert(service.PlaceOrder(nullptr, &request, &response).ok());
     assert(response.command_id() != 0);
     assert(response.state() == "DISPATCH_PENDING");
-    const auto order_parts = lumin::comm::parse_id64(response.order_id());
-    assert(order_parts.acct_id == 7);
-    assert(order_parts.date_days != 0);
-    assert(order_parts.seq != 0);
-    assert((response.order_id() >> 63) == 0);
+    assert_snowflake(response.order_id());
 
     auto oversized_account = request;
     oversized_account.set_request_id("req-oversized-account");
@@ -47,9 +47,8 @@ void test_place_and_duplicate()
     assert(duplicate.duplicate());
     assert(duplicate.command_id() == response.command_id());
 
-    // A manager restart must not reset command/order allocators into an
-    // existing repository row.  The gRPC adapter derives stable IDs from the
-    // scoped idempotency key, so a fresh core can accept a new request.
+    // A manager restart can accept a new request without consulting a
+    // database allocator. Snowflake timestamp/worker bits keep it distinct.
     auto restarted_core = lumin::trade_manager::TradeManagerCore(repository);
     lumin::trade_manager::TradeManagerGrpcService restarted_service(restarted_core);
     request.set_request_id("req-2");
@@ -57,13 +56,11 @@ void test_place_and_duplicate()
     lumin::trading::v1::TradeCommandAck restarted_response;
     assert(restarted_service.PlaceOrder(nullptr, &request, &restarted_response).ok());
     assert(restarted_response.command_id() != response.command_id());
-    const auto restarted_parts = lumin::comm::parse_id64(restarted_response.order_id());
-    assert(restarted_parts.acct_id == order_parts.acct_id);
-    assert(restarted_parts.date_days == order_parts.date_days);
-    assert(restarted_parts.seq > order_parts.seq);
+    assert_snowflake(restarted_response.order_id());
+    assert(restarted_response.order_id() != response.order_id());
 
-    // A fresh service instance resolves the persisted allocator mapping rather
-    // than consuming another number when the same idempotency key is retried.
+    // A retry still resolves through the durable command idempotency record;
+    // Snowflake allocation is only needed for a genuinely new command.
     lumin::trading::v1::TradeCommandAck stable_retry;
     assert(restarted_service.PlaceOrder(nullptr, &request, &stable_retry).ok());
     assert(stable_retry.duplicate());
@@ -107,11 +104,7 @@ void test_parent_and_action()
     lumin::trading::v1::TradeCommandAck create_response;
     assert(service.CreateParent(nullptr, &create, &create_response).ok());
     assert(create_response.parent_id() != 0);
-    const auto parent_parts = lumin::comm::parse_id64(create_response.parent_id());
-    assert(parent_parts.acct_id == 7);
-    assert(parent_parts.date_days != 0);
-    assert(parent_parts.seq != 0);
-    assert((create_response.parent_id() >> 63) == 0);
+    assert_snowflake(create_response.parent_id());
 
     for (const uint32_t algo : {3U, 4U}) {
         auto adaptive = create;
@@ -201,7 +194,7 @@ void test_t0_create_and_action()
     lumin::trading::v1::TradeCommandAck response;
     assert(service.CreateT0(nullptr, &create, &response).ok());
     assert(response.order_id() != 0);
-    assert((response.order_id() >> 63) != 0);
+    assert_snowflake(response.order_id());
     lumin::trade_manager::TradeOrder instance{};
     assert(repository->get_order(response.order_id(), instance));
     assert(instance.kind == lumin::trade_manager::OrderKind::kT0);
@@ -214,9 +207,8 @@ void test_t0_create_and_action()
     assert(duplicate.duplicate());
     assert(duplicate.order_id() == response.order_id());
 
-    // The durable sequence allocator is scoped by account, while the T0 ID
-    // is used as a global routing key. Manager-created IDs therefore encode
-    // the account in the reserved T0 segment to avoid cross-account clashes.
+    // T0 instance IDs share the parent Snowflake worker space and remain
+    // globally unique across accounts.
     auto other_account = create;
     other_account.set_request_id("t0-other-account");
     other_account.set_idempotency_key("t0-other-account-idem");

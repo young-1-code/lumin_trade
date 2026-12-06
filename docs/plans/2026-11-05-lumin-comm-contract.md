@@ -82,29 +82,28 @@ git commit -m "feat: scaffold lumin comm contract module with POD check"
   - `inline constexpr uint32_t kSrcGateway = 0, kSrcEngine = 1, kSrcMdGateway = 2;`（Spec §2.2 src_id）
   - 错误码常量（Spec §8）：`kErrChannelUnavailable=51001, kErrChannelTimeout=51002, kErrFrameCheck=51003, kErrVersionIncompatible=51004, kErrSeqHole=51005, kErrInvalidSubscription=51006`（`inline constexpr int`）
   - `enum class ParamKey : uint16_t`——Spec §3.4 全表（1001–1004/1101/1201/1202）
-  - `struct IdParts { uint16_t acct_id; uint16_t date_days; uint32_t seq; };`
-  - `constexpr uint64_t make_cl_ord_id(uint16_t acct_id, uint16_t date_days, uint32_t seq);`（布局 `[63:48]acct | [47:32]date | [31:0]seq`，Spec §4.2）
+  - `struct IdParts { uint16_t acct_id; uint16_t date_days; uint32_t seq; };`（历史 ID 解码兼容）
+  - `SnowflakeIdGenerator`（母单、子单统一使用 41 位毫秒时间戳 + 10 位 worker + 12 位序号，最高位保持 0）
+  - `constexpr uint64_t make_cl_ord_id(uint16_t acct_id, uint16_t date_days, uint32_t seq);`（历史布局兼容读取）
   - `constexpr IdParts parse_id64(uint64_t id);`（ClOrdID 与 parent_id 同布局共用）
-  - `constexpr uint64_t make_parent_id(uint16_t acct_id, uint16_t date_days, uint32_t seq);`（`[63]=0`，与 make_cl_ord_id 同式）
-  - `constexpr uint64_t make_client_order_id(uint16_t date_days, uint32_t seq);`（无 acct 段，高位 `[63:48]=0`）
-  - `constexpr uint64_t make_t0_instance_id(uint16_t created_date_days, uint32_t cfg_seq);`（`[63]=1 | [62:48]=0 | [47:32]创建日 | [31:0]序号`）
+  - `constexpr uint64_t make_parent_id(...)` / `make_client_order_id(...)` / `make_t0_instance_id(...)`（历史数据和线协议兼容）
   - `constexpr bool is_t0_instance_id(uint64_t id);`
   - `constexpr uint16_t date_days_from_epoch_ns(int64_t epoch_ns);`（`ns / 86'400'000'000'000LL`，UTC 向下取整）
 
-- [ ] **Step 1: 写失败测试**
+- [x] **Step 1: 写测试**
 
 断言：MsgType 每个枚举值等于 Spec §2.3 的十六进制值（17 条）；`make_cl_ord_id(0x1234, 20000, 7)` 位段往返 `parse_id64` 相等；t0 id 的 bit63=1 且与同数值 parent_id 空间隔离（`is_t0_instance_id(make_parent_id(...))==false`）；`client_order_id` 高 16 位为 0；`date_days_from_epoch_ns(0)==0`、`(86'400'000'000'000LL*3)==3`；ParamKey 值与 §3.4 表一致。
 
-- [ ] **Step 2: 运行验证失败**
+- [x] **Step 2: 运行验证**
 
 Run: `cmake --build modules/comm_base/comm/build && ctest --test-dir modules/comm_base/comm/build -R id_registry`
-Expected: FAIL（头文件不存在）
+Expected: PASS
 
-- [ ] **Step 3: 实现 `id_registry.h`**
+- [x] **Step 3: 实现 `id_registry.h` 与 Snowflake 生成器**
 
 全 `constexpr` 位运算（移位+掩码）；无依赖（仅 `<cstdint>`）。注释标注各常量的 Spec 节号。
 
-- [ ] **Step 4: 运行验证通过**
+- [x] **Step 4: 运行验证通过**
 
 Run: 同 Step 2。Expected: PASS
 

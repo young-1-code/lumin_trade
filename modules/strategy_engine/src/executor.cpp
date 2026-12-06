@@ -1,7 +1,6 @@
 #include "lumin/strategy_engine/executor.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cstring>
 #include <iterator>
 #include <limits>
@@ -11,13 +10,18 @@
 
 #include "comm/codec/time.h"
 #include "comm/id_registry.h"
+#include "comm/snowflake_id.h"
 
 namespace lumin::strategy {
 namespace {
 
 constexpr int64_t kPpm = 1'000'000;
 constexpr int64_t kDefaultReservePriceE4 = 1'000'000;
-std::atomic<uint64_t> g_next_client_order_id{1};
+// Strategy-engine child IDs use a worker id distinct from trade-manager's
+// parent-id worker.  The generator is process-wide because one process may
+// host many parent executors; sharing it prevents cross-parent collisions.
+lumin::comm::SnowflakeIdGenerator g_child_id_generator =
+    lumin::comm::SnowflakeIdGenerator::from_env(2, "LUMIN_CHILD_ID_WORKER_ID");
 
 const char* symbol_of(const Config& config) { return config.symbol.c_str(); }
 
@@ -359,7 +363,7 @@ public:
         result.avg_fill_price_e4 = avg_fill_price_e4_;
         result.next_slice_ns = next_slice_ns_;
         result.next_client_order_seq = next_client_order_seq_;
-        result.next_client_order_id = g_next_client_order_id.load(std::memory_order_relaxed);
+        result.next_client_order_id = std::max<uint64_t>(1, g_child_id_generator.last());
         result.pending.reserve(pending_.size());
         for (const auto& item : pending_) result.pending.push_back({item.first, item.second});
         result.processed_reports.reserve(processed_reports_.size());
@@ -410,10 +414,7 @@ public:
         avg_fill_price_e4_ = snapshot.avg_fill_price_e4;
         next_slice_ns_ = snapshot.next_slice_ns;
         next_client_order_seq_ = snapshot.next_client_order_seq;
-        uint64_t observed = g_next_client_order_id.load(std::memory_order_relaxed);
-        while (observed < snapshot.next_client_order_id &&
-               !g_next_client_order_id.compare_exchange_weak(observed, snapshot.next_client_order_id,
-                                                              std::memory_order_relaxed)) {}
+        g_child_id_generator.observe(snapshot.next_client_order_id);
         pending_ = std::move(pending);
         processed_reports_ = std::move(reports);
         outputs_ = std::move(outputs);
@@ -483,7 +484,7 @@ private:
             lumin::wire::ChildOrderMsg order{};
             order.parent_id = config_.parent_id;
             order.intent_id = next_client_order_seq_++;
-            order.client_order_id = g_next_client_order_id.fetch_add(1, std::memory_order_relaxed);
+            order.client_order_id = g_child_id_generator.next();
             order.acct_id = config_.acct_id;
             order.prod_id = config_.prod_id;
             std::strncpy(order.symbol, symbol_of(config_), sizeof(order.symbol) - 1);

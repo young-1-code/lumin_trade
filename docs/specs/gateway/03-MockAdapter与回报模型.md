@@ -35,7 +35,7 @@ MockAdapter 提供可编程行为：
 
 ## 3. 适配器会话
 
-每次启动或重连产生新的 `adapter_session`。回报序号在会话内单调递增，Redis 状态镜像记录最后处理的会话和序号。重连不会重置网关 ClOrdID 序列。
+每次启动或重连产生新的 `adapter_session`。回报序号在会话内单调递增，Redis 状态镜像记录最后处理的会话和序号。重连不会重置网关物理 ClOrdID 序列；业务 `client_order_id` 由上游 Snowflake 生成并在回报中原样透传。
 
 第一阶段的断连策略：
 

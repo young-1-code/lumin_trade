@@ -34,8 +34,8 @@ struct StrategySnapshot {
     int64_t avg_fill_price_e4{0};
     int64_t next_slice_ns{0};
     uint64_t next_client_order_seq{1};
-    // Process-wide client order allocator watermark. Persisting it prevents
-    // a restart from reusing IDs that were already sent before shutdown.
+    // Last generated Snowflake child ID. It is retained in the snapshot so a
+    // restart can advance a same-worker generator before emitting new orders.
     uint64_t next_client_order_id{1};
     // POV keeps a small amount of strategy-specific state outside the common
     // executor fields. Persist it so a restart does not count the same market

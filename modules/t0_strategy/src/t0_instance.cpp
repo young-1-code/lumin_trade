@@ -1,6 +1,7 @@
 #include "lumin/t0_strategy/t0_instance.hpp"
 #include "lumin/t0_strategy/intent_guard.hpp"
 #include "lumin/t0_strategy/wire_adapter.hpp"
+#include "comm/snowflake_id.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,9 @@ constexpr uint8_t kRejected = static_cast<uint8_t>(lumin::wire::RptType::kReject
 constexpr uint8_t kRiskRejected = static_cast<uint8_t>(lumin::wire::RptType::kRiskRejected);
 constexpr uint8_t kCancelRejected = static_cast<uint8_t>(lumin::wire::RptType::kCancelRejected);
 constexpr uint8_t kExpired = static_cast<uint8_t>(lumin::wire::RptType::kExpired);
+
+lumin::comm::SnowflakeIdGenerator g_t0_child_id_generator =
+    lumin::comm::SnowflakeIdGenerator::from_env(3, "LUMIN_T0_CHILD_ID_WORKER_ID");
 
 bool terminal_report(uint8_t type) {
     return type == kCancelled || type == kRejected || type == kRiskRejected || type == kExpired;
@@ -305,11 +309,13 @@ std::vector<lumin::wire::ChildCancelMsg> T0Instance::cancel_orders(uint8_t reaso
 }
 
 uint64_t T0Instance::next_client_order_id() {
-    if (next_order_seq_ > std::numeric_limits<uint32_t>::max()) return 0;
-    return (config_.t0_instance_id & 0xFFFFFFFF00000000ULL) | static_cast<uint64_t>(next_order_seq_++);
+    const uint64_t id = g_t0_child_id_generator.next();
+    next_order_seq_ = id;
+    return id;
 }
 
 void T0Instance::advance_order_sequence(uint64_t sequence) {
+    g_t0_child_id_generator.observe(sequence);
     next_order_seq_ = std::max(next_order_seq_, sequence);
 }
 
@@ -319,10 +325,8 @@ int32_t T0Instance::child_grid_index(uint64_t client_order_id) const {
 }
 
 bool T0Instance::restore_child_order(const lumin::wire::ChildOrderMsg& order, int32_t grid_index) {
-    const uint64_t sequence = order.client_order_id & 0xFFFFFFFFULL;
     const bool grid = order.source == static_cast<uint8_t>(IntentSource::Grid);
-    if (order.parent_id != config_.t0_instance_id || order.client_order_id == 0 || sequence == 0 ||
-        (order.client_order_id & 0xFFFFFFFF00000000ULL) != (config_.t0_instance_id & 0xFFFFFFFF00000000ULL) ||
+    if (order.parent_id != config_.t0_instance_id || order.client_order_id == 0 ||
         std::string(order.symbol, strnlen(order.symbol, sizeof(order.symbol))) != config_.symbol ||
         order.acct_id != config_.acct_id || order.prod_id != config_.prod_id ||
         order.qty <= 0 || order.price <= 0 || (order.side != kBuy && order.side != kSell) ||
@@ -338,7 +342,7 @@ bool T0Instance::restore_child_order(const lumin::wire::ChildOrderMsg& order, in
     }
     children_.emplace(order.client_order_id, Child{grid_index, order.side, order.qty, 0});
     if (grid) grid_.mark_ordered(static_cast<size_t>(grid_index));
-    advance_order_sequence(sequence + 1);
+    advance_order_sequence(order.client_order_id);
     return true;
 }
 
