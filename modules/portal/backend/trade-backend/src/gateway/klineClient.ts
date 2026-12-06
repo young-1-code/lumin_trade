@@ -5,6 +5,8 @@ export interface KlineFrame { type: string; data: unknown }
 export interface KlineSource {
   history(params: URLSearchParams): Promise<unknown>;
   watch(topic: string, receive: (frame: KlineFrame) => void): () => void;
+  /** Optional dependency probe used by the BFF readiness endpoint. */
+  ready?(): Promise<boolean>;
 }
 
 /** Private service transport. Push server reference-counts one watch per topic. */
@@ -21,6 +23,17 @@ export class KlineClient implements KlineSource {
     const response = await fetch(url, { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw new Error(`K-line service returned ${response.status}`);
     return response.json();
+  }
+
+  async ready(): Promise<boolean> {
+    try {
+      const response = await fetch(new URL('/readyz', this.base), {
+        signal: AbortSignal.timeout(1500),
+      });
+      return response.ok;
+    } catch {
+      return false;
+    }
   }
 
   watch(topic: string, receive: (frame: KlineFrame) => void): () => void {

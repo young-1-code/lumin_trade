@@ -269,27 +269,40 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     operationalQuery: operationalQuery ? 'configured' : 'missing',
     kline: kline ? 'configured' : 'missing',
   });
-  const productionDependenciesReady = !options.requireRealData || Boolean(
+  const productionDependenciesConfigured = !options.requireRealData || Boolean(
     tradeManager && tradeQuery && accountQuery && operationalQuery && kline,
   );
+  const dependencyReadiness = async () => {
+    const dependencies = dependencyState();
+    // K-line is optional in the local memory/demo adapter. Once configured,
+    // however, it must answer its own readiness probe before the BFF reports
+    // ready; production always requires it through requireRealData.
+    let klineReady = !kline && !options.requireRealData;
+    if (kline) klineReady = true;
+    if (kline?.ready) klineReady = await kline.ready();
+    const ready = productionDependenciesConfigured && klineReady;
+    return {
+      ready,
+      dependencies: { ...dependencies, kline: klineReady ? 'ready' : dependencies.kline },
+    };
+  };
   app.get('/healthz', async (_request, reply) => reply.code(200).send({ status: 'ok' }));
   app.get('/readyz', async (_request, reply) => {
-    const dependencies = dependencyState();
-    const ready = productionDependenciesReady;
+    const { ready, dependencies } = await dependencyReadiness();
     return reply.code(ready ? 200 : 503).send({
       status: ready ? 'ready' : 'not_ready',
       dependencies,
     });
   });
   app.get('/metrics', async (_request, reply) => {
-    const dependencies = dependencyState();
+    const { ready, dependencies } = await dependencyReadiness();
     const labels = Object.entries(dependencies).map(([name, state]) =>
-      `lumin_trade_backend_dependency_ready{dependency="${name}"} ${state === 'configured' || state === 'connected' ? 1 : 0}`,
+      `lumin_trade_backend_dependency_ready{dependency="${name}"} ${state === 'configured' || state === 'connected' || state === 'ready' ? 1 : 0}`,
     );
     return reply.type('text/plain; version=0.0.4').send([
       '# HELP lumin_trade_backend_ready Whether production dependencies are configured.',
       '# TYPE lumin_trade_backend_ready gauge',
-      `lumin_trade_backend_ready ${productionDependenciesReady ? 1 : 0}`,
+      `lumin_trade_backend_ready ${ready ? 1 : 0}`,
       '# HELP lumin_trade_backend_dependency_ready Whether a named dependency is configured.',
       '# TYPE lumin_trade_backend_dependency_ready gauge',
       ...labels,

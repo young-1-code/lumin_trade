@@ -440,6 +440,24 @@ describe('trade-backend health endpoints', () => {
     expect(metrics.body).toContain('lumin_trade_backend_ready 1');
     await app.close();
   });
+
+  test('reports an unavailable injected K-line dependency in readiness', async () => {
+    const app = await buildApp({
+      requireRealData: true,
+      tradeManager: {} as never,
+      tradeQuery: {} as never,
+      accountQuery: {} as never,
+      operationalQuery: {} as never,
+      kline: { history: async () => ({ bars: [] }), watch: () => () => {}, ready: async () => false },
+      liveQuotes: false,
+    });
+    await app.ready();
+    const ready = await app.inject('/readyz');
+    expect(ready.statusCode).toBe(503);
+    expect(ready.json()).toMatchObject({ status: 'not_ready', dependencies: { kline: 'configured' } });
+    expect((await app.inject('/metrics')).body).toContain('lumin_trade_backend_ready 0');
+    await app.close();
+  });
 });
 
 describe('trade-backend single-port frontend hosting', () => {
