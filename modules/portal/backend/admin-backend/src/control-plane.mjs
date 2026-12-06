@@ -101,7 +101,7 @@ export function controlPlaneMetrics({ role, state }) {
   const storageState = String(storage.state || 'UNKNOWN').replace(/[^a-zA-Z0-9_.-]/g, '_');
   const storageReady = !state.storage || storageState === 'READY' || storageState === 'MEMORY' ? 1 : 0;
   const outbox = Array.isArray(state.outbox) ? state.outbox : [];
-  const pendingOutbox = outbox.filter((item) => String(item?.state || '').toUpperCase() !== 'DELIVERED').length;
+  const pendingOutbox = outbox.filter((item) => !['PUBLISHED', 'DELIVERED'].includes(String(item?.state || '').toUpperCase())).length;
   const failedOutbox = outbox.filter((item) => Boolean(item?.last_error || item?.lastError)).length;
   const adminReady = ready && storageReady;
   const lines = [

@@ -44,7 +44,7 @@ test('worker lifecycle is explicit and exposes Prometheus metrics', () => {
   state.storage = { mode: 'mysql', state: 'READY' };
   state.outbox = [
     { state: 'PENDING', last_error: null },
-    { state: 'DELIVERED', last_error: null },
+    { state: 'PUBLISHED', last_error: null },
     { state: 'PENDING', last_error: 'temporary failure' },
   ];
   const metrics = controlPlaneMetrics({ role: 'worker', state });
