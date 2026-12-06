@@ -103,6 +103,10 @@ export function controlPlaneMetrics({ role, state }) {
   const outbox = Array.isArray(state.outbox) ? state.outbox : [];
   const pendingOutbox = outbox.filter((item) => !['PUBLISHED', 'DELIVERED'].includes(String(item?.state || '').toUpperCase())).length;
   const failedOutbox = outbox.filter((item) => Boolean(item?.last_error || item?.lastError)).length;
+  const agent = state.ops?.agent || {};
+  const agentLastSeen = Date.parse(String(agent.lastSeenAt || agent.last_seen_at || ''));
+  const agentStale = agent.stale === true || !Number.isFinite(agentLastSeen) || Date.now() - agentLastSeen > 60_000;
+  const agentReady = agent.state === 'READY' && !agentStale ? 1 : 0;
   const adminReady = ready && storageReady;
   const lines = [
     '# HELP lumin_admin_ready Whether the admin-backend runtime is ready to serve its configured role.',
@@ -126,6 +130,12 @@ export function controlPlaneMetrics({ role, state }) {
     '# HELP lumin_admin_outbox_failed Number of admin outbox records with a delivery error.',
     '# TYPE lumin_admin_outbox_failed gauge',
     `lumin_admin_outbox_failed ${failedOutbox}`,
+    '# HELP lumin_admin_ops_agent_ready Whether the ops-monitor-agent heartbeat is fresh.',
+    '# TYPE lumin_admin_ops_agent_ready gauge',
+    `lumin_admin_ops_agent_ready ${agentReady}`,
+    '# HELP lumin_admin_ops_agent_stale Whether the ops-monitor-agent heartbeat is stale or missing.',
+    '# TYPE lumin_admin_ops_agent_stale gauge',
+    `lumin_admin_ops_agent_stale ${agentStale ? 1 : 0}`,
   ];
   return `${lines.join('\n')}\n`;
 }

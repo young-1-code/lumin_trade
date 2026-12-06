@@ -86,8 +86,9 @@ curl http://127.0.0.1:19991/metrics
 - `ops-monitor-agent` 服务适配：事件、Incident、诊断、检查运行批量推送和心跳同步；管理端 Incident、时间线、诊断、检查运行和 Agent 健康查询。
 - 运行状态：`/healthz`、`/readyz`、Prometheus `/metrics`；`/admin/monitor/services` 展示控制面 worker 状态。
   `/metrics` 还暴露 `lumin_admin_ready`、`lumin_admin_storage_ready`、
-  `lumin_admin_outbox_pending` 和 `lumin_admin_outbox_failed`，用于区分管理库未就绪与控制面
-  worker 异常，以及发现待下发事件积压。
+  `lumin_admin_outbox_pending`、`lumin_admin_outbox_failed`、`lumin_admin_ops_agent_ready` 和
+  `lumin_admin_ops_agent_stale`，用于区分管理库未就绪与控制面 worker 异常，发现待下发事件
+  积压，以及识别 OPS Agent 心跳中断。
 
 Agent 内部接口使用独立的 `x-ops-agent-token` 服务凭证，统一配置在根目录
 `config/admin_backend.toml` 和 `config/ops_monitor_agent.toml`：
