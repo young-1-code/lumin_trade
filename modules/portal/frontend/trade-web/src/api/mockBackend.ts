@@ -24,6 +24,8 @@ import type {
   T0Instance,
   T0Params,
   T0Signal,
+  KlineBar,
+  KlineInterval,
 } from '../shared/types';
 import { ApiError, type EventListener, type EventSource, type RestApi } from './client';
 import {
@@ -671,6 +673,33 @@ export function createMockBackend(): MockBackend {
         throw new ApiError(10002, '标的不存在');
       }
       return makeQuote(code);
+    },
+
+    async bars(code: string, interval: KlineInterval, limit = 2_000): Promise<KlineBar[]> {
+      if (!CODES.some((item) => item.code === code)) {
+        throw new ApiError(10002, '标的不存在');
+      }
+      const base = PRICE_BASE[code] ?? 1_000_000;
+      const count = Math.min(Math.max(limit, 1), 30);
+      const stepNs = interval === '1d' ? 86_400_000_000_000 :
+        interval === '30m' ? 1_800_000_000_000 : interval === '60m' ? 3_600_000_000_000 :
+          interval === '5m' ? 300_000_000_000 : 60_000_000_000;
+      return Array.from({ length: count }, (_, index) => {
+        const start = BigInt(Date.now()) * 1_000_000n - BigInt(count - index) * BigInt(stepNs);
+        const drift = Math.round(Math.sin(index / 3) * base * 0.004);
+        const open = base + drift;
+        const close = open + Math.round(Math.cos(index / 2) * base * 0.002);
+        const high = Math.max(open, close) + Math.round(base * 0.001);
+        const low = Math.min(open, close) - Math.round(base * 0.001);
+        return {
+          symbol: code, interval, trading_day: new Date(Number(start / 1_000_000n)).toISOString().slice(0, 10),
+          bucket_start_ns: String(start), bucket_end_ns: String(start + BigInt(stepNs)),
+          open_e4: String(open), high_e4: String(high), low_e4: String(low), close_e4: String(close),
+          volume: String(100 + index * 10), amount_e4: String((100 + index * 10) * close),
+          source_seq_first: String(index + 1), source_seq_last: String(index + 1), status: 'normal',
+          is_final: index < count - 1, version: 1, updated_ts_ns: String(start + BigInt(stepNs)), quality: 'mock',
+        };
+      });
     },
 
     async placeOrder(input: PlaceOrderRequest) {

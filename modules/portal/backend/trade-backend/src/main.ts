@@ -1,3 +1,4 @@
+import { KlineClient, type KlineSource } from './gateway/klineClient.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fs from 'node:fs';
 import { promises as fsPromises } from 'node:fs';
@@ -24,6 +25,8 @@ import { LedgerAccountQueryClient, TradeManagerAccountQueryClient, type TradeAcc
 import { LedgerOperationalQueryClient, TradeManagerOperationalQueryClient, type TradeOperationalQueryClient } from './gateway/tradeOperationalQuery.js';
 
 export interface AppOptions {
+  klineServiceUrl?: string;
+  kline?: KlineSource;
   /** 测试时关掉行情定时推送，避免用例之间互相污染。 */
   liveQuotes?: boolean;
   /** Seed the in-memory projection for local demo/test runs. */
@@ -257,7 +260,9 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     ledger.ingestGatewayReport(report);
   });
 
+  const kline = options.kline ?? (options.klineServiceUrl ? new KlineClient(options.klineServiceUrl) : undefined);
   registerRoutes(app, {
+    kline,
     ledger,
     auth,
     idempotency,
@@ -269,6 +274,7 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     allowLocalMutations: !useDatabase && !options.requireRealData,
   });
   await registerPush(app, {
+    kline,
     ledger,
     auth,
     push,
@@ -302,6 +308,7 @@ async function main(): Promise<void> {
   const config = loadTradeBackendConfig();
   const app = await buildApp({
     marketReplay: config.market_replay,
+    klineServiceUrl: config.kline_service_url || undefined,
     marketReplayIntervalMs: config.market_replay_interval_ms,
     tradeManagerAddress: config.trade_manager_grpc_addr || undefined,
     tradeManagerToken: config.trade_manager_grpc_token || undefined,

@@ -83,3 +83,22 @@ TWAP/POV/VWAP/智能执行母单控制。生产部署仍需增加 TLS/mTLS 和�
 
 `modules/portal/frontend/trade-web` 的 API 模式、地址和 WebSocket 地址统一配置在根目录
 `config/trade_web.toml`，使用 `bash scripts/start_trade_web.sh` 启动。
+
+## K 线历史与推送
+
+`config/trade_backend.toml` 中的 `kline_service_url` 指向私网 K 线服务
+（默认 `http://127.0.0.1:8080`）。历史接口
+`GET /api/v1/market/bars?symbol=600519&interval=5m&limit=200` 使用现有 Bearer 鉴权，
+返回标准 `{code,message,data}` 信封。时间范围参数 `start_ns/end_ns` 为纳秒字符串，
+end 为开区间；返回最近 N 根并按时间升序排列。
+
+已鉴权的 `/ws` 连接可订阅 `kline:600519:5m`，周期支持
+`1m / 5m / 30m / 60m / 1d`。BFF 按 topic 共享上游 WS，最后一个订阅者退出后释放。
+BFF 按 topic 缓存最新 `bar.snapshot`，并回放快照之后的短增量尾部；缓存超出尾部覆盖范围时自动重新取 REST。新订阅先收快照再收更新，避免 REST 快照与 WS 更新竞态。重连/resync 重新取 `bar.snapshot`，后续为 `bar.update/bar.close`；收到 `bar.gap`
+表示需要重新取历史。Bar 按桶键和 version 替换，不能按消息次数累计 volume。
+
+服务未配置或不可用时返回明确错误，不使用合成 K 线回退。
+
+使用 `bash scripts/start_portal.sh --single-port` 时，编排脚本会同时启动内部
+`kline-service`（默认 `127.0.0.1:8080`）；它仍不直接暴露给浏览器，浏览器只访问交易 BFF。
+启动与存储口径见 [K 线服务](../../../kline_service/README.md)。

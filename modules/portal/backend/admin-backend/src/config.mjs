@@ -32,6 +32,8 @@ export function loadAdminBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     return {
       host: String(process.env.HOST ?? '127.0.0.1'),
       port: Number(process.env.PORT ?? 19991),
+      serveFrontend: String(process.env.ADMIN_SERVE_FRONTEND ?? 'false').toLowerCase() === 'true',
+      frontendDistDir: String(process.env.ADMIN_FRONTEND_DIST_DIR ?? 'modules/portal/frontend/admin-web/dist'),
       role: String(process.env.ADMIN_BACKEND_ROLE ?? 'all'),
       opsAgentUrl: String(process.env.OPS_AGENT_URL ?? 'http://127.0.0.1:19992'),
       opsAgentServiceToken: serviceToken(process.env.OPS_AGENT_SERVICE_TOKEN, storageMode),
@@ -55,6 +57,10 @@ export function loadAdminBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
   return {
     host: String(process.env.HOST ?? values.host ?? '127.0.0.1'),
     port: Number(process.env.PORT ?? values.port ?? 19991),
+    serveFrontend: process.env.ADMIN_SERVE_FRONTEND === undefined
+      ? Boolean(values.serve_frontend ?? false)
+      : process.env.ADMIN_SERVE_FRONTEND === '1' || process.env.ADMIN_SERVE_FRONTEND.toLowerCase() === 'true',
+    frontendDistDir: String(process.env.ADMIN_FRONTEND_DIST_DIR ?? values.frontend_dist_dir ?? 'modules/portal/frontend/admin-web/dist'),
     role: String(process.env.ADMIN_BACKEND_ROLE ?? values.role ?? 'all'),
     opsAgentUrl: String(process.env.OPS_AGENT_URL ?? values.ops_agent_url ?? 'http://127.0.0.1:19992'),
     opsAgentServiceToken: serviceToken(process.env.OPS_AGENT_SERVICE_TOKEN ?? values.ops_agent_service_token, storageMode),

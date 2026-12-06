@@ -39,3 +39,10 @@ pnpm start
 
 如果 `dist/` 位于其他目录，可在 `config/trade_backend.toml` 中修改
 `frontend_dist_dir`；路径相对于仓库根目录。
+
+行情面板通过 BFF 的 `market/bars` 接口和 `/ws` 中的
+`kline:<symbol>:5m` 主题获取 K 线。Bar 的桶时间、价格、金额和成交量以字符串保留，
+前端按桶键和 `version` 替换更新；REST 快照与 WS 更新重叠时保留较新版本，收到
+`bar.gap` 后由 WS resync 重新取得快照。
+K 线服务由仓库根目录的 `scripts/start_kline_service.sh` 启动，BFF 通过
+`config/trade_backend.toml` 的 `kline_service_url` 访问它。

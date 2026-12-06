@@ -3,10 +3,11 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, apiMode, backend, eventSource } from '../api';
 import { queryKeys, useBoot } from '../api/hooks';
 import { toRiskEvent, type RiskEventPayload } from '../features/risk/riskEvent';
-import type { Order, Quote, QuoteTick } from '../shared/types';
+import type { KlineBar, KlineInterval, Order, Quote, QuoteTick } from '../shared/types';
 import { quoteStore } from '../stores/quoteStore';
 import { useSessionStore } from '../stores/session';
 import { useUiStore } from '../stores/ui';
+import { klineStore } from '../stores/klineStore';
 import { WsClient } from './client';
 import { createMockTransport } from './mockTransport';
 import { createRealTransport } from './realTransport';
@@ -19,6 +20,7 @@ export function useRealtimeBridge(acctId: string | null): void {
   const setLastTick = useUiStore((state) => state.setLastTick);
   const bumpReconnect = useUiStore((state) => state.bumpReconnect);
   const pushRiskEvent = useUiStore((state) => state.pushRiskEvent);
+  const activeCode = useUiStore((state) => state.activeCode);
   const { data: boot } = useBoot();
   const watchlist = boot?.watchlist ?? [];
   const watchlistKey = watchlist.join(',');
@@ -49,6 +51,17 @@ export function useRealtimeBridge(acctId: string | null): void {
       },
       onEnvelope: (envelope) => {
         const topic = envelope.topic;
+        if (topic.startsWith('kline:')) {
+          const match = topic.match(/^kline:([A-Za-z0-9]{1,15}):(1m|5m|30m|60m|1d)$/);
+          if (!match) return;
+          const [_, code, interval] = match as [string, string, KlineInterval];
+          if (envelope.type === 'bar.snapshot' && Array.isArray(envelope.data)) {
+            klineStore.replace(code, interval, envelope.data as KlineBar[]);
+          } else if (envelope.type === 'bar.update' || envelope.type === 'bar.close') {
+            klineStore.apply(envelope.data as KlineBar);
+          }
+          return;
+        }
         if (topic.startsWith('quote:')) {
           setLastTick(envelope.ts);
           const code = topic.slice('quote:'.length);
@@ -132,6 +145,14 @@ export function useRealtimeBridge(acctId: string | null): void {
       client.subscribe(`risk:${acctId}`);
       client.subscribe(`account:${acctId}`);
     }
+    if (activeCode) {
+      const klineInterval: KlineInterval = '5m';
+      const topic = `kline:${activeCode}:${klineInterval}`;
+      client.subscribe(topic);
+      api.bars(activeCode, klineInterval)
+        .then((bars) => klineStore.replace(activeCode, klineInterval, bars))
+        .catch(() => undefined);
+    }
 
     const ticker =
       apiMode === 'mock' ? setInterval(() => backend.tickQuotes(), 500) : null;
@@ -142,5 +163,5 @@ export function useRealtimeBridge(acctId: string | null): void {
       }
       client.close();
     };
-  }, [acctId, watchlistKey, queryClient, setConnState, bumpAlerts, setLastTick, bumpReconnect, pushRiskEvent]);
+  }, [acctId, activeCode, watchlistKey, queryClient, setConnState, bumpAlerts, setLastTick, bumpReconnect, pushRiskEvent]);
 }

@@ -12,6 +12,7 @@ export interface TradeBackendConfig {
   storage_mode: string;
   require_real_data: boolean;
   market_replay: boolean;
+  kline_service_url: string;
   market_replay_interval_ms: number;
   trade_manager_grpc_addr: string;
   trade_manager_grpc_token: string;
@@ -56,6 +57,7 @@ export function loadTradeBackendConfig(configPath = process.env.LUMIN_CONFIG_FIL
     storage_mode: String(values.storage_mode ?? 'memory').toLowerCase(),
     require_real_data: Boolean(values.require_real_data ?? false),
     market_replay: Boolean(values.market_replay ?? false),
+    kline_service_url: String(values.kline_service_url ?? ''),
     market_replay_interval_ms: Number(values.market_replay_interval_ms ?? 3000),
     trade_manager_grpc_addr: String(values.trade_manager_grpc_addr ?? ''),
     trade_manager_grpc_token: String(process.env.TRADE_MANAGER_GRPC_TOKEN ?? values.trade_manager_grpc_token ?? ''),

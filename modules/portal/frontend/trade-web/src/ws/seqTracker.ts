@@ -13,6 +13,12 @@ export class SeqTracker {
   private readonly lastSeqByTopic = new Map<string, number>();
 
   accept(envelope: Envelope): AcceptResult {
+    // K-line reconnect/resync supplies an authoritative snapshot, including
+    // after BFF restart when the transport sequence may start over.
+    if (envelope.type === 'bar.snapshot' && envelope.topic.startsWith('kline:')) {
+      this.lastSeqByTopic.set(envelope.topic, envelope.seq);
+      return 'ok';
+    }
     const last = this.lastSeqByTopic.get(envelope.topic) ?? 0;
     if (envelope.seq <= last) {
       return 'duplicate';

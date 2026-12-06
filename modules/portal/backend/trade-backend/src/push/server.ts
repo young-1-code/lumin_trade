@@ -1,3 +1,4 @@
+import { KLINE_TOPIC, type KlineSource } from '../gateway/klineClient.js';
 import websocket from '@fastify/websocket';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
@@ -6,6 +7,7 @@ import type { Ledger } from '../domain/ledger.js';
 import type { PushGateway } from '../push/gateway.js';
 
 interface Deps {
+  kline?: KlineSource;
   ledger: Ledger;
   auth: AuthService;
   push: PushGateway;
@@ -30,6 +32,22 @@ const QUOTE_INTERVAL_MS = 3_000;
 export async function registerPush(app: FastifyInstance, deps: Deps): Promise<void> {
   const { ledger, auth, push, liveQuotes = true, quoteIntervalMs = QUOTE_INTERVAL_MS, onAudit } = deps;
   await app.register(websocket);
+  const klineTopics = new Map<string, { sockets: Set<WebSocket>; cancel: () => void }>();
+  const releaseKline = (socket: WebSocket, topic?: string) => {
+    for (const [key, entry] of klineTopics) {
+      if (topic && topic !== key) continue;
+      entry.sockets.delete(socket);
+      if (!entry.sockets.size) {
+        entry.cancel();
+        klineTopics.delete(key);
+        push.forget(key);
+      }
+    }
+  };
+  app.addHook('onClose', async () => {
+    for (const entry of klineTopics.values()) entry.cancel();
+    klineTopics.clear();
+  });
 
   app.get('/ws', { websocket: true }, (socket: WebSocket, request) => {
     const token = (request.query as { token?: string }).token ?? '';
@@ -74,16 +92,59 @@ export async function registerPush(app: FastifyInstance, deps: Deps): Promise<vo
           onAudit?.(session.name, 'subscribe.denied', topic, '越权订阅', auditAccount);
           return;
         }
-        push.subscribe(socket, topic, message.lastSeq ?? 0, () => auth.isActive(session));
+        if (KLINE_TOPIC.test(topic)) {
+          if (!deps.kline) {
+            socket.send(JSON.stringify({ op: 'error', topic, code: 50307, message: 'K线服务未配置' }));
+            return;
+          }
+          let entry = klineTopics.get(topic);
+          if (!entry) {
+            entry = { sockets: new Set(), cancel: deps.kline.watch(topic, (frame) => push.publish({ topic, ...frame })) };
+            klineTopics.set(topic, entry);
+          }
+          entry.sockets.add(socket);
+          const [, symbol, interval] = topic.match(KLINE_TOPIC)!;
+          // Capture the update boundary before the REST fallback starts. Any
+          // upstream frames after this point are replayed after the snapshot.
+          const bootstrapSeq = push.cursor(topic);
+          const active = () => auth.isActive(session) && klineTopics.get(topic)?.sockets.has(socket) === true;
+          const finishBootstrap = (bars?: unknown) => {
+            if (!active()) return;
+            // The upstream WS normally supplies this snapshot first. Reuse it
+            // when present; otherwise publish the REST fallback before joining
+            // the live subscription so a frame cannot overtake a stale snapshot.
+            const cachedSeq = push.snapshotSequence(topic);
+            const snapshotSeq = cachedSeq !== undefined && push.canReplay(topic, cachedSeq)
+              ? push.latestSnapshot(socket, topic)!
+              : push.snapshot(socket, topic, bars ?? [], bootstrapSeq);
+            push.subscribe(socket, topic, snapshotSeq, () => auth.isActive(session));
+          };
+          const cachedSeq = push.snapshotSequence(topic);
+          if (cachedSeq !== undefined && push.canReplay(topic, cachedSeq)) {
+            const snapshotSeq = push.latestSnapshot(socket, topic)!;
+            push.subscribe(socket, topic, snapshotSeq, () => auth.isActive(session));
+          } else {
+            void deps.kline.history(new URLSearchParams({ symbol, interval, limit: '2000' })).then((result) => {
+              finishBootstrap((result as { bars: unknown }).bars);
+            }).catch(() => {
+              if (socket.readyState === socket.OPEN) socket.send(JSON.stringify({ op: 'error', topic, code: 50307, message: 'K线服务暂不可用' }));
+              releaseKline(socket, topic);
+            });
+          }
+        } else {
+          push.subscribe(socket, topic, message.lastSeq ?? 0, () => auth.isActive(session));
+        }
         socket.send(JSON.stringify({ op: 'subscribed', topic }));
         return;
       }
       if (message.op === 'unsubscribe' && message.topic) {
         push.unsubscribe(socket, message.topic);
+        releaseKline(socket, message.topic);
       }
     });
 
     socket.on('close', () => {
+      releaseKline(socket);
       push.drop(socket);
     });
   });

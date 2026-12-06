@@ -6,6 +6,7 @@
 
 #include "comm/id_registry.h"
 #include "gateway/common/frame_publisher.h"
+#include "market_data/bar_pipeline.h"
 #include "market_data/replay_source.h"
 
 namespace lumin::market_data {
@@ -21,6 +22,7 @@ struct ReplayConfig {
     // subscribing. Keep the default zero for library callers and tests.
     int start_delay_ms = 0;
     bool once = false;
+    BarConfig bars{};
     lumin::gw::Timing timing{};
 };
 
@@ -36,6 +38,7 @@ class ReplayGateway {
         }
         if (source_.load_snapshots(config.snapshot_path, error) != 0) return 1;
         if (!config.signal_path.empty() && source_.load_signals(config.signal_path, error) != 0) return 1;
+        if (!config.bars.journal_file.empty() && bars_.init(config.bars, error) != 0) return 1;
         const auto boot = lumin::gw::generate_boot_id();
         snapshots_.set_boot_id(boot);
         signals_.set_boot_id(boot);
@@ -56,6 +59,7 @@ class ReplayGateway {
 
     int step(uint64_t now_mono_ns)
     {
+        if (bars_.failed()) return 1;
         const uint64_t delay_ns = static_cast<uint64_t>(config_.start_delay_ms) * 1'000'000ULL;
         if (now_mono_ns < start_mono_ns_ || now_mono_ns - start_mono_ns_ < delay_ns) {
             return 0;
@@ -65,6 +69,7 @@ class ReplayGateway {
             const int result = snapshots_.push(static_cast<uint16_t>(comm::MsgType::kMdL1Snapshot),
                                                 comm::kSrcMdGateway, &value, sizeof(value));
             if (result != 0) return result;
+            if (!config_.bars.journal_file.empty() && !bars_.submit(value)) return 1;
             ++snapshot_index_;
         }
         if (signal_index_ < source_.signals().size()) {
@@ -74,9 +79,17 @@ class ReplayGateway {
             if (result != 0) return result;
             ++signal_index_;
         }
+        if (done() && finish_bars() != 0) return 1;
         int result = snapshots_.send_heartbeat_if_due(now_mono_ns);
         if (result != 0) return result;
         return signals_.send_heartbeat_if_due(now_mono_ns);
+    }
+
+    int finish_bars()
+    {
+        if (bars_finished_) return bars_.failed() ? 1 : 0;
+        bars_finished_ = true;
+        return bars_.finish() ? 0 : 1;
     }
 
     bool done() const
@@ -93,6 +106,8 @@ class ReplayGateway {
   private:
     ReplayConfig config_{};
     ReplaySource source_;
+    BarPipeline bars_;
+    bool bars_finished_{false};
     lumin::gw::FramePublisher<SnapshotPub, SnapshotSub> snapshots_;
     lumin::gw::FramePublisher<SignalPub, SignalSub> signals_;
     size_t snapshot_index_ = 0;

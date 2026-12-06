@@ -19,6 +19,8 @@ import type {
   T0Action,
   T0Detail,
   T0Instance,
+  KlineBar,
+  KlineInterval,
 } from '../shared/types';
 
 export class ApiError extends Error {
@@ -42,6 +44,7 @@ export interface RestApi {
   logout(): Promise<void>;
   boot(): Promise<BootData>;
   quotes(code: string): Promise<Quote>;
+  bars(code: string, interval: KlineInterval, limit?: number): Promise<KlineBar[]>;
   placeOrder(input: PlaceOrderRequest): Promise<Order>;
   cancelOrder(orderId: string): Promise<void>;
   cancelBatch(filter: CancelBatchFilter): Promise<{ cancelled: number }>;

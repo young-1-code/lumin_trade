@@ -60,6 +60,33 @@ bool load_config(const std::string& path, lumin::market_data::ReplayConfig& conf
     config.interval_ms = static_cast<int>(lumin::config::integer_value(*document, "interval_ms", config.interval_ms));
     config.start_delay_ms = static_cast<int>(lumin::config::integer_value(*document, "start_delay_ms", config.start_delay_ms));
     config.once = lumin::config::boolean_value(*document, "once", config.once);
+    if (const auto* bars = lumin::config::table_value(*document, "bars")) {
+        if (lumin::config::boolean_value(*bars, "enabled", false)) {
+            config.bars.journal_file = lumin::config::string_value(*bars, "journal_file");
+            const auto mode = lumin::config::string_value(*bars, "timestamp_mode", "utc");
+            if (config.bars.journal_file.empty() || (mode != "utc" && mode != "shanghai-local")) {
+                error = "bars requires journal_file and timestamp_mode=utc|shanghai-local";
+                return false;
+            }
+            config.bars.legacy_local_timestamps = mode == "shanghai-local";
+            config.bars.wall_clock = lumin::config::boolean_value(*bars, "wall_clock", false);
+            config.bars.close_delay_ms = lumin::config::integer_value(*bars, "close_delay_ms", 2000);
+            if (config.bars.close_delay_ms < 0 || config.bars.close_delay_ms > 60'000) {
+                error = "bars.close_delay_ms must be between 0 and 60000";
+                return false;
+            }
+            if (const auto* holidays = (*bars)["holidays"].as_array()) {
+                for (const auto& holiday : *holidays) {
+                    const auto day = holiday.value<std::string>();
+                    if (!day) {
+                        error = "bars.holidays must contain date strings";
+                        return false;
+                    }
+                    config.bars.holidays.insert(*day);
+                }
+            }
+        }
+    }
     if (const auto* timing = lumin::config::table_value(*document, "timing")) {
         config.timing.heartbeat_ms = lumin::config::integer_value(*timing, "heartbeat_ms", config.timing.heartbeat_ms);
         config.timing.silence_ms = lumin::config::integer_value(*timing, "silence_ms", config.timing.silence_ms);
@@ -139,7 +166,7 @@ int run(const lumin::market_data::ReplayConfig& config)
         if (app.done() && config.once) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(config.interval_ms));
     }
-    return 0;
+    return app.finish_bars();
 }
 }  // namespace
 

@@ -19,6 +19,8 @@ import type {
   T0Action,
   T0Detail,
   T0Instance,
+  KlineBar,
+  KlineInterval,
 } from '../shared/types';
 import { ApiError, type LoginInput, type RestApi } from './client';
 import { useSessionStore } from '../stores/session';
@@ -89,6 +91,9 @@ export function createRealApi(): RestApi {
     },
     quotes(code: string) {
       return request<Quote>(`/quotes/${encodeURIComponent(code)}`);
+    },
+    bars(code: string, interval: KlineInterval, limit = 2_000) {
+      return request<{ bars: KlineBar[] }>(`/market/bars${query({ symbol: code, interval, limit })}`).then((body) => body.bars);
     },
     placeOrder(input: PlaceOrderRequest) {
       return request<Order>(

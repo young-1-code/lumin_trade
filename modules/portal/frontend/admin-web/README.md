@@ -17,4 +17,26 @@ bash scripts/start_admin_web.sh
 
 生产构建：`npm run build`，产物位于 `dist/`。
 
+## 单机生产部署
+
+执行 `npm run build` 后，使用 `admin-backend` 的生产配置启动服务。根目录
+`config/admin_backend.toml` 默认开启 `serve_frontend = true`，由同一个服务端口
+同时提供 `admin-web/dist`、管理 API 和健康检查；浏览器只需要访问
+`http://<host>:19991/`。生产构建会把 API 地址编译为同源的 `/admin/*`，开发时仍
+使用 Vite `9991` 和 `admin-backend` `19991` 分开运行；OPS Agent 继续由管理端在内部
+端口访问。
+
+```bash
+cd modules/portal/frontend/admin-web
+npm install
+npm run build
+
+cd ../../backend/admin-backend
+npm ci
+npm start
+```
+
+如果 `dist/` 位于其他目录，可在 `config/admin_backend.toml` 中修改
+`frontend_dist_dir`；路径相对于仓库根目录。
+
 当前前端包含登录守卫、会话持久化、管理账号、交易账号与资金账户绑定、母单/T0/委托查询、OPS 监控和 Agent 对话等交互。

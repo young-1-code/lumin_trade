@@ -10,6 +10,12 @@ lumin_require_command node
 lumin_require_file "$APP_DIR/src/server.mjs"
 lumin_require_file "$CONFIG_FILE"
 
+if [[ "$(lumin_toml_value "$CONFIG_FILE" serve_frontend | tr -d '"' | xargs)" == "true" ]]; then
+  DIST_DIR="$(lumin_toml_value "$CONFIG_FILE" frontend_dist_dir | tr -d '"' | xargs)"
+  [[ "$DIST_DIR" = /* ]] || DIST_DIR="$LUMIN_ROOT_DIR/$DIST_DIR"
+  lumin_require_file "$DIST_DIR/index.html"
+fi
+
 export LUMIN_CONFIG_FILE="$CONFIG_FILE"
 
 cd "$APP_DIR"

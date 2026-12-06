@@ -1,5 +1,9 @@
 import { createServer } from 'node:http';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import { promises as fsPromises } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { controlPlaneMetrics, controlPlaneReadiness, createControlPlaneWorker, roleHasWorker } from './control-plane.mjs';
 import { loadDatabaseConfig, redactDatabaseConfig } from './database-config.mjs';
 import { createMysqlRepository } from './mysql-repository.mjs';
@@ -9,6 +13,9 @@ import { createOutboxWorker } from './outbox-worker.mjs';
 const RUNTIME_CONFIG = loadAdminBackendConfig();
 const PORT = RUNTIME_CONFIG.port;
 const HOST = RUNTIME_CONFIG.host;
+const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..');
+const FRONTEND_DIST = path.resolve(REPOSITORY_ROOT, RUNTIME_CONFIG.frontendDistDir);
+const FRONTEND_INDEX = path.join(FRONTEND_DIST, 'index.html');
 const ACCESS_TTL_MS = 15 * 60 * 1000;
 const OPS_AGENT_STALE_MS = RUNTIME_CONFIG.opsAgentStaleMs;
 const IS_MAIN = process.argv[1] === new URL(import.meta.url).pathname;
@@ -27,6 +34,81 @@ const OPS_AGENT_URL = RUNTIME_CONFIG.opsAgentUrl.replace(/\/$/, '');
 const OPS_AGENT_TIMEOUT_MS = RUNTIME_CONFIG.opsAgentTimeoutMs;
 const MYSQL_AUTO_MIGRATE = process.env.ADMIN_BACKEND_AUTO_MIGRATE === undefined ? RUNTIME_CONFIG.autoMigrate : process.env.ADMIN_BACKEND_AUTO_MIGRATE !== '0';
 if (RUNTIME_CONFIG.envFile) process.env.LUMIN_ENV_FILE = RUNTIME_CONFIG.envFile;
+
+const FRONTEND_CONTENT_TYPES = {
+  '.css': 'text/css; charset=utf-8',
+  '.gif': 'image/gif',
+  '.html': 'text/html; charset=utf-8',
+  '.ico': 'image/x-icon',
+  '.jpeg': 'image/jpeg',
+  '.jpg': 'image/jpeg',
+  '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+};
+
+function pathInside(root, candidate) {
+  const relative = path.relative(root, candidate);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
+/**
+ * Serve the built admin SPA from this same HTTP server. API/internal paths are
+ * deliberately excluded so a typo in an API URL returns JSON 404 instead of
+ * silently returning index.html.
+ */
+async function serveFrontend(req, res, url) {
+  if (!RUNTIME_CONFIG.serveFrontend || (req.method !== 'GET' && req.method !== 'HEAD')) return false;
+  const requestPath = url.pathname;
+  if (requestPath.startsWith('/admin/') || requestPath === '/admin' || requestPath.startsWith('/internal/') || ['/healthz', '/readyz', '/metrics'].includes(requestPath)) return false;
+
+  try {
+    await fsPromises.access(FRONTEND_INDEX, fs.constants.R_OK);
+  } catch {
+    return false;
+  }
+
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(requestPath);
+  } catch {
+    res.writeHead(400, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ code: 40001, message: '资源路径无效', data: null }));
+    return true;
+  }
+  const requestedFile = path.resolve(FRONTEND_DIST, decodedPath.replace(/^\/+/, ''));
+  if (!pathInside(FRONTEND_DIST, requestedFile)) {
+    res.writeHead(400, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ code: 40001, message: '资源路径无效', data: null }));
+    return true;
+  }
+
+  let filePath = null;
+  try {
+    if ((await fsPromises.stat(requestedFile)).isFile()) filePath = requestedFile;
+  } catch {
+    // BrowserRouter paths fall back to index.html below.
+  }
+  if (!filePath && (decodedPath.startsWith('/assets/') || path.extname(decodedPath))) {
+    res.writeHead(404, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify({ code: 40401, message: '静态资源不存在', data: null }));
+    return true;
+  }
+  filePath ||= FRONTEND_INDEX;
+  const contentType = FRONTEND_CONTENT_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, {
+    'content-type': contentType,
+    'cache-control': filePath === FRONTEND_INDEX ? 'no-cache' : 'public, max-age=31536000, immutable',
+  });
+  if (req.method === 'HEAD') res.end();
+  else fs.createReadStream(filePath).pipe(res);
+  return true;
+}
 
 const hash = (value, salt = randomBytes(16).toString('hex')) => `${salt}:${scryptSync(value, salt, 32).toString('hex')}`;
 const verify = (value, encoded) => {
@@ -559,6 +641,7 @@ async function dispatch(req, res) {
     return send(res, ready ? 200 : 503, ok({ status: ready ? 'ready' : 'not_ready', ...readiness, storage: state.storage }, requestId));
   }
   if (req.method === 'GET' && path === '/metrics') return sendText(res, 200, controlPlaneMetrics({ role: ADMIN_BACKEND_ROLE, state }));
+  if (await serveFrontend(req, res, url)) return;
   await ensureStorage();
   if (req.method === 'POST' && path === '/admin/auth/login') {
     const body = await json(req); const user = mysqlRepository ? await mysqlRepository.getAdminUser(String(body.username || '')) : users.get(body.username);
@@ -1174,6 +1257,9 @@ async function dispatch(req, res) {
 
 const server = createServer((req, res) => dispatch(req, res).catch((err) => send(res, err.status || 500, { code: err.code || 50000, message: err.message || '内部错误', data: null, requestId: req.headers['x-request-id'] || randomUUID() })));
 if (IS_MAIN) {
+  if (RUNTIME_CONFIG.serveFrontend && !fs.existsSync(FRONTEND_INDEX)) {
+    throw new Error(`admin-web dist 目录不存在或不可读: ${FRONTEND_DIST}`);
+  }
   if (roleHasWorker(ADMIN_BACKEND_ROLE)) controlPlaneWorker.start();
   if (roleHasWorker(ADMIN_BACKEND_ROLE)) outboxWorker.start();
   if (ADMIN_BACKEND_ROLE !== 'worker') server.listen(PORT, HOST, () => console.log(`admin-backend (${ADMIN_BACKEND_ROLE}) listening on http://${HOST}:${PORT}`));

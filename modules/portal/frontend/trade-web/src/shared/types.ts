@@ -90,6 +90,30 @@ export interface QuoteTick {
   synthetic?: boolean;
 }
 
+export type KlineInterval = '1m' | '5m' | '30m' | '60m' | '1d';
+
+/** K-line service Bar. Integer and nanosecond fields stay strings over REST/WS. */
+export interface KlineBar {
+  symbol: string;
+  interval: KlineInterval;
+  trading_day: string;
+  bucket_start_ns: string;
+  bucket_end_ns: string;
+  open_e4: string;
+  high_e4: string;
+  low_e4: string;
+  close_e4: string;
+  volume: string;
+  amount_e4: string;
+  source_seq_first: string;
+  source_seq_last: string;
+  status: 'normal' | 'partial' | 'source_degraded' | 'corrected' | string;
+  is_final: boolean;
+  version: number;
+  updated_ts_ns: string;
+  quality: string;
+}
+
 export interface Order {
   orderId: string;
   clientOrderId: string;

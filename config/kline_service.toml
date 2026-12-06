@@ -1,0 +1,9 @@
+# Run from repository root. Private service; expose browser traffic through BFF.
+host = "127.0.0.1"
+port = 8080
+data_root = "data/market_bars"
+journal = "data/market_bars/input/one_minute.jsonl"
+# Batch final Bars; current and unflushed Bars remain queryable.
+flush_seconds = 60
+# Must match market_data [bars].holidays. Load the exchange calendar for live use.
+holidays = []

@@ -11,6 +11,14 @@ const env = (topic: string, seq: number, type: Envelope['type'] = 'update'): Env
 });
 
 describe('SeqTracker', () => {
+  test('K-line snapshot repairs gaps and permits a restarted BFF sequence', () => {
+    const tracker = new SeqTracker();
+    tracker.accept(env('kline:600519:5m', 20));
+    expect(tracker.accept(env('kline:600519:5m', 40, 'bar.snapshot'))).toBe('ok');
+    expect(tracker.accept(env('kline:600519:5m', 41, 'bar.update'))).toBe('ok');
+    expect(tracker.accept(env('kline:600519:5m', 0, 'bar.snapshot'))).toBe('ok');
+    expect(tracker.accept(env('kline:600519:5m', 1, 'bar.close'))).toBe('ok');
+  });
   test('accepts consecutive sequences per topic', () => {
     const tracker = new SeqTracker();
     expect(tracker.accept(env('quote:A', 1))).toBe('ok');

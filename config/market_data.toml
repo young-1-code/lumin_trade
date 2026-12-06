@@ -7,6 +7,16 @@ interval_ms = 1000
 start_delay_ms = 500
 once = false
 
+[bars]
+enabled = true
+journal_file = "data/market_bars/input/one_minute.jsonl"
+# 仅兼容仓库旧 CSV；真实行情必须设为 utc，不改变现有 L1 通道时间戳。
+timestamp_mode = "shanghai-local"
+# 回放按源行情时间推进；接实时源时可启用 wall_clock。
+wall_clock = false
+close_delay_ms = 2000
+holidays = []
+
 [timing]
 heartbeat_ms = 1000
 silence_ms = 3000

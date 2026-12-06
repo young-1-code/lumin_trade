@@ -1,3 +1,4 @@
+import type { KlineSource } from '../gateway/klineClient.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { bearerToken, type AuthService } from '../auth/authService.js';
 import type { Ledger } from '../domain/ledger.js';
@@ -19,6 +20,7 @@ import type { TradeAccountQueryClient } from '../gateway/tradeAccountQuery.js';
 import type { TradeOperationalQueryClient } from '../gateway/tradeOperationalQuery.js';
 
 interface Deps {
+  kline?: KlineSource;
   ledger: Ledger;
   auth: AuthService;
   idempotency: IdempotencyStore;
@@ -133,6 +135,51 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
 
   const accountIds = (session: ReturnType<typeof guard>): string[] =>
     session.accounts.map((account) => account.acctId);
+
+  app.get('/api/v1/market/bars', async (request, reply) => {
+    try {
+      guard(request);
+      if (!deps.kline) throw new ApiError(50307, 'K线服务未配置', 503);
+      const rawQuery = request.query as Record<string, unknown>;
+      const queryValue = (key: string): string | undefined =>
+        typeof rawQuery[key] === 'string' ? rawQuery[key] as string : undefined;
+      const symbol = queryValue('symbol');
+      const interval = queryValue('interval') ?? '1m';
+      if (!symbol || !/^[A-Za-z0-9]{1,15}$/.test(symbol) ||
+          !/^(1m|5m|30m|60m|1d)$/.test(interval)) {
+        throw new ApiError(40001, '无效的股票代码或K线周期', 400);
+      }
+      const params = new URLSearchParams({ symbol, interval });
+      for (const key of ['start_ns', 'end_ns']) {
+        const value = queryValue(key);
+        if (value !== undefined) {
+          if (!/^[0-9]{1,19}$/.test(value) || BigInt(value) <= 0n || BigInt(value) >= 9000000000000000000n) {
+            throw new ApiError(40001, '无效的时间戳', 400);
+          }
+          params.set(key, value); // Keep nanoseconds exact; never convert to Number.
+        }
+      }
+      const startNs = queryValue('start_ns');
+      const endNs = queryValue('end_ns');
+      if (startNs && endNs && BigInt(endNs) <= BigInt(startNs)) {
+        throw new ApiError(40001, '结束时间必须大于开始时间', 400);
+      }
+      const limit = queryValue('limit');
+      if (limit !== undefined) {
+        if (!/^[0-9]+$/.test(limit) || Number(limit) < 1 || Number(limit) > 50000) {
+          throw new ApiError(40001, 'limit 必须为 1 到 50000', 400);
+        }
+        params.set('limit', limit);
+      }
+      try {
+        ok(reply, await deps.kline.history(params));
+      } catch {
+        throw new ApiError(50307, 'K线服务暂不可用', 503);
+      }
+    } catch (caught) {
+      sendError(reply, caught);
+    }
+  });
 
   app.post('/api/v1/auth/login', (request, reply) => {
     try {

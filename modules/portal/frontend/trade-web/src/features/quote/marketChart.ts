@@ -1,6 +1,6 @@
 import type { EChartsOption } from 'echarts';
 import { formatDateTime, formatPercent, formatPrice, formatQty } from '../../shared/format';
-import type { Quote, QuoteTick } from '../../shared/types';
+import type { KlineBar, Quote, QuoteTick } from '../../shared/types';
 
 export interface MarketPoint {
   ts: number;
@@ -107,6 +107,53 @@ export function buildMarketChartOption(points: MarketPoint[], referencePrice?: n
         data: points.map((point) => ({ value: point.quantity, itemStyle: { color: point.side === 'buy' ? UP : DOWN, opacity: 0.8 } })),
         tooltip: { valueFormatter: (value) => value === null ? '—' : formatQty(Number(value)) },
       },
+    ],
+  };
+}
+
+/** Candlestick option for persisted K-lines. Nanoseconds are converted to
+ * milliseconds only for the display axis; price/volume remain exact strings
+ * until the chart library receives its numeric display values. */
+export function buildKlineChartOption(bars: KlineBar[], referencePrice?: number): EChartsOption {
+  const times = bars.map((bar) => formatDateTime(Number(BigInt(bar.bucket_start_ns) / 1_000_000n)));
+  const candles = bars.map((bar) => [
+    Number(bar.open_e4) / 10_000,
+    Number(bar.close_e4) / 10_000,
+    Number(bar.low_e4) / 10_000,
+    Number(bar.high_e4) / 10_000,
+  ]);
+  const volumes = bars.map((bar) => Number(bar.volume));
+  const values = bars.flatMap((bar) => [Number(bar.low_e4), Number(bar.high_e4)]).map((value) => value / 10_000);
+  const reference = referencePrice && referencePrice > 0 ? referencePrice : values[0] ?? 1;
+  const min = Math.min(reference, ...values);
+  const max = Math.max(reference, ...values);
+  const span = Math.max(reference - min, max - reference, reference * 0.0003, 0.01) * 1.15;
+  return {
+    animation: false,
+    grid: [
+      { left: 52, right: 52, top: 10, height: 152 },
+      { left: 52, right: 52, top: 186, bottom: 25 },
+    ],
+    tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'line' } },
+    xAxis: [
+      { type: 'category', data: times, boundaryGap: false, show: false },
+      { type: 'category', data: times, gridIndex: 1, boundaryGap: false,
+        axisLabel: { color: '#94a3b8', fontSize: 10, hideOverlap: true, showMinLabel: true, showMaxLabel: true },
+        axisLine: { lineStyle: { color: '#e2e8f0' } }, axisTick: { show: false } },
+    ],
+    yAxis: [
+      { type: 'value', min: Math.max(0, reference - span), max: reference + span,
+        axisLabel: { color: '#64748b', fontSize: 10, formatter: (value: number) => value.toFixed(2) },
+        splitLine: { lineStyle: { color: '#e8eef5' } } },
+      { type: 'value', gridIndex: 1, min: 0, splitNumber: 2,
+        axisLabel: { color: '#94a3b8', fontSize: 9, formatter: (value: number) => value >= 10_000 ? `${+(value / 10_000).toFixed(1)}万` : String(Math.round(value)) },
+        splitLine: { lineStyle: { color: '#f1f5f9' } } },
+    ],
+    series: [
+      { name: 'K线', type: 'candlestick', data: candles,
+        itemStyle: { color: UP, color0: DOWN, borderColor: UP, borderColor0: DOWN } },
+      { name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, barMaxWidth: 8, data: volumes,
+        itemStyle: { color: '#168df7', opacity: 0.65 } },
     ],
   };
 }

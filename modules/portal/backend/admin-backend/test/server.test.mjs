@@ -1,12 +1,42 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { server } from '../src/server.mjs';
+process.env.ADMIN_SERVE_FRONTEND = 'true';
+process.env.ADMIN_FRONTEND_DIST_DIR = 'modules/portal/backend/admin-backend/test/fixtures/admin-dist';
+const { server } = await import('../src/server.mjs');
 
 let base; let httpAvailable = true;
 test.before(async () => { try { await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); }); const { port } = server.address(); base = `http://127.0.0.1:${port}`; } catch { httpAvailable = false; } });
 test.after(() => server.close());
 async function request(path, init = {}) { const r = await fetch(base + path, { ...init, headers: { 'content-type': 'application/json', ...(init.headers || {}) } }); return { status: r.status, body: await r.json() }; }
+async function requestText(path, init = {}) { const r = await fetch(base + path, { ...init, headers: { ...(init.headers || {}) } }); return { status: r.status, headers: r.headers, text: await r.text() }; }
 async function login(username = 'admin', password = 'admin123') { const r = await request('/admin/auth/login', { method: 'POST', body: JSON.stringify({ username, password, totp: '000000' }) }); assert.equal(r.body.code, 0); return r.body.data.accessToken; }
+
+test('single-port mode serves admin-web and preserves API 404 responses', async (t) => {
+  if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners');
+  const root = await requestText('/');
+  assert.equal(root.status, 200);
+  assert.match(root.headers.get('content-type') || '', /text\/html/);
+  assert.match(root.text, /<div id="root"><\/div>/);
+
+  const routed = await requestText('/management');
+  assert.equal(routed.status, 200);
+  assert.match(routed.text, /<div id="root"><\/div>/);
+
+  const assetPath = root.text.match(/href="([^"]+\.css)"/)?.[1];
+  assert.ok(assetPath);
+  const asset = await requestText(assetPath);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('content-type') || '', /text\/css/);
+
+  const missingAsset = await request('/assets/missing.css');
+  assert.equal(missingAsset.status, 404);
+  assert.equal(missingAsset.body.code, 40401);
+
+  const token = await login();
+  const missingApi = await request('/admin/does-not-exist', { headers: { authorization: `Bearer ${token}` } });
+  assert.equal(missingApi.status, 404);
+  assert.equal(missingApi.body.code, 40401);
+});
 
 test('login and role-protected overview', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/monitor/overview', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 200); assert.equal(r.body.code, 0); assert.equal(r.body.data.metrics.engines.running, 8); });
 test('risk endpoint rejects administrator', async (t) => { if (!httpAvailable) return t.skip('sandbox does not permit local TCP listeners'); const token = await login(); const r = await request('/admin/risk/thresholds', { headers: { authorization: `Bearer ${token}` } }); assert.equal(r.status, 403); assert.equal(r.body.code, 40301); });

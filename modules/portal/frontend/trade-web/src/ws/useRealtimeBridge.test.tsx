@@ -7,6 +7,7 @@ import { queryKeys } from '../api/hooks';
 import type { PositionsData } from '../shared/types';
 import { useSessionStore } from '../stores/session';
 import { quoteStore } from '../stores/quoteStore';
+import { klineStore } from '../stores/klineStore';
 import { useUiStore } from '../stores/ui';
 import { useRealtimeBridge } from './useRealtimeBridge';
 
@@ -33,6 +34,7 @@ beforeEach(() => {
     wsToken: 'ws-1',
     accounts: [{ acctId: 'A1001', name: '自营现货账户', type: 'cash' }],
   });
+  klineStore.clear('600519', '5m');
   useUiStore.setState({
     connState: 'idle',
     lastTickTs: null,
@@ -105,6 +107,15 @@ describe('useRealtimeBridge', () => {
 
     expect(quoteStore.ticks('600519')).toHaveLength(before + 1);
     expect(quoteStore.get('600519')).toBe(beforeQuote);
+    unmount();
+  });
+
+  test('loads the active symbol K-line snapshot into the stable store', async () => {
+    const { unmount } = mountBridge();
+    await waitFor(() => {
+      expect(klineStore.get('600519', '5m').length).toBeGreaterThan(0);
+    });
+    expect(klineStore.get('600519', '5m').at(-1)?.interval).toBe('5m');
     unmount();
   });
 

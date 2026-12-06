@@ -10,10 +10,25 @@ bash scripts/start_admin_backend.sh       # 管理 BFF，读取 config/admin_bac
 bash scripts/start_ops_monitor_agent.sh   # ops-monitor-agent，读取 config/ops_monitor_agent.toml
 bash scripts/start_trade_web.sh           # 交易终端，读取 config/trade_web.toml
 bash scripts/start_admin_web.sh           # 管理后台，读取 config/admin_web.toml
-bash scripts/start_portal.sh              # 一次启动以上五个组件
+bash scripts/start_portal.sh              # 一次启动门户、K 线和运维组件
+bash scripts/build_portal.sh              # 构建 trade-web/admin-web 的 dist
+bash scripts/start_portal.sh --single-port # BFF 单端口托管页面/API，启动内部 K 线和 OPS Agent
 ```
 
 组件端口、BFF 地址、API 模式和 Agent 参数统一编辑对应的 `config/*.toml`。启动脚本只传入配置文件，不再接受 `PORT`、`HOST` 或 `VITE_*` 业务参数。单独启动组件时需要临时选择另一份配置，可设置 `LUMIN_CONFIG_FILE=/绝对或相对路径`。
+
+`--single-port` 模式不启动两个 Vite 开发服务器；普通模式仍启动两个 Vite 开发服务器。
+先运行 `build_portal.sh`，再启动
+`start_portal.sh --single-port`；交易端由 `trade-backend` 使用 `19990` 提供页面、REST
+和 WebSocket，管理端由 `admin-backend` 使用 `19991` 提供页面和管理 API，
+`kline-service` 使用内部端口 `8080` 为交易 BFF 提供 K 线，`ops-monitor-agent` 使用内部
+端口 `19992` 为管理端提供监控数据。对浏览器开放的仍然只有交易面和管控面各自的一个端口。
+
+首次启用 K 线服务前，需要为 Python 3.11+ 安装依赖：
+
+```bash
+python3 -m pip install -e './modules/kline_service[test]'
+```
 
 `ops-monitor-agent` 与 `admin-backend` 的服务认证必须显式提供 `OPS_AGENT_SERVICE_TOKEN`；持久化模式不会接受空值或公开开发默认值。仅 `ADMIN_BACKEND_STORAGE=memory` 的本地测试保留 fixture 兼容。
 
@@ -21,6 +36,7 @@ bash scripts/start_portal.sh              # 一次启动以上五个组件
 
 ```bash
 bash scripts/start_market_data.sh       # 离线行情/信号回放
+bash scripts/start_kline_service.sh     # 消费 C++ 1m Bar、高周期聚合、Parquet 查询与实时订阅
 bash scripts/start_strategy_engine.sh   # Shared 策略引擎
 bash scripts/start_trade_gateway.sh     # 交易网关
 bash scripts/start_query_gateway.sh     # 查询网关

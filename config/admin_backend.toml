@@ -1,5 +1,7 @@
-host = "127.0.0.1"
+host = "0.0.0.0"
 port = 19991
+serve_frontend = true
+frontend_dist_dir = "modules/portal/frontend/admin-web/dist"
 role = "all"
 ops_agent_url = "http://127.0.0.1:19992"
 # Inject OPS_AGENT_SERVICE_TOKEN (or replace this value) in durable deployments.

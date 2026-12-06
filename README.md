@@ -90,6 +90,7 @@ lumin_trade/
     ├── gateway/             trade_gateway + query_gateway 双进程
     ├── trade_manager/       trade-manager 组件实现（设计见 docs/specs/trade-manager）
     ├── market_data/          行情与信号网关（AkShare 回放）
+    ├── kline_service/        C++ 1m Bar 消费、高周期聚合、Parquet 与 DuckDB 查询
     ├── t0_strategy/         T0 策略进程（不嵌入网关）
     ├── ai_signal/           AI 信号源（cross 选股 / timing 择时，互相隔离）
     └── portal/
@@ -110,6 +111,7 @@ lumin_trade/
 | 交易/查询网关 | `modules/gateway` | C++20 + `flux-log` 双进程 Shared 通道；trade_gateway 只消费 byte_channel 交易命令，query_gateway 提供 ReportStream 读流；第一阶段业务内核使用 MockAdapter，真实柜台仍待接入 |
 | 交易管理 `trade-manager` | 第一阶段核心已实现 | 北向 gRPC 适配器（可选生成绑定）、MySQL repository 边界与迁移、内存命令/outbox/订单/成交投影、自检和南向 byte_channel（普通单、算法母单、可选 T0）；不写 Redis |
 | 行情与信号网关 | `modules/market_data` | C++20 + `flux-log` 回放进程，发布 L1 快照和 AI 信号；AkShare 下载脚本生成标准 CSV，真实 LDP/CTP 适配器待接入 |
+| K 线服务 | `modules/kline_service` | Python 服务消费 `market_data` 的 1m Bar 日志，聚合 5m/30m/60m/1d，Parquet/DuckDB 查询，并由 trade-backend 做鉴权和 WebSocket 扇出；当前为 L1 快照口径 |
 | 离线实验数据 | `data/market_data` | 多标的 L1/五档、1 分钟 Bar、Tick 和 timing/cross 信号；可直接供回放和策略测试 |
 | 算法拆单引擎 | `modules/strategy_engine` | C++20 + `flux-log` 独立 `lumin-strategy-engine` 进程；TWAP/POV/VWAP/智能执行切片、母单状态机、子单/撤单/成交处理和进度上报；Shared byte_channel 已接入，真实柜台仍待接入 |
 | T0 策略 | `modules/t0_strategy` | 独立 Shared byte_channel 进程；通过 `lumin.tm.t0.cmd` 接收 trade-manager 控制，通过 `lumin.t0.evt` 向 trade_gateway 发布子单/撤单/预占和回执；当前运行态由进程内实例维护，并支持 wal_path 本地 WAL 恢复；可选启用 RedisJournal 镜像 WAL，Redis 探活或恢复失败时拒绝启动 |
@@ -122,7 +124,7 @@ lumin_trade/
 
 尚未在本仓库实现：完整柜台导入 worker、RESYNC 实体重放和真实 LDP/CTP 适配器、Redis 主从状态镜像。trade-manager 已提供可选 MySQL repository、订单/成交历史查询，以及可在 worker 中调用的对账/日终结算/基础绩效 MVP；没有 mysqlclient 的开发机构建仍可使用 memory 模式，但生产配置必须使用 `storage_mode=mysql`。`admin-backend` 管理域已经支持从 `config/env.toml` 读取 MySQL 并持久化管理数据；行情与信号网关已经支持 AkShare 离线数据回放；算法拆单进程已接入 Shared byte_channel；交易 BFF 的普通单和母单写路径已迁移到 trade-manager gRPC。真实柜台桥接仍待接入。
 
-各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `docs/specs/` 设计文档为准。`modules/portal/backend/README.md`、`modules/portal/frontend/README.md` 里的「待建」已过时，对应工程已经在子目录中。
+各目录的 `README.md` 写边界和命令；若与本页冲突，以该目录 README 和 `docs/specs/` 设计文档为准。
 
 ## 本地构建与测试
 
@@ -199,6 +201,16 @@ npm test
 npm start             # 组件启动统一由 scripts/start_admin_backend.sh 管理
 ```
 
+K 线服务（Python 3.11+）：
+
+```bash
+python3 -m venv /tmp/lumin_kline_venv
+/tmp/lumin_kline_venv/bin/python -m pip install -e './modules/kline_service[test]'
+LUMIN_BAR_REPLAY_BIN=/tmp/lumin_market_data_build/lumin-bar-replay \
+  /tmp/lumin_kline_venv/bin/python -m pytest -q \
+  -c modules/kline_service/pyproject.toml modules/kline_service/tests
+```
+
 交易终端与管理后台（各自目录内 `npm install` 后）：
 
 ```bash
@@ -210,7 +222,7 @@ npm run build
 
 ```bash
 bash scripts/start_trading_core.sh   # market-data、strategy-engine、trade-gateway、query-gateway、trade-manager
-bash scripts/start_portal.sh         # trade/admin BFF、ops agent、两个 Web
+bash scripts/start_portal.sh         # trade/admin BFF、K 线、ops agent、两个 Web
 bash scripts/start_t0_strategy.sh    # T0 策略进程（按需）
 ```
 

@@ -247,7 +247,7 @@ int ReplaySource::load_snapshots(const std::string& path, std::string* error)
             return fail(error, line_number, "invalid total_volume");
         }
         ++index;
-        if (fields.size() > index && !trim(fields[index]).empty() && !parse_integer_number(fields[index], out.total_amount)) {
+        if (fields.size() > index && !trim(fields[index]).empty() && !fixed_price(fields[index], out.total_amount)) {
             return fail(error, line_number, "invalid total_amount");
         }
         ++index;

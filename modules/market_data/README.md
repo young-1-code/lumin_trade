@@ -81,3 +81,30 @@ bash scripts/start_market_data.sh
 进程使用行情网关的 `src_id=2`，两个通道共享一个 `boot_id`，每个通道都
 包含心跳和单调递增的帧序号。下游通过 `FrameSubscriber` 订阅；策略引擎和
 交易网关可以按需分别订阅两个通道。
+
+## C++ 1 分钟 K 线输出
+
+`config/market_data.toml [bars]` 启用后台 `BarPipeline`。行情线程向预分配
+SPSC 队列复制 `MdL1Snapshot`，后台线程生成 1m Bar 并追加到
+`data/market_bars/input/one_minute.jsonl`，由 Python K 线服务消费。原有共享
+内存通道继续发布；Python 不直接订阅这条低延迟行情通道。
+
+队列满或写盘失败会显式退出报错。离线回放按源顺序处理并在 `end` 收尾，不使用全局时间水位；实时接入可打开 `wall_clock`，由后台时钟关闭沉默分钟。日志有单写者文件锁，schema、boot_id、seq
+用于消费校验；不会向崩溃留下的半行尾部继续追加。生产端当前不恢复累计基线，
+重复运行同一历史输入应使用新的数据目录。当前 Bar 是 L1 快照口径，
+不能视为逐笔成交的精确 OHLC。
+
+CSV 的 `total_amount` 与价格一样，以元输入、转换为 e4；`total_volume` 为股。
+真实时间戳应设置 `timestamp_mode="utc"`；默认仓库旧 fixture 的兼容模式只对
+Bar 输入减去 8 小时，不修改现有共享内存行情帧。
+
+独立回放工具不依赖共享内存订阅者：
+
+```bash
+/tmp/lumin_market_data_build/lumin-bar-replay \
+  data/market_data/snapshots.csv /tmp/lumin-bars.jsonl shanghai-local
+```
+
+Python 服务、BFF 接线和恢复限制见
+[完整方案](../../docs/plans/K线服务设计方案.md)及
+[K 线服务说明](../kline_service/README.md)。
