@@ -23,6 +23,10 @@ bash scripts/start_portal.sh --single-port # BFF 单端口托管页面/API，启
 和 WebSocket，管理端由 `admin-backend` 使用 `19991` 提供页面和管理 API，
 `kline-service` 使用内部端口 `8080` 为交易 BFF 提供 K 线，`ops-monitor-agent` 使用内部
 端口 `19992` 为管理端提供监控数据。对浏览器开放的仍然只有交易面和管控面各自的一个端口。
+编排脚本启动子进程后会依次等待 K 线、交易 BFF、管理 BFF 和 OPS Agent 的 `/healthz`；
+任一进程提前退出或在默认 30 秒内未监听，脚本会清理已启动的进程并返回失败。可用
+`PORTAL_STARTUP_TIMEOUT_SECONDS=60` 调整等待时间。`/healthz` 只代表进程已监听，生产依赖
+是否就绪仍通过各服务的 `/readyz` 查看。
 
 首次启用 K 线服务前，需要为 Python 3.11+ 安装依赖：
 
