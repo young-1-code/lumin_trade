@@ -310,6 +310,14 @@ std::shared_ptr<MysqlTradeRepository> MysqlTradeRepository::open(const Config& i
         impl->db = nullptr;
         return {};
     }
+    if (!exec_sql(impl->db, "SELECT 1 FROM trade_id_allocator_scope LIMIT 0") ||
+        !exec_sql(impl->db, "SELECT 1 FROM trade_id_allocator_key LIMIT 0")) {
+        error = "trade-manager ID allocator schema is unavailable; apply modules/trade_manager/migrations/001_trade_manager.sql: " +
+                mysql_error_text(impl->db);
+        mysql_close(impl->db);
+        impl->db = nullptr;
+        return {};
+    }
     return std::shared_ptr<MysqlTradeRepository>(new MysqlTradeRepository(std::move(impl)));
 }
 
