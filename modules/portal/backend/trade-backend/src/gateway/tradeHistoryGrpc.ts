@@ -279,8 +279,9 @@ export class TradeHistoryGrpcClient implements TradeHistorySource {
 
 function statusToParent(value: bigint): ParentOrder['status'] {
   switch (Number(value)) {
-    case 1: return 'RUNNING';
-    case 2: return 'PAUSED';
+    case 1: return 'PENDING';
+    case 2:
+    case 3: return 'RUNNING';
     case 4:
     case 5:
     case 6:

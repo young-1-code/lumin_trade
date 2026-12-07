@@ -45,6 +45,8 @@ import {
   type T0Detail,
   type T0Instance,
   type T0Params,
+  type T0Signal,
+  type ExposurePoint,
 } from './types.js';
 import type { MarketReplay } from '../replay/marketReplay.js';
 
@@ -154,7 +156,7 @@ function epochNsToMs(value: string): number {
 
 /** Gateway allocates numeric parent ids while the local seed uses P-<id>. */
 function parentIdKey(value: string): string {
-  return value.replace(/^(?:P-|parent-)/i, '');
+  return value.replace(/^(?:P-|T0-|parent-)/i, '');
 }
 
 function stateToParentStatus(state: number): ParentStatus {
@@ -285,6 +287,11 @@ export class Ledger {
   private readonly latestT0EventNs = new Map<string, bigint>();
   private readonly processedT0States = new Map<string, string>();
   private readonly latestT0StateNs = new Map<string, bigint>();
+  /** Live T0 facts received from query_gateway while this BFF is running. */
+  private readonly t0Signals = new Map<string, T0Signal[]>();
+  private readonly t0ExposureSeries = new Map<string, ExposurePoint[]>();
+  /** Authorization-only ownership cache for durable entities not hydrated into this ledger. */
+  private readonly gatewayEntityAccounts = new Map<string, string>();
 
   constructor(private readonly sink: EventSink = () => {}, options: LedgerOptions = {}) {
     this.replay = options.replay;
@@ -396,10 +403,35 @@ export class Ledger {
     const direct = /^(?:orders|risk|account):([^:]+)$/.exec(topic);
     if (direct && this.accountCatalog.some((account) => account.acctId === direct[1])) return direct[1];
     const parent = /^parent:([^:]+)$/.exec(topic);
-    if (parent) return this.findParentByGatewayId(parent[1])?.acctId;
+    if (parent) return this.findParentByGatewayId(parent[1])?.acctId
+      ?? this.gatewayEntityAccounts.get(parentIdKey(parent[1]));
     const instance = /^t0:([^:]+)$/.exec(topic);
-    if (instance) return this.instances.find((item) => item.instanceId === instance[1])?.acctId;
+    if (instance) return this.instances.find((item) => item.instanceId === instance[1])?.acctId
+      ?? this.gatewayEntityAccounts.get(parentIdKey(instance[1]));
     return undefined;
+  }
+
+  /** Register ownership for a durable parent/T0 row before its first WS event. */
+  registerGatewayEntityAccount(entityId: string, acctId: string): void {
+    if (entityId && acctId && this.accountCatalog.some((account) => account.acctId === acctId)) {
+      this.gatewayEntityAccounts.set(parentIdKey(entityId), acctId);
+    }
+  }
+
+  /** Register a durable parent row so asynchronous state/progress reports can
+   * be projected before the history query catches up. */
+  registerGatewayParent(parent: ParentOrder): void {
+    const existing = this.findParentByGatewayId(parent.parentId);
+    if (existing) {
+      if (parent.updatedAt >= existing.updatedAt) {
+        Object.assign(existing, parent, { signalParams: { ...parent.signalParams } });
+      }
+    } else {
+      this.parents = [{ ...parent, signalParams: { ...parent.signalParams } }, ...this.parents];
+    }
+    this.registerGatewayEntityAccount(parent.parentId, parent.acctId);
+    const stored = this.findParentByGatewayId(parent.parentId);
+    if (stored) this.drainGatewayControlAcks(stored);
   }
 
   quote(code: string): Quote {
@@ -580,21 +612,22 @@ export class Ledger {
     // parent detail and account/order WS topics expose the real execution.
     if (!order && report.parentId && numericId !== '0') {
       const parent = this.findParentByGatewayId(report.parentId);
-      if (parent) {
+      const t0 = this.findT0ByGatewayId(report.parentId);
+      if (parent || t0) {
         const quantity = Math.max(0, Math.trunc(report.qty ?? report.filledQty ?? 0));
         if (quantity > 0) {
           const stamp = report.tsNs ? epochNsToMs(report.tsNs) : Date.now();
           order = {
             orderId: report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`,
             clientOrderId: report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`,
-            parentId: parent.parentId,
-            acctId: report.acctId ?? parent.acctId,
-            bizType: parent.bizType,
-            code: report.symbol ?? parent.code,
-            codeName: codeName(report.symbol ?? parent.code),
-            side: report.side ?? parent.side,
+            parentId: parent?.parentId ?? t0!.instanceId,
+            acctId: report.acctId ?? parent?.acctId ?? t0!.acctId,
+            bizType: parent?.bizType ?? 'spot',
+            code: report.symbol ?? parent?.code ?? t0!.code,
+            codeName: codeName(report.symbol ?? parent?.code ?? t0!.code),
+            side: report.side ?? parent?.side ?? 'buy',
             orderType: 'limit',
-            price: report.price ?? parent.benchmarkPrice,
+            price: report.price ?? parent?.benchmarkPrice ?? t0!.params.anchorPrice ?? PRICE_BASE[t0!.code] ?? null,
             quantity,
             filledQty: 0,
             avgPrice: null,
@@ -630,6 +663,7 @@ export class Ledger {
       order = {
         orderId: canonicalOrderId,
         clientOrderId: report.clientOrderId ? `GW-${clientId ?? numericId}` : `GW-${numericId}`,
+        ...(report.parentId ? { parentId: `P-${parentIdKey(report.parentId)}` } : {}),
         acctId: report.acctId,
         bizType: this.accountCatalog.find((item) => item.acctId === report.acctId)?.bizType ?? 'spot',
         code: report.symbol,
@@ -715,7 +749,18 @@ export class Ledger {
         break;
     }
     order.updatedAt = now;
-    if (report.parentId) this.ingestGatewayChildReport(report);
+    if (report.parentId) {
+      this.ingestGatewayChildReport(report);
+      const t0 = this.findT0ByGatewayId(report.parentId);
+      if (t0) {
+        const children = this.orders.filter((item) => item.parentId !== undefined &&
+          parentIdKey(item.parentId) === parentIdKey(t0.instanceId));
+        t0.buyQty = children.filter((item) => item.side === 'buy').reduce((sum, item) => sum + item.filledQty, 0);
+        t0.sellQty = children.filter((item) => item.side === 'sell').reduce((sum, item) => sum + item.filledQty, 0);
+        t0.updatedAt = now;
+        this.emit(`t0:${t0.instanceId}`, 't0.updated', { ...t0 });
+      }
+    }
     return { ...order };
   }
 
@@ -902,8 +947,27 @@ export class Ledger {
         // Keep compatibility with older producers that omit/garble timestamps.
       }
     }
-    if (event.event === 2) instance.signalCount += 1;
-    if (event.event === 3) instance.netExposure = Math.trunc(event.deviationQty);
+    if (event.event === 2) {
+      instance.signalCount += 1;
+      const signals = this.t0Signals.get(instance.instanceId) ?? [];
+      signals.push({
+        ts: event.tsNs ? epochNsToMs(event.tsNs) : Date.now(),
+        side: event.direction === 1 ? 'sell' : 'buy',
+        price: instance.params.anchorPrice ?? PRICE_BASE[instance.code] ?? '0',
+        qty: instance.params.qtyPerLevel,
+      });
+      if (signals.length > 200) signals.splice(0, signals.length - 200);
+      this.t0Signals.set(instance.instanceId, signals);
+    }
+    if (event.event === 3) {
+      instance.netExposure = Math.trunc(event.deviationQty);
+      const exposure = this.t0ExposureSeries.get(instance.instanceId) ?? [];
+      const point = { ts: event.tsNs ? epochNsToMs(event.tsNs) : Date.now(), exposure: instance.netExposure };
+      if (exposure.at(-1)?.ts === point.ts) exposure[exposure.length - 1] = point;
+      else exposure.push(point);
+      if (exposure.length > 200) exposure.splice(0, exposure.length - 200);
+      this.t0ExposureSeries.set(instance.instanceId, exposure);
+    }
     instance.updatedAt = event.tsNs ? epochNsToMs(event.tsNs) : Date.now();
     this.emit(`t0:${instance.instanceId}`, 't0.updated', { ...instance });
     return { ...instance };
@@ -1312,23 +1376,64 @@ export class Ledger {
       .map((item) => ({ ...item }));
   }
 
+  hasInstance(instanceId: string): boolean {
+    return this.instances.some((item) => item.instanceId === instanceId);
+  }
+
+  /** Register the durable T0 row returned by trade-manager before live events arrive. */
+  registerGatewayT0Instance(instance: T0Instance): void {
+    const existing = this.instances.find((item) => item.instanceId === instance.instanceId);
+    if (existing) {
+      // Operational query is a durable snapshot and may lag the live report
+      // stream. Never roll a newer local lifecycle/exposure projection back.
+      if (instance.updatedAt >= existing.updatedAt) {
+        Object.assign(existing, instance, { params: { ...instance.params } });
+      }
+    } else {
+      this.instances = [{ ...instance, params: { ...instance.params } }, ...this.instances];
+    }
+    this.registerGatewayEntityAccount(instance.instanceId, instance.acctId);
+  }
+
+  /** Overlay live report-stream facts onto a durable operational-query detail. */
+  mergeGatewayT0Detail(detail: T0Detail): T0Detail {
+    this.registerGatewayT0Instance(detail.instance);
+    const local = this.getInstance(detail.instance.instanceId);
+    const liveOrders = new Map(local.children.map((order) => [order.orderId, order]));
+    return {
+      instance: { ...detail.instance, ...local.instance, params: { ...detail.instance.params, ...local.instance.params } },
+      signals: local.signals.length > 0 ? local.signals : detail.signals.map((signal) => ({ ...signal })),
+      exposureSeries: local.exposureSeries.length > 0 ? local.exposureSeries : detail.exposureSeries.map((point) => ({ ...point })),
+      children: [
+        ...local.children.filter((order) => !detail.children.some((item) => item.orderId === order.orderId)),
+        ...detail.children.map((order) => liveOrders.get(order.orderId) ?? { ...order }),
+      ],
+    };
+  }
+
   getInstance(instanceId: string): T0Detail {
     const instance = this.instances.find((item) => item.instanceId === instanceId);
     if (!instance) {
       throw new ApiError(20002, 'T0 实例不存在', 404);
     }
     const count = Math.min(instance.signalCount, 12);
-    const signals = Array.from({ length: count }, (_, i) => ({
+    const recordedSignals = this.t0Signals.get(instance.instanceId) ?? [];
+    const signals = recordedSignals.length > 0 ? recordedSignals.map((signal) => ({ ...signal })) : Array.from({ length: count }, (_, i) => ({
       ts: instance.updatedAt - (count - i) * 300_000,
       side: (i % 2 === 0 ? 'buy' : 'sell') as 'buy' | 'sell',
       price: PRICE_BASE[instance.code] ?? '1000000',
       qty: 100 * ((i % 4) + 1),
     }));
-    const exposureSeries = Array.from({ length: 20 }, (_, i) => ({
+    const recordedExposure = this.t0ExposureSeries.get(instance.instanceId) ?? [];
+    const exposureSeries = recordedExposure.length > 0 ? recordedExposure.map((point) => ({ ...point })) : Array.from({ length: 20 }, (_, i) => ({
       ts: instance.updatedAt - (20 - i) * 180_000,
       exposure: Math.round((instance.netExposure * (i + 1)) / 20),
     }));
-    const children: ChildOrder[] = signals.slice(0, 4).map((signal, i) => ({
+    const liveChildren = this.orders
+      .filter((order) => order.orderId !== instance.instanceId && order.parentId !== undefined &&
+        parentIdKey(order.parentId) === parentIdKey(instance.instanceId))
+      .map((order) => ({ ...order, parentId: order.parentId! }));
+    const children: ChildOrder[] = liveChildren.length > 0 ? liveChildren : signals.slice(0, 4).map((signal, i) => ({
       orderId: `${instance.instanceId}-C${i + 1}`,
       clientOrderId: `${instance.instanceId}-CC${i + 1}`,
       parentId: instance.instanceId,

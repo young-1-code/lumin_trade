@@ -105,9 +105,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
     }
     return deps.operationalQuery;
   };
-  const requireLocalProjection = (message: string): void => {
-    if (!localProjection) throw new ApiError(50305, message, 503);
-  };
   const localIdempotency = !deps.tradeManager;
   const replayLocal = (request: FastifyRequest, reply: FastifyReply, scope: string): boolean =>
     localIdempotency && replay(idempotency, request, reply, scope);
@@ -426,8 +423,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           const createdParent = ledger.createParent(request.body as never, session.name, created.parentId);
           parent = ledger.markParentControlPending(createdParent.parentId);
         } else {
+          ledger.registerGatewayEntityAccount(created.parentId, input.acctId!);
           const durable = await requireTradeQuery().getParent(created.parentId, accountIds(session));
-          parent = { ...durable.parent, controlPending: true };
+          ledger.registerGatewayParent(durable.parent);
+          parent = ledger.markParentControlPending(created.parentId);
         }
       } else {
         parent = ledger.createParent(request.body as never, session.name);
@@ -444,6 +443,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const { parentId } = request.params as { parentId: string };
       const body = request.body as { action: ParentAction } & Record<string, unknown>;
       const current = await requireTradeQuery().getParent(parentId, accountIds(session));
+      if (!deps.localQuery) ledger.registerGatewayParent(current.parent);
       auth.requireAccount(session, current.parent.acctId);
       requireWritePath();
       if (deps.tradeManager && !deps.tradeManager.parentAction) {
@@ -468,9 +468,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       // Apply the optimistic transition before crossing the process boundary.
       // A fast strategy CtrlAck can otherwise arrive between the trade-manager RPC
       // and this local update and be lost or immediately overwritten.
-      const optimistic = deps.localQuery
-        ? ledger.parentAction(parentId, body.action, body, session.name)
-        : { ...current.parent, controlPending: Boolean(deps.tradeManager?.parentAction) };
+      const optimistic = ledger.parentAction(parentId, body.action, body, session.name);
       if (deps.tradeManager?.parentAction) {
         const keyHeader = request.headers['idempotency-key'];
         const commandKey = typeof keyHeader === 'string' && keyHeader.length > 0
@@ -487,13 +485,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           // If a CtrlAck already settled the optimistic action, preserve that
           // authoritative result. Otherwise restore the full pre-action
           // snapshot, including amend quantity and signal parameters.
-          if (deps.localQuery && ledger.getParent(parentId).parent.controlPending) ledger.rollbackParentControl(parentId);
+          if (ledger.getParent(parentId).parent.controlPending) ledger.rollbackParentControl(parentId);
           throw caught;
         }
       }
-      const parent = deps.tradeManager?.parentAction && !deps.localQuery
-        ? optimistic
-        : deps.tradeManager?.parentAction ? ledger.getParent(parentId).parent : optimistic;
+      const parent = deps.tradeManager?.parentAction ? ledger.getParent(parentId).parent : optimistic;
       void reply.status(200).send(rememberResult(request, parent, scope));
     } catch (caught) {
       sendError(reply, caught);
@@ -503,7 +499,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.get('/api/v1/t0-instances', async (request, reply) => {
     try {
       const session = guard(request);
-      ok(reply, await requireOperationalQuery().listT0Instances(accountIds(session)));
+      const durable = await requireOperationalQuery().listT0Instances(accountIds(session));
+      for (const instance of durable) ledger.registerGatewayT0Instance(instance);
+      const live = new Map(ledger.listInstances(accountIds(session)).map((instance) => [instance.instanceId, instance]));
+      ok(reply, durable.map((instance) => ({ ...instance, ...(live.get(instance.instanceId) ?? {}) })));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -515,7 +514,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
       const { instanceId } = request.params as { instanceId: string };
       const detail = await requireOperationalQuery().getT0Detail(instanceId, accountIds(session));
       auth.requireAccount(session, detail.instance.acctId);
-      ok(reply, detail);
+      ok(reply, ledger.mergeGatewayT0Detail(detail));
     } catch (caught) {
       sendError(reply, caught);
     }
@@ -524,9 +523,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/t0-instances', async (request, reply) => {
     try {
       const session = guard(request);
-      requireLocalProjection('T0 命令事实查询服务尚未接入，暂不接受本地状态写入');
       const input = request.body as CreateT0Request;
       auth.requireAccount(session, input?.acctId);
+      requireWritePath();
       requireT0WritePath('create');
       // Run the same complete validation as the local projection before
       // creating a durable command in trade-manager.
@@ -565,9 +564,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
           },
         };
         const created = await deps.tradeManager.createT0(managerInput, commandKey, session.name);
-        instance = ledger.createInstance(managerInput, session.name, created.instanceId);
-        instance = ledger.markT0ControlPending(instance.instanceId, 'create');
-        ledger.drainT0ControlAcks(instance.instanceId);
+        if (localProjection) {
+          instance = ledger.createInstance(managerInput, session.name, created.instanceId);
+          instance = ledger.markT0ControlPending(instance.instanceId, 'create');
+          ledger.drainT0ControlAcks(instance.instanceId);
+        } else {
+          const detail = await requireOperationalQuery().getT0Detail(created.instanceId, accountIds(session));
+          // Keep a read-only local mirror so asynchronous CtrlAck, reservation,
+          // T0 signal and child report events can update the durable row before
+          // the operational query projector catches up.
+          instance = ledger.createInstance(managerInput, session.name, created.instanceId);
+          instance = ledger.markT0ControlPending(instance.instanceId, 'create');
+          ledger.drainT0ControlAcks(instance.instanceId);
+          // The existence read also verifies that the manager committed the row.
+          void detail;
+        }
       } else {
         instance = ledger.createInstance(input, session.name);
       }
@@ -580,12 +591,15 @@ export function registerRoutes(app: FastifyInstance, deps: Deps): void {
   app.post('/api/v1/t0-instances/:instanceId/actions', async (request, reply) => {
     try {
       const session = guard(request);
-      requireLocalProjection('T0 命令事实查询服务尚未接入，暂不接受本地状态写入');
       const { instanceId } = request.params as { instanceId: string };
       const body = request.body as { action: T0Action } & Record<string, unknown>;
       const { action } = body;
-      const current = ledger.getInstance(instanceId);
+      const current = localProjection
+        ? ledger.getInstance(instanceId)
+        : await requireOperationalQuery().getT0Detail(instanceId, accountIds(session));
+      if (!localProjection) ledger.registerGatewayT0Instance(current.instance);
       auth.requireAccount(session, current.instance.acctId);
+      requireWritePath();
       requireT0WritePath('action');
       if (!canTransitionT0(current.instance.status, action)) {
         throw new ApiError(40003, '非法状态迁移');

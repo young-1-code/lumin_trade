@@ -176,6 +176,28 @@ echo "[4/5] start trade_gateway demo MockAdapter"
 pids+=("$!")
 
 if [[ "$BFF_ENABLED" == "1" ]]; then
+  # BuildAndStart() binds query_gateway asynchronously relative to the
+  # process launch.  Start the BFF only after the HTTP/2 listener accepts a
+  # TCP connection; otherwise its first ReportStream attempt can race the
+  # listener and the parent-order WS smoke may finish before reconnect backoff
+  # reaches the newly available endpoint.
+  if [[ -n "$QUERY_GRPC_ADDR" ]]; then
+    query_host="${QUERY_GRPC_ADDR%:*}"
+    query_port="${QUERY_GRPC_ADDR##*:}"
+    query_grpc_ready=0
+    for _ in $(seq 1 100); do
+      if (echo >/dev/tcp/"$query_host"/"$query_port") 2>/dev/null; then
+        query_grpc_ready=1
+        break
+      fi
+      sleep 0.1
+    done
+    if [[ "$query_grpc_ready" != "1" ]]; then
+      echo "error: query_gateway gRPC endpoint did not accept TCP connections" >&2
+      cat "$LOG_DIR/query.log" >&2 || true
+      exit 1
+    fi
+  fi
   if [[ ! -x "$BFF_DIR/node_modules/.bin/tsx" ]]; then
     echo "error: BFF dependencies are missing: $BFF_DIR/node_modules/.bin/tsx" >&2
     exit 2

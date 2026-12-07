@@ -7,6 +7,10 @@ if(LUMIN_REDIS_CACHE_WITH_HIREDIS)
     pkg_check_modules(HIREDIS REQUIRED hiredis)
     add_library(lumin_redis_cache STATIC src/hiredis_client.cpp)
     target_include_directories(lumin_redis_cache PRIVATE ${HIREDIS_INCLUDE_DIRS})
+    # pkg-config exposes the library as a bare -lhiredis. Propagate its
+    # directory as well so consumers such as trade_gateway link reliably on
+    # macOS/Homebrew and other non-system installations.
+    target_link_directories(lumin_redis_cache PUBLIC ${HIREDIS_LIBRARY_DIRS})
     target_link_libraries(lumin_redis_cache PUBLIC ${HIREDIS_LIBRARIES})
     target_compile_definitions(lumin_redis_cache PUBLIC LUMIN_REDIS_CACHE_WITH_HIREDIS=1)
 else()
