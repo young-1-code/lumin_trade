@@ -64,4 +64,5 @@ node scripts/parent_bff_smoke.mjs
 MockAdapter 和成交回报；开启 `LUMIN_MVP_BFF=1` 后也验证 BFF 的母单 REST/WS
 入口。生产架构的订单命令目标是 `trade-manager`；trade_gateway 只通过 byte_channel 接收
 南向命令。Redis 状态后端已在网关和策略引擎提供，脚本为隔离冒烟显式使用内存状态；真实
-LDP/CTP 适配器、生产柜台和完整恢复/RESYNC 实体重放仍待接入。
+真实 LDP/CTP 适配器已实现并通过 SDK 头文件语法检查；生产联调需要在 Linux x86_64
+柜台环境打开对应 CMake 开关。当前冒烟脚本继续使用 MockAdapter，以保持离线、可重复运行。

@@ -37,7 +37,14 @@
 #include "gateway/trade_gateway/reservation_ledger.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
 #include "lumin/config/env.hpp"
-#include "trade_gateway/adapter/adapter.hpp"
+#include "trade_gateway/adapter/stock/stock.hpp"
+#include "trade_gateway/core/account_manager.hpp"
+#ifdef LUMIN_GATEWAY_WITH_LDP
+#include "trade_gateway/business/stock/ldp/ldp.hpp"
+#endif
+#ifdef LUMIN_GATEWAY_WITH_CTP
+#include "trade_gateway/business/futures/ctp/ctp.hpp"
+#endif
 #include "trade_gateway/core/core.hpp"
 #include "trade_gateway/state/state.hpp"
 #ifdef LUMIN_GATEWAY_HAS_REDIS
@@ -73,6 +80,8 @@ void print_help()
 bool load_runtime_config(const std::string& path, std::string& topic_suffix, bool& demo,
                          std::string& env_file, bool& use_memory_state,
                          bool& t0_enabled,
+                         std::string& ldp_runtime_path, std::string& ldp_sdk_version,
+                         std::string& ctp_runtime_path, std::string& ctp_sdk_version,
                          lumin::gw::Timing& timing, std::string& error)
 {
     auto document = lumin::config::load_document(path, &error);
@@ -86,6 +95,16 @@ bool load_runtime_config(const std::string& path, std::string& topic_suffix, boo
     demo = lumin::config::boolean_value(*document, "demo_mode", false);
     t0_enabled = lumin::config::boolean_value(*document, "t0_enabled", false);
     env_file = lumin::config::string_value(*document, "env_file", "config/env.toml");
+    if (const auto* sdk = lumin::config::table_value(*document, "sdk")) {
+        if (const auto* ldp = lumin::config::table_value(*sdk, "ldp")) {
+            ldp_runtime_path = lumin::config::string_value(*ldp, "runtime_path");
+            ldp_sdk_version = lumin::config::string_value(*ldp, "version", "ldp");
+        }
+        if (const auto* ctp = lumin::config::table_value(*sdk, "ctp")) {
+            ctp_runtime_path = lumin::config::string_value(*ctp, "runtime_path");
+            ctp_sdk_version = lumin::config::string_value(*ctp, "version", "ctp");
+        }
+    }
     // Redis is the durable production backend. Keep the explicit memory switch
     // for local smoke runs, but default to Redis when the option is omitted.
     use_memory_state = lumin::config::boolean_value(*document, "memory_state", false);
@@ -111,7 +130,10 @@ void init_logging()
 }
 
 int run_default(const std::string& topic_suffix, bool demo, const std::string& env_file,
-                bool use_memory_state, bool t0_enabled, const lumin::gw::Timing& timing)
+                bool use_memory_state, bool t0_enabled,
+                const std::string& ldp_runtime_path, const std::string& ldp_sdk_version,
+                const std::string& ctp_runtime_path, const std::string& ctp_sdk_version,
+                const lumin::gw::Timing& timing)
 {
     lumin::gw::TradeGwConfig cfg;
     cfg.type = MemoryType::Shared;
@@ -175,9 +197,33 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& e
             return 2;
 #endif
     }
-    auto child_adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-    if (demo) child_adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kFill);
-    auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(child_adapter, child_state);
+    auto stock_runtime = std::make_shared<lumin::trade_gateway::FakeStockRuntime>();
+    if (demo) stock_runtime->set_place_mode(lumin::trade_gateway::FakeStockRuntime::PlaceMode::kFill);
+    auto account_manager = std::make_shared<lumin::trade_gateway::AccountAdapterManager>();
+    if (!account_manager->register_stock_runtime(lumin::trade_gateway::Vendor::kMock, stock_runtime).ok()) {
+        log_line("trade-gateway", "failed to register stock runtime");
+        return 1;
+    }
+#ifdef LUMIN_GATEWAY_WITH_LDP
+    (void)lumin::trade_gateway::register_ldp_runtime(*account_manager);
+#endif
+#ifdef LUMIN_GATEWAY_WITH_CTP
+    (void)lumin::trade_gateway::register_ctp_runtime(*account_manager);
+#endif
+    if (demo) {
+        lumin::trade_gateway::AccountLoginRequest login;
+        login.account = {lumin::trade_gateway::AssetClass::kStock, 7};
+        login.vendor = lumin::trade_gateway::Vendor::kMock;
+        login.sdk_version = "fake-mock-v1";
+        login.stock.account = login.account;
+        login.stock.user_id = "demo";
+        login.stock.password = "demo";
+        if (!account_manager->login(login).ok()) {
+            log_line("trade-gateway", "demo account login failed");
+            return 1;
+        }
+    }
+    auto child_core = std::make_unique<lumin::trade_gateway::GatewayCore>(account_manager, child_state);
     if (!child_core->persistence_healthy()) {
         log_line("trade-gateway", "order state recovery failed; refusing startup");
         return 1;
@@ -218,6 +264,54 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& e
     app.set_reservation_handler([&reservations](const lumin::wire::ResvRequest& request,
                                                 lumin::wire::ResvEvent& event) {
         return reservations.apply(request, event);
+    });
+    app.set_account_login_handler([&account_manager, &ldp_runtime_path, &ldp_sdk_version,
+                                   &ctp_runtime_path, &ctp_sdk_version](const lumin::wire::TradeAccountLoginCommand& command,
+                                                                        lumin::wire::GatewayAccountSessionReport& report) {
+        lumin::trade_gateway::AccountLoginRequest login;
+        login.account = {static_cast<lumin::trade_gateway::AssetClass>(command.asset_class), command.fund_account_id};
+        login.vendor = static_cast<lumin::trade_gateway::Vendor>(command.vendor);
+        login.request_id = command.request_id;
+        if (login.account.asset_class == lumin::trade_gateway::AssetClass::kStock) {
+            login.sdk_version = ldp_sdk_version;
+            login.runtime_path = ldp_runtime_path;
+        } else {
+            login.sdk_version = ctp_sdk_version;
+            login.runtime_path = ctp_runtime_path;
+        }
+        if (login.sdk_version.empty()) login.sdk_version = "external";
+        login.stock.account = login.account;
+        login.stock.request_id = command.request_id;
+        login.stock.user_id.assign(command.user_id, strnlen(command.user_id, sizeof(command.user_id)));
+        login.stock.password.assign(command.password, strnlen(command.password, sizeof(command.password)));
+        login.stock.branch_id.assign(command.branch_id, strnlen(command.branch_id, sizeof(command.branch_id)));
+        login.stock.server.assign(command.server, strnlen(command.server, sizeof(command.server)));
+        login.stock.auth_code.assign(command.auth_code, strnlen(command.auth_code, sizeof(command.auth_code)));
+        login.futures.account = login.account;
+        login.futures.request_id = command.request_id;
+        login.futures.user_id = login.stock.user_id;
+        login.futures.password = login.stock.password;
+        login.futures.broker_id = command.broker_id;
+        login.futures.server = login.stock.server;
+        login.futures.auth_code = login.stock.auth_code;
+        const auto result = account_manager->login(login);
+        report.state = result.ok() ? static_cast<uint8_t>(lumin::trade_gateway::AdapterState::kConnected)
+                                   : static_cast<uint8_t>(lumin::trade_gateway::AdapterState::kDisconnected);
+        report.result_code = static_cast<uint32_t>(result.code);
+        report.vendor_error_code = result.vendor_error_code;
+        std::strncpy(report.message, result.message.c_str(), sizeof(report.message) - 1);
+        return 0;
+    });
+    app.set_account_logout_handler([&account_manager](const lumin::wire::TradeAccountLogoutCommand& command,
+                                                      lumin::wire::GatewayAccountSessionReport& report) {
+        const auto account = lumin::trade_gateway::FundAccountKey{
+            static_cast<lumin::trade_gateway::AssetClass>(command.asset_class), command.fund_account_id};
+        const auto result = account_manager->logout(account);
+        report.state = static_cast<uint8_t>(lumin::trade_gateway::AdapterState::kDisconnected);
+        report.result_code = static_cast<uint32_t>(result.code);
+        report.vendor_error_code = result.vendor_error_code;
+        std::strncpy(report.message, result.message.c_str(), sizeof(report.message) - 1);
+        return 0;
     });
     log_line("trade-gateway", "ready");
     // SPSC readers align to the producer's current write position on attach.
@@ -337,9 +431,15 @@ int main(int argc, char** argv)
     std::string env_file;
     bool use_memory_state = false;
     bool t0_enabled = false;
+    std::string ldp_runtime_path;
+    std::string ldp_sdk_version;
+    std::string ctp_runtime_path;
+    std::string ctp_sdk_version;
     lumin::gw::Timing timing;
     std::string config_error;
-    if (!load_runtime_config(config_file, topic_suffix, demo, env_file, use_memory_state, t0_enabled, timing, config_error)) {
+    if (!load_runtime_config(config_file, topic_suffix, demo, env_file, use_memory_state, t0_enabled,
+                             ldp_runtime_path, ldp_sdk_version, ctp_runtime_path, ctp_sdk_version,
+                             timing, config_error)) {
         FLUX_ERROR(flux::get("trade-gateway"), "invalid config {}: {}", config_file, config_error);
         flux::shutdown();
         return 2;
@@ -347,7 +447,8 @@ int main(int argc, char** argv)
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
-    const int result = run_default(topic_suffix, demo, env_file, use_memory_state, t0_enabled, timing);
+    const int result = run_default(topic_suffix, demo, env_file, use_memory_state, t0_enabled,
+                                   ldp_runtime_path, ldp_sdk_version, ctp_runtime_path, ctp_sdk_version, timing);
     flux::shutdown();
     return result;
 }

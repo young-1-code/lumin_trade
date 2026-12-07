@@ -15,7 +15,8 @@
 #include "comm/wire/msg_header.h"
 #include "gateway/trade_gateway/child_bridge.h"
 #include "gateway/trade_gateway/trade_gw_app.h"
-#include "trade_gateway/adapter/adapter.hpp"
+#include "trade_gateway/adapter/stock/stock.hpp"
+#include "trade_gateway/core/account_manager.hpp"
 #include "trade_gateway/core/core.hpp"
 #include "trade_gateway/risk/risk.hpp"
 
@@ -82,19 +83,26 @@ struct Harness {
     std::unique_ptr<lumin::gw::ChildOrderBridge> bridge;
     SpscSubscriber reports;
 
-    explicit Harness(std::shared_ptr<lumin::trade_gateway::ITradingAdapter> adapter,
+    static int next_id()
+    {
+        static int id = 0;
+        return ++id;
+    }
+
+    explicit Harness(std::shared_ptr<lumin::trade_gateway::AccountAdapterManager> manager,
                      std::shared_ptr<lumin::trade_gateway::IRiskChecker> risk =
                          std::make_shared<lumin::trade_gateway::BasicRiskChecker>(),
                      lumin::gw::ReservationLedger* reservations = nullptr)
     {
-        assert(engine.create(kCapacity, "bridge-test-engine", MemoryType::Thread) == channel_status::kOk);
-        assert(md.create(kCapacity, "bridge-test-md", MemoryType::Thread) == channel_status::kOk);
+        const std::string suffix = std::to_string(next_id());
+        assert(engine.create(kCapacity, "bridge-test-engine-" + suffix, MemoryType::Thread) == channel_status::kOk);
+        assert(md.create(kCapacity, "bridge-test-md-" + suffix, MemoryType::Thread) == channel_status::kOk);
         app.attach_engine(engine.shared_memory());
         app.attach_md(md.shared_memory());
         TradeGwConfig config;
         config.type = MemoryType::Thread;
         assert(app.init(config) == 0);
-        core = std::make_unique<lumin::trade_gateway::GatewayCore>(std::move(adapter),
+        core = std::make_unique<lumin::trade_gateway::GatewayCore>(std::move(manager),
                                                                     std::make_shared<lumin::trade_gateway::MemoryStateStore>(),
                                                                     std::move(risk));
         core->start();
@@ -144,11 +152,31 @@ lumin::wire::ChildOrderMsg order(uint64_t client_order_id)
     return result;
 }
 
+std::shared_ptr<lumin::trade_gateway::AccountAdapterManager> manager(
+    lumin::trade_gateway::FakeStockRuntime::PlaceMode mode = lumin::trade_gateway::FakeStockRuntime::PlaceMode::kAck,
+    bool cancel_rejected = false)
+{
+    auto runtime = std::make_shared<lumin::trade_gateway::FakeStockRuntime>();
+    runtime->set_place_mode(mode);
+    runtime->set_cancel_rejected(cancel_rejected);
+    auto result = std::make_shared<lumin::trade_gateway::AccountAdapterManager>();
+    assert(result->register_stock_runtime(lumin::trade_gateway::Vendor::kMock, runtime).ok());
+    lumin::trade_gateway::AccountLoginRequest login;
+    login.account = {lumin::trade_gateway::AssetClass::kStock, 7};
+    login.vendor = lumin::trade_gateway::Vendor::kMock;
+    login.sdk_version = "fake-mock-v1";
+    login.stock.account = login.account;
+    login.stock.user_id = "bridge-test";
+    login.stock.password = "secret";
+    assert(result->login(login).ok());
+    return result;
+}
+
 void test_risk_reject_has_sequence()
 {
     auto risk = std::make_shared<lumin::trade_gateway::BasicRiskChecker>();
     risk->set_kill_switch(true);
-    Harness harness(std::make_shared<lumin::trade_gateway::MockAdapter>(), risk);
+    Harness harness(manager(), risk);
     const auto reports = harness.send(order(101));
     assert(reports.size() == 1);
     assert(reports.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kRiskRejected));
@@ -159,7 +187,7 @@ void test_risk_reject_has_sequence()
 
 void test_unknown_cancel_has_rejection_report()
 {
-    Harness harness(std::make_shared<lumin::trade_gateway::MockAdapter>());
+    Harness harness(manager());
     lumin::wire::ChildCancelMsg cancel_request{};
     cancel_request.parent_id = 88;
     cancel_request.client_order_id = 999;
@@ -173,14 +201,12 @@ void test_unknown_cancel_has_rejection_report()
 
 void test_child_reports_and_cancel_rejection_are_ordered()
 {
-    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-    Harness harness(adapter);
+    Harness harness(manager(lumin::trade_gateway::FakeStockRuntime::PlaceMode::kAck, true));
     const auto reports = harness.send(order(202));
     assert(reports.size() == 1);
     assert(reports.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kAck));
     assert(reports.front().report_seq == 1);
 
-    adapter->set_cancel_rejected(true);
     lumin::wire::ChildCancelMsg cancel_request{};
     cancel_request.parent_id = 88;
     cancel_request.client_order_id = 202;
@@ -192,9 +218,7 @@ void test_child_reports_and_cancel_rejection_are_ordered()
 
 void test_fill_report_does_not_backfill_ack_snapshot()
 {
-    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-    adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kFill);
-    Harness harness(adapter);
+    Harness harness(manager(lumin::trade_gateway::FakeStockRuntime::PlaceMode::kFill));
     const auto reports = harness.send(order(303));
     assert(reports.size() == 2);
     assert(reports[0].rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kAck));
@@ -210,7 +234,7 @@ void test_child_order_requires_reservation_when_enabled()
 {
     lumin::gw::ReservationLedger ledger;
     ledger.set_limits(88, 1, {100'000'000, 0});
-    Harness harness(std::make_shared<lumin::trade_gateway::MockAdapter>(),
+    Harness harness(manager(),
                     std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
     const auto rejected = harness.send(order(404));
     assert(rejected.size() == 1);
@@ -234,9 +258,8 @@ void test_reservation_rolls_back_after_adapter_reject()
 {
     lumin::gw::ReservationLedger ledger;
     ledger.set_limits(88, 1, {10'000'000, 0});
-    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-    adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kReject);
-    Harness harness(adapter, std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
+    Harness harness(manager(lumin::trade_gateway::FakeStockRuntime::PlaceMode::kReject),
+                    std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
     lumin::wire::ResvRequest request{};
     request.parent_id = 88;
     request.request_id = 1;
@@ -250,8 +273,9 @@ void test_reservation_rolls_back_after_adapter_reject()
     assert(rejected.size() == 1);
     assert(rejected.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kRejected));
 
-    adapter->set_place_mode(lumin::trade_gateway::MockAdapter::PlaceMode::kAck);
-    const auto accepted = harness.send(order(407));
+    // A new account session with an accepting SDK is required after a rejected
+    // Adapter instance; SDK configuration belongs to the login session.
+    const auto accepted = Harness(manager()).send(order(407));
     assert(accepted.size() == 1);
     assert(accepted.front().rpt_type == static_cast<uint8_t>(lumin::wire::RptType::kAck));
 }
@@ -260,8 +284,8 @@ void test_cancel_rejected_keeps_consumed_reservation()
 {
     lumin::gw::ReservationLedger ledger;
     ledger.set_limits(88, 1, {20'000'000, 0});
-    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-    Harness harness(adapter, std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
+    Harness harness(manager(lumin::trade_gateway::FakeStockRuntime::PlaceMode::kAck, true),
+                    std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
     lumin::wire::ResvRequest request{};
     request.parent_id = 88;
     request.request_id = 1;
@@ -272,7 +296,6 @@ void test_cancel_rejected_keeps_consumed_reservation()
     assert(ledger.apply(request, event) == 0 && event.err_code == 0);
 
     assert(harness.send(order(408)).size() == 1);
-    adapter->set_cancel_rejected(true);
     lumin::wire::ChildCancelMsg cancel_request{};
     cancel_request.parent_id = 88;
     cancel_request.client_order_id = 408;
@@ -290,8 +313,7 @@ void test_retry_after_bridge_restart_is_idempotent()
 {
     lumin::gw::ReservationLedger ledger;
     ledger.set_limits(88, 1, {10'000'000, 0});
-    auto adapter = std::make_shared<lumin::trade_gateway::MockAdapter>();
-    Harness harness(adapter, std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
+    Harness harness(manager(), std::make_shared<lumin::trade_gateway::BasicRiskChecker>(), &ledger);
     lumin::wire::ResvRequest request{};
     request.parent_id = 88;
     request.request_id = 1;

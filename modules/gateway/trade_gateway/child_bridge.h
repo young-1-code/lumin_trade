@@ -56,12 +56,16 @@ class ChildOrderBridge final {
         request.request_id = child.client_order_id;
         request.idempotency_key = idempotency_key;
         request.account_id = child.acct_id;
+        request.asset_class = child.biz == static_cast<uint8_t>(wire::Biz::kFuture)
+                                  ? lumin::trade_gateway::AssetClass::kFutures
+                                  : lumin::trade_gateway::AssetClass::kStock;
         request.symbol.assign(child.symbol, strnlen(child.symbol, sizeof(child.symbol)));
         request.side = child.side == static_cast<uint8_t>(wire::Side::kSell)
                            ? lumin::trade_gateway::Side::kSell
                            : lumin::trade_gateway::Side::kBuy;
         request.price_e4 = child.price;
         request.quantity = child.qty;
+        request.position_flag = child.position_flag;
 
         bool reservation_consumed = false;
         const uint8_t reservation_kind = child.side == static_cast<uint8_t>(wire::Side::kSell) ? 2 : 1;

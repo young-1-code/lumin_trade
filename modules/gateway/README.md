@@ -61,6 +61,12 @@ cmake --build /tmp/lumin_gateway_build -j2
 `lumin.md.signal`。它先支持 AkShare 生成的离线 CSV/JSONL 回放，后续再把
 真实 LDP/CTP 行情适配器接入同一个发布接口。
 
+交易柜台适配器位于 `trade_gateway/business/business`：LDP 和 CTP 已按
+`IStockAdapter/IStockRuntime` 与 `IFuturesAdapter/IFuturesRuntime` 实现登录、登出、报单、撤单、委托主推、成交主推和委托查询。
+默认构建不加载厂商 SDK；Linux x86_64 部署构建时可分别打开
+`-DLUMIN_GATEWAY_WITH_LDP=ON`、`-DLUMIN_GATEWAY_WITH_CTP=ON`，并通过
+`LUMIN_*_SDK_ROOT` 指向 `sdk_source`。账户凭证和前置地址仍通过账户登录命令传入，配置文件只保存 SDK 版本和可选运行目录。
+
 ## 构建与测试
 
 ```bash
@@ -109,7 +115,7 @@ SIGINT/SIGTERM 后两个进程都在下一次循环边界优雅退出。
 ## 当前 MVP 边界
 
 - `0x0101–0x0104`(子单/撤单/回执/预占)已经由 strategy_engine、trade_gateway
-  和 MockAdapter 闭环；生产中 `lumin.eng.evt` 由 trade_gateway 与 trade-manager
+  和 Fake Adapter 闭环；生产中 `lumin.eng.evt` 由 trade_gateway 与 trade-manager
   多订阅，manager 只记录，不再次转发；预占采用网关同步记账 MVP：资金/券源预占、子单消耗、撤单释放
   和 stop/day-end 释放均回传 `ResvEvent`。生产环境仍需将记账替换为账户/券源服务，
   `0x0105–0x0107` 按线级投影到 fanout，并通过 ReportStream 回传母单状态/进度。

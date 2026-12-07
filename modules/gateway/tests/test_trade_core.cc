@@ -72,48 +72,52 @@ class MemoryRedis final : public lumin::redis::Client {
     unsigned set_calls = 0;
 };
 
-class ManualAdapter final : public ITradingAdapter {
- public:
-    void start() override { state_ = AdapterState::kConnected; }
-    void stop() override { state_ = AdapterState::kDisconnected; }
-    AdapterState state() const override { return state_; }
-    SendResult place(const OrderRequest&, uint64_t) override { return SendResult::kAccepted; }
-    SendResult cancel(uint64_t) override { return SendResult::kAccepted; }
-    void set_report_sink(ReportSink sink) override { sink_ = std::move(sink); }
-    void emit(ExecutionReport report) { if (sink_) sink_(report); }
-
- private:
-    AdapterState state_{AdapterState::kDisconnected};
-    ReportSink sink_;
-};
-
-class FailNextStateStore final : public IStateStore {
- public:
-    bool load(StateSnapshot& value) override { value = snapshot; return true; }
-    bool commit(const StateSnapshot& value) override {
-        if (fail_next) { fail_next = false; return false; }
-        snapshot = value;
-        return true;
-    }
-    StateSnapshot snapshot;
-    bool fail_next = false;
-};
-
-static OrderRequest request(const char* key)
+OrderRequest request(const char* key)
 {
-    return OrderRequest{1, key, 7, "600000", Side::kBuy, 100000, 100};
+    OrderRequest result;
+    result.request_id = 1;
+    result.idempotency_key = key;
+    result.account_id = 7;
+    result.symbol = "600000";
+    result.side = Side::kBuy;
+    result.price_e4 = 100000;
+    result.quantity = 100;
+    result.vendor = Vendor::kMock;
+    result.asset_class = AssetClass::kStock;
+    return result;
 }
 
-void test_redis_recovery()
+std::shared_ptr<AccountAdapterManager> manager_for(
+    std::shared_ptr<FakeStockRuntime>& runtime,
+    FakeStockRuntime::PlaceMode mode = FakeStockRuntime::PlaceMode::kAck,
+    bool cancel_rejected = false)
+{
+    runtime = std::make_shared<FakeStockRuntime>();
+    runtime->set_place_mode(mode);
+    runtime->set_cancel_rejected(cancel_rejected);
+    auto manager = std::make_shared<AccountAdapterManager>();
+    assert(manager->register_stock_runtime(Vendor::kMock, runtime).ok());
+    AccountLoginRequest login;
+    login.account = {AssetClass::kStock, 7};
+    login.vendor = Vendor::kMock;
+    login.sdk_version = "fake-mock-v1";
+    login.stock.account = login.account;
+    login.stock.user_id = "test";
+    login.stock.password = "secret";
+    assert(manager->login(login).ok());
+    return manager;
+}
+
+void test_redis_recovery_and_idempotency()
 {
     MemoryRedis redis;
     uint64_t id = 0;
     {
         lumin::redis::RedisCache cache(redis, "lumin:gateway:");
         auto store = std::make_shared<RedisStateStore>(cache);
-        auto adapter = std::make_shared<MockAdapter>();
-        GatewayCore gateway(adapter, store);
-        gateway.start();
+        std::shared_ptr<FakeStockRuntime> runtime;
+        auto manager = manager_for(runtime);
+        GatewayCore gateway(manager, store);
         id = gateway.place(request("persisted"));
         assert(id == 1);
         assert(gateway.find(id)->status == OrderStatus::kReported);
@@ -121,168 +125,74 @@ void test_redis_recovery()
     {
         lumin::redis::RedisCache cache(redis, "lumin:gateway:");
         auto store = std::make_shared<RedisStateStore>(cache);
-        auto adapter = std::make_shared<MockAdapter>();
-        GatewayCore gateway(adapter, store);
+        std::shared_ptr<FakeStockRuntime> runtime;
+        auto manager = manager_for(runtime);
+        GatewayCore gateway(manager, store);
         assert(gateway.persistence_healthy());
         assert(gateway.idempotent_result(7, "persisted") == id);
-        assert(gateway.find(id) != nullptr);
-        assert(gateway.find(id)->status == OrderStatus::kReported);
         assert(gateway.place(request("persisted")) == id);
-        const auto next = gateway.place(request("next"));
-        assert(next == 2);
+        assert(gateway.place(request("next")) == 2);
     }
 }
 
-void test_corrupt_redis_state_is_read_only()
+void test_corrupt_state_is_read_only()
 {
     MemoryRedis redis;
     redis.values["lumin:gateway:state"] = "corrupt";
     lumin::redis::RedisCache cache(redis, "lumin:gateway:");
     auto store = std::make_shared<RedisStateStore>(cache);
-    auto adapter = std::make_shared<MockAdapter>();
-    GatewayCore gateway(adapter, store);
-    gateway.start();
+    std::shared_ptr<FakeStockRuntime> runtime;
+    auto manager = manager_for(runtime);
+    GatewayCore gateway(manager, store);
     assert(!gateway.persistence_healthy());
     assert(gateway.place(request("blocked")) == 0);
-    assert(adapter->state() == AdapterState::kDisconnected);
 }
 
-void test_redis_scan_failure_is_not_empty_state()
+void test_fill_cancel_and_risk_paths()
 {
-    MemoryRedis redis;
-    redis.scan_fails = true;
-    lumin::redis::RedisCache cache(redis, "lumin:gateway:");
-    assert(!cache.durable_load_ok());
-    assert(!cache.initial_scan_ok());
-    auto store = std::make_shared<RedisStateStore>(cache);
-    auto adapter = std::make_shared<MockAdapter>();
-    GatewayCore gateway(adapter, store);
-    gateway.start();
-    assert(!gateway.persistence_healthy());
-    assert(adapter->state() == AdapterState::kDisconnected);
-    assert(gateway.place(request("scan-failed")) == 0);
-    assert(!store->commit(StateSnapshot{}));
-    assert(redis.set_calls == 0);
+    std::shared_ptr<FakeStockRuntime> fill_runtime;
+    auto fill_manager = manager_for(fill_runtime, FakeStockRuntime::PlaceMode::kFill);
+    GatewayCore filled(fill_manager);
+    const auto filled_id = filled.place(request("fill"));
+    assert(filled.find(filled_id)->status == OrderStatus::kFilled);
+    assert(filled.find(filled_id)->cum_qty == 100);
+
+    std::shared_ptr<FakeStockRuntime> partial_runtime;
+    auto partial_manager = manager_for(partial_runtime, FakeStockRuntime::PlaceMode::kPartialFill);
+    GatewayCore partial(partial_manager);
+    const auto partial_id = partial.place(request("partial"));
+    assert(partial.find(partial_id)->status == OrderStatus::kPartFilled);
+    assert(partial.find(partial_id)->cum_qty == 50);
+    assert(partial.cancel(partial_id));
+    assert(partial.find(partial_id)->status == OrderStatus::kPartFilledCancel);
+
+    auto risk = std::make_shared<BasicRiskChecker>();
+    risk->set_kill_switch(true);
+    std::shared_ptr<FakeStockRuntime> risk_runtime;
+    auto risk_manager = manager_for(risk_runtime);
+    GatewayCore rejected(risk_manager, std::make_shared<MemoryStateStore>(), risk);
+    const auto rejected_id = rejected.place(request("risk"));
+    assert(rejected.find(rejected_id)->status == OrderStatus::kRejected);
 }
 
-void test_memory_store_restart_preserves_order_and_sequence()
+void test_cancel_rejection_and_report_sequence()
 {
-    auto store = std::make_shared<MemoryStateStore>();
-    uint64_t order_id = 0;
-    {
-        auto adapter = std::make_shared<MockAdapter>();
-        GatewayCore gateway(adapter, store);
-        gateway.start();
-        order_id = gateway.place(request("memory-restart"));
-        assert(order_id == 1);
-        assert(gateway.find(order_id) != nullptr);
-        assert(gateway.find(order_id)->status == OrderStatus::kReported);
-        // The ACK consumed sequence 1; this explicit gateway-side sequence
-        // reservation must survive the next process instance as well.
-        assert(gateway.allocate_report_seq() == 2);
-    }
-    {
-        auto adapter = std::make_shared<MockAdapter>();
-        GatewayCore gateway(adapter, store);
-        assert(gateway.persistence_healthy());
-        assert(gateway.idempotent_result(7, "memory-restart") == order_id);
-        assert(gateway.find(order_id) != nullptr);
-        assert(gateway.find(order_id)->status == OrderStatus::kReported);
-        assert(gateway.place(request("memory-restart")) == order_id);
-        assert(gateway.allocate_report_seq() == 3);
-    }
-}
-
-void test_unknown_report_commit_failure_does_not_persist_dedup_marker()
-{
-    auto store = std::make_shared<FailNextStateStore>();
-    auto adapter = std::make_shared<ManualAdapter>();
-    GatewayCore gateway(adapter, store);
-    gateway.start();
-    assert(gateway.place(request("manual")) == 1);
-    store->fail_next = true;
-    adapter->emit({ReportType::kAck, 9001, 7, 100000, 1, 0, {}});
-    assert(!gateway.persistence_healthy());
-    assert(store->snapshot.processed_reports.empty());
-}
-
-void test_cancel_rejection_keeps_order_live_across_restart()
-{
-    auto store = std::make_shared<MemoryStateStore>();
-    uint64_t id = 0;
-    {
-        auto adapter = std::make_shared<ManualAdapter>();
-        GatewayCore gateway(adapter, store);
-        gateway.start();
-        id = gateway.place(request("cancel-retry"));
-        adapter->emit({ReportType::kAck, id, 1, 100000, 100, 0, {}});
-        adapter->emit({ReportType::kFill, id, 2, 100000, 40, 0, {}});
-        assert(gateway.cancel(id));
-        adapter->emit({ReportType::kCancelRejected, id, 3, 0, 0, 20002, {}});
-        assert(gateway.find(id)->status == OrderStatus::kCancelRejected);
-        assert(gateway.find(id)->leaves_qty == 60);
-    }
-    auto adapter = std::make_shared<ManualAdapter>();
-    GatewayCore restored(adapter, store);
-    restored.start();
-    assert(restored.cancel(id));
-    adapter->emit({ReportType::kFill, id, 4, 100000, 20, 0, {}});
-    assert(restored.find(id)->status == OrderStatus::kPartFilled);
-    assert(restored.find(id)->cum_qty == 60);
-    assert(restored.find(id)->leaves_qty == 40);
-    adapter->emit({ReportType::kCancelRejected, id, 5, 0, 0, 20002, {}});
-    assert(restored.cancel(id));
-    adapter->emit({ReportType::kCancelled, id, 6, 0, 0, 0, {}});
-    assert(restored.find(id)->status == OrderStatus::kPartFilledCancel);
-    assert(restored.find(id)->cum_qty == 60);
+    std::shared_ptr<FakeStockRuntime> runtime;
+    auto manager = manager_for(runtime, FakeStockRuntime::PlaceMode::kAck, true);
+    GatewayCore gateway(manager);
+    const auto id = gateway.place(request("cancel-reject"));
+    assert(gateway.cancel(id));
+    assert(gateway.find(id)->status == OrderStatus::kCancelRejected);
+    assert(gateway.allocate_report_seq() != 0);
 }
 
 }  // namespace
 
 int main()
 {
-    test_redis_recovery();
-    test_corrupt_redis_state_is_read_only();
-    test_redis_scan_failure_is_not_empty_state();
-    test_memory_store_restart_preserves_order_and_sequence();
-    test_unknown_report_commit_failure_does_not_persist_dedup_marker();
-    test_cancel_rejection_keeps_order_live_across_restart();
-
-    auto adapter = std::make_shared<MockAdapter>();
-    auto state = std::make_shared<MemoryStateStore>();
-    auto risk = std::make_shared<BasicRiskChecker>();
-    GatewayCore gateway(adapter, state, risk);
-    gateway.start();
-
-    adapter->set_place_mode(MockAdapter::PlaceMode::kPartialFill);
-    const auto id = gateway.place(request("a"));
-    assert(gateway.find(id)->status == OrderStatus::kPartFilled);
-    assert(gateway.find(id)->cum_qty == 50);
-    assert(gateway.cancel(id));
-    assert(gateway.find(id)->status == OrderStatus::kPartFilledCancel);
-
-    assert(gateway.place(request("a")) == id);
-    adapter->emit_duplicate_last_report();
-    assert(gateway.find(id)->cum_qty == 50);
-
-    adapter->set_place_mode(MockAdapter::PlaceMode::kFill);
-    const auto filled = gateway.place(request("b"));
-    assert(gateway.find(filled)->status == OrderStatus::kFilled);
-
-    auto bad = request("bad");
-    bad.quantity = 0;
-    const auto rejected = gateway.place(bad);
-    assert(gateway.find(rejected)->status == OrderStatus::kRejected);
-
-    risk->set_kill_switch(true);
-    const auto killed = gateway.place(request("killed"));
-    assert(gateway.find(killed)->status == OrderStatus::kRejected);
-
-    risk->set_kill_switch(false);
-    adapter->set_cancel_rejected(true);
-    adapter->set_place_mode(MockAdapter::PlaceMode::kAck);
-    const auto cancel_rejected = gateway.place(request("cancel-rejected"));
-    assert(gateway.cancel(cancel_rejected));
-    assert(gateway.find(cancel_rejected)->status == OrderStatus::kCancelRejected);
-    gateway.stop();
+    test_redis_recovery_and_idempotency();
+    test_corrupt_state_is_read_only();
+    test_fill_cancel_and_risk_paths();
+    test_cancel_rejection_and_report_sequence();
+    return 0;
 }

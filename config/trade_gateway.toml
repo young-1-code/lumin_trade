@@ -9,6 +9,17 @@ t0_enabled = false
 memory_state = false
 env_file = "config/env.toml"
 
+# Real SDK runtime settings. The paths are optional for the SDKs bundled with
+# the Linux deployment image; account credentials and front addresses arrive
+# through TradeAccountLoginCommand at runtime.
+[sdk.ldp]
+version = "ldp"
+runtime_path = ""
+
+[sdk.ctp]
+version = "ctp"
+runtime_path = ""
+
 [timing]
 heartbeat_ms = 1000
 silence_ms = 3000

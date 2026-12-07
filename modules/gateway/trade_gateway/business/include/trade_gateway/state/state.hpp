@@ -26,7 +26,7 @@ enum class StateEvent : uint8_t {
 };
 
 struct StateSnapshot {
-    static constexpr uint32_t kVersion = 1;
+    static constexpr uint32_t kVersion = 3;
 
     uint32_t version{kVersion};
     uint64_t revision{0};

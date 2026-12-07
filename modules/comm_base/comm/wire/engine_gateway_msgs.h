@@ -221,6 +221,21 @@ struct ResyncMark {         // 24B  (0x0206/0x0207) RESYNC 起止标记(§2.5)
 };
 LUMIN_POD_CHECK(ResyncMark, 24);
 
+struct GatewayAccountSessionReport {  // 168B (0x0208)
+    uint64_t command_id;
+    uint64_t request_id;
+    uint64_t fund_account_id;
+    uint16_t vendor;
+    uint8_t asset_class;
+    uint8_t state;
+    uint32_t result_code;
+    uint32_t vendor_error_code;
+    uint32_t reserved;
+    char message[128];
+    int64_t ts_ns;
+};
+LUMIN_POD_CHECK(GatewayAccountSessionReport, 176);
+
 // 实体控制转发(§3.2 正文):一次性复杂参数不变形长 —— 数值参数走定长参数槽,
 // 超长参数走配置中心版本引用;amend 的 total_qty 携带修改后剩余目标量。
 struct ParamSlot {  // 12B  算法/策略参数槽

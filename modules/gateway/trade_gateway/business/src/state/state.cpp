@@ -106,16 +106,27 @@ void encode_request(Writer& writer, const OrderRequest& request)
     writer.u8(static_cast<uint8_t>(request.side));
     writer.i64(request.price_e4);
     writer.i64(request.quantity);
+    writer.u8(static_cast<uint8_t>(request.asset_class));
+    writer.u32(static_cast<uint32_t>(request.vendor));
+    writer.u8(request.position_flag);
 }
 
 bool decode_request(Reader& reader, OrderRequest& request)
 {
     uint8_t side = 0;
+    uint8_t asset_class = 0;
+    uint8_t position_flag = 0;
+    uint32_t vendor = 0;
     if (!reader.u64(request.request_id) || !reader.string(request.idempotency_key) || !reader.u64(request.account_id) ||
         !reader.string(request.symbol) || !reader.u8(side) || side > static_cast<uint8_t>(Side::kSell) ||
-        !reader.i64(request.price_e4) || !reader.i64(request.quantity))
+        !reader.i64(request.price_e4) || !reader.i64(request.quantity) || !reader.u8(asset_class) ||
+        !reader.u32(vendor) || !reader.u8(position_flag) || asset_class < static_cast<uint8_t>(AssetClass::kStock) ||
+        asset_class > static_cast<uint8_t>(AssetClass::kFutures) || vendor > 0xffffU)
         return false;
     request.side = static_cast<Side>(side);
+    request.asset_class = static_cast<AssetClass>(asset_class);
+    request.vendor = static_cast<Vendor>(vendor);
+    request.position_flag = position_flag;
     return true;
 }
 

@@ -62,6 +62,34 @@ struct TradeEntityCommand {  // 224B, trade-manager -> strategy_engine
     uint64_t idempotency_hash;
     EntityCtrl control;
 };
+
+struct TradeAccountLoginCommand {  // 300B, trade-manager -> trade_gateway
+    uint64_t command_id;
+    uint64_t request_id;
+    uint64_t idempotency_hash;
+    uint64_t fund_account_id;
+    uint16_t vendor;
+    uint8_t asset_class;
+    uint8_t reserved8;
+    char user_id[32];
+    char password[64];
+    char branch_id[32];
+    char broker_id[32];
+    char server[64];
+    char auth_code[32];
+    int64_t ts_ns;
+};
+LUMIN_POD_CHECK(TradeAccountLoginCommand, 300);
+
+struct TradeAccountLogoutCommand {  // 32B, trade-manager -> trade_gateway
+    uint64_t command_id;
+    uint64_t request_id;
+    uint64_t fund_account_id;
+    uint16_t vendor;
+    uint8_t asset_class;
+    uint8_t reserved8[5];
+};
+LUMIN_POD_CHECK(TradeAccountLogoutCommand, 32);
 LUMIN_POD_CHECK(TradeEntityCommand, 224);
 
 #pragma pack(pop)

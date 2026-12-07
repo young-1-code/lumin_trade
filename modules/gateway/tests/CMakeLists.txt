@@ -45,6 +45,11 @@ target_link_libraries(test_trade_core PRIVATE lumin_trade_core)
 target_compile_options(test_trade_core PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME test_trade_core COMMAND test_trade_core)
 
+add_executable(test_account_manager test_account_manager.cc)
+target_link_libraries(test_account_manager PRIVATE lumin_trade_core)
+target_compile_options(test_account_manager PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME test_account_manager COMMAND test_account_manager)
+
 # 算法拆单子单桥接:引擎 ChildOrder/ChildCancel → GatewayCore → reports/fanout。
 add_executable(test_child_order_bridge test_child_order_bridge.cc)
 target_link_libraries(test_child_order_bridge PRIVATE lumin::gw lumin::comm lumin_trade_core)
@@ -76,6 +81,7 @@ if(APPLE)
         test_query_gw_app
         test_e2e_dual_gateway
         test_trade_core
+        test_account_manager
         test_child_order_bridge
         test_reservation_ledger
         test_redis_config

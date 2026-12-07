@@ -32,12 +32,15 @@ enum class MsgType : uint16_t {
     kEntityCtrl = 0x0204,        // lumin.gw.reports,母单/T0 实体控制
     kResyncBegin = 0x0206,       // lumin.gw.reports,RESYNC 起始标记
     kResyncEnd = 0x0207,         // lumin.gw.reports,RESYNC 结束标记
+    kGatewayAccountSessionReport = 0x0208, // lumin.gw.reports,账户会话回报
     kMdL1Snapshot = 0x0301,      // lumin.md.snapshot,L1 快照
     kMdSignal = 0x0302,          // lumin.md.signal,AI 信号
     kMdStatus = 0x0303,          // lumin.md.snapshot,行情通道状态
     kTradeOrderCommand = 0x0401, // lumin.tm.gateway.cmd,普通委托
     kTradeCancelCommand = 0x0402, // lumin.tm.gateway.cmd,撤单
     kTradeEntityCommand = 0x0403, // lumin.tm.strategy.cmd,母单/T0 控制
+    kTradeAccountLoginCommand = 0x0404, // lumin.tm.gateway.cmd,账户登录
+    kTradeAccountLogoutCommand = 0x0405, // lumin.tm.gateway.cmd,账户登出
 };
 
 // ---------------------------------------------------------------------------

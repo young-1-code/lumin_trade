@@ -58,6 +58,10 @@ class TradeGwApp {
     using ChildOrderHandler = std::function<int(const wire::ChildOrderMsg&)>;
     using ChildCancelHandler = std::function<int(const wire::ChildCancelMsg&)>;
     using ReservationHandler = std::function<int(const wire::ResvRequest&, wire::ResvEvent&)>;
+    using AccountLoginHandler =
+        std::function<int(const wire::TradeAccountLoginCommand&, wire::GatewayAccountSessionReport&)>;
+    using AccountLogoutHandler =
+        std::function<int(const wire::TradeAccountLogoutCommand&, wire::GatewayAccountSessionReport&)>;
 
     // Thread 模式必须先 attach_engine/attach_md;Shared 模式按 topic 订阅,
     // 引擎/行情未启动时阻塞重试(锚 §2.5「重试直至出现」),返回 0。
@@ -94,7 +98,14 @@ class TradeGwApp {
             if (result != 0) {
                 return result;
             }
-            return md_.attach(md_shm_, PopMode::kPopLock, cfg.timing);
+            result = md_.attach(md_shm_, PopMode::kPopLock, cfg.timing);
+            if (result != 0) return result;
+            if (trade_manager_shm_ != nullptr) {
+                result = trade_manager_.attach(trade_manager_shm_, PopMode::kCopy, cfg.timing);
+                if (result != 0) return result;
+                trade_manager_ready_ = true;
+            }
+            return 0;
         }
         result = engine_.subscribe_retry(engine_topic, PopMode::kCopy, cfg.timing);
         if (result != 0) {
@@ -116,6 +127,7 @@ class TradeGwApp {
     // Thread 模式注入口(init 前调用):测试用生产者 shm 指针直接接线。
     void attach_engine(void* shm) { engine_shm_ = shm; }
     void attach_md(void* shm) { md_shm_ = shm; }
+    void attach_trade_manager(void* shm) { trade_manager_shm_ = shm; }
 
     void* reports_shm() const { return reports_.shm(); }
     void* fanout_shm() const { return fanout_.shm(); }
@@ -173,6 +185,17 @@ class TradeGwApp {
     void set_child_order_handler(ChildOrderHandler handler) { child_order_handler_ = std::move(handler); }
     void set_child_cancel_handler(ChildCancelHandler handler) { child_cancel_handler_ = std::move(handler); }
     void set_reservation_handler(ReservationHandler handler) { reservation_handler_ = std::move(handler); }
+    void set_account_login_handler(AccountLoginHandler handler) { account_login_handler_ = std::move(handler); }
+    void set_account_logout_handler(AccountLogoutHandler handler) { account_logout_handler_ = std::move(handler); }
+
+    int publish_account_session_report(const wire::GatewayAccountSessionReport& report)
+    {
+        int result = reports_.push(static_cast<uint16_t>(comm::MsgType::kGatewayAccountSessionReport),
+                                   comm::kSrcGateway, &report, sizeof(report));
+        if (result != 0) return result;
+        return fanout_.push(static_cast<uint16_t>(comm::MsgType::kGatewayAccountSessionReport),
+                            comm::kSrcGateway, &report, sizeof(report));
+    }
 
     int publish_reservation_event(const wire::ResvEvent& event)
     {
@@ -298,6 +321,42 @@ class TradeGwApp {
             if (result == channel_status::kWouldBlock) return 0;
             if (result != 0) return result;
             switch (static_cast<comm::MsgType>(frame.hdr.msg_type)) {
+                case comm::MsgType::kTradeAccountLoginCommand: {
+                    if (frame.body_len != sizeof(wire::TradeAccountLoginCommand)) return comm::kErrFrameCheck;
+                    if (!account_login_handler_) break;
+                    wire::TradeAccountLoginCommand command{};
+                    std::memcpy(&command, frame.body, sizeof(command));
+                    wire::GatewayAccountSessionReport report{};
+                    report.command_id = command.command_id;
+                    report.request_id = command.request_id;
+                    report.fund_account_id = command.fund_account_id;
+                    report.vendor = command.vendor;
+                    report.asset_class = command.asset_class;
+                    report.ts_ns = static_cast<int64_t>(lumin::codec::epoch_ns_now());
+                    const int handled = account_login_handler_(command, report);
+                    if (handled != 0) return handled;
+                    const int published = publish_account_session_report(report);
+                    if (published != 0) return published;
+                    break;
+                }
+                case comm::MsgType::kTradeAccountLogoutCommand: {
+                    if (frame.body_len != sizeof(wire::TradeAccountLogoutCommand)) return comm::kErrFrameCheck;
+                    if (!account_logout_handler_) break;
+                    wire::TradeAccountLogoutCommand command{};
+                    std::memcpy(&command, frame.body, sizeof(command));
+                    wire::GatewayAccountSessionReport report{};
+                    report.command_id = command.command_id;
+                    report.request_id = command.request_id;
+                    report.fund_account_id = command.fund_account_id;
+                    report.vendor = command.vendor;
+                    report.asset_class = command.asset_class;
+                    report.ts_ns = static_cast<int64_t>(lumin::codec::epoch_ns_now());
+                    const int handled = account_logout_handler_(command, report);
+                    if (handled != 0) return handled;
+                    const int published = publish_account_session_report(report);
+                    if (published != 0) return published;
+                    break;
+                }
                 case comm::MsgType::kTradeOrderCommand: {
                     if (frame.body_len != sizeof(wire::TradeOrderCommand) || child_order_handler_ == nullptr)
                         return frame.body_len == sizeof(wire::TradeOrderCommand) ? 0 : comm::kErrFrameCheck;
@@ -657,6 +716,7 @@ class TradeGwApp {
     bool trade_manager_ready_ = false;
     void* engine_shm_ = nullptr;
     void* md_shm_ = nullptr;
+    void* trade_manager_shm_ = nullptr;
     uint64_t engine_boot_changes_ = 0;
     uint64_t engine_msg_count_ = 0;
     uint64_t md_frame_count_ = 0;
@@ -677,6 +737,8 @@ class TradeGwApp {
     ChildOrderHandler child_order_handler_;
     ChildCancelHandler child_cancel_handler_;
     ReservationHandler reservation_handler_;
+    AccountLoginHandler account_login_handler_;
+    AccountLogoutHandler account_logout_handler_;
     struct ExternalReport {
         wire::ExecutionReport report{};
         bool reports_sent = false;

@@ -23,6 +23,10 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log lumin_flux_lo
 add_compile_options(-Wall -Wextra -Wpedantic)
 
 option(LUMIN_GATEWAY_BUILD_TESTS "构建 lumin_gateway 自带测试" ON)
+option(LUMIN_GATEWAY_WITH_LDP "Build the real LDP stock adapter" OFF)
+option(LUMIN_GATEWAY_WITH_CTP "Build the real CTP futures adapter" OFF)
+set(LUMIN_LDP_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/sdk_source/stock/LDP_Secu3.0-APIV202401-00-007" CACHE PATH "LDP SDK root")
+set(LUMIN_CTP_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/sdk_source/futures/CTP_V3.7.0_Prod" CACHE PATH "CTP SDK root")
 
 # Prefer the existing hiredis-backed client when the host provides it. The
 # gateway still builds in environments without hiredis; those builds keep the
@@ -88,6 +92,71 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus lumin_tom
 # 通道平面由上层 App 接线；业务桥接已经由 trade_gateway/child_bridge.h 接入，
 # 这里仍保持业务库可独立编译和测试。
 add_subdirectory(trade_gateway/business)
+
+if(LUMIN_GATEWAY_WITH_LDP)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "LDP SDK integration requires a Linux build host")
+    endif()
+    if(NOT EXISTS "${LUMIN_LDP_SDK_ROOT}/include/HSSecuTradeApi.h")
+        message(FATAL_ERROR "LDP SDK headers not found under ${LUMIN_LDP_SDK_ROOT}")
+    endif()
+    set(LUMIN_LDP_LIB_ROOT "${LUMIN_LDP_SDK_ROOT}/other/03API/c++/lib/linux.x64")
+    foreach(LUMIN_LDP_LIB HSSecuTradeApi ldptcpsdk t2sdk)
+        if(NOT EXISTS "${LUMIN_LDP_LIB_ROOT}/lib${LUMIN_LDP_LIB}.so")
+            message(FATAL_ERROR "LDP SDK library lib${LUMIN_LDP_LIB}.so not found under ${LUMIN_LDP_LIB_ROOT}")
+        endif()
+        add_library(lumin_ldp_${LUMIN_LDP_LIB} SHARED IMPORTED GLOBAL)
+        set_target_properties(lumin_ldp_${LUMIN_LDP_LIB} PROPERTIES
+            IMPORTED_LOCATION "${LUMIN_LDP_LIB_ROOT}/lib${LUMIN_LDP_LIB}.so")
+    endforeach()
+    find_package(Threads REQUIRED)
+    add_library(lumin_gateway_ldp STATIC
+        trade_gateway/business/src/business/stock/ldp/ldp.cpp)
+    target_include_directories(lumin_gateway_ldp PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business/include
+        ${LUMIN_LDP_SDK_ROOT}/include)
+    target_link_libraries(lumin_gateway_ldp PUBLIC
+        lumin_trade_core
+        lumin_ldp_HSSecuTradeApi
+        lumin_ldp_ldptcpsdk
+        lumin_ldp_t2sdk
+        Threads::Threads
+        ${CMAKE_DL_LIBS})
+    target_compile_definitions(lumin_gateway_ldp PRIVATE LUMIN_GATEWAY_WITH_LDP=1)
+    target_compile_options(lumin_gateway_ldp PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_ldp)
+    set_property(TARGET lumin-trade-gw APPEND PROPERTY BUILD_RPATH "${LUMIN_LDP_LIB_ROOT}")
+    set_property(TARGET lumin-trade-gw APPEND PROPERTY INSTALL_RPATH "${LUMIN_LDP_LIB_ROOT}")
+    target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_WITH_LDP=1)
+endif()
+
+if(LUMIN_GATEWAY_WITH_CTP)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        message(FATAL_ERROR "CTP SDK integration requires a Linux build host")
+    endif()
+    if(NOT EXISTS "${LUMIN_CTP_SDK_ROOT}/include/ThostFtdcTraderApi.h")
+        message(FATAL_ERROR "CTP SDK headers not found under ${LUMIN_CTP_SDK_ROOT}")
+    endif()
+    if(NOT EXISTS "${LUMIN_CTP_SDK_ROOT}/lib/libthosttraderapi_se.so")
+        message(FATAL_ERROR "CTP SDK library libthosttraderapi_se.so not found under ${LUMIN_CTP_SDK_ROOT}/lib")
+    endif()
+    add_library(lumin_ctp_sdk SHARED IMPORTED GLOBAL)
+    set_target_properties(lumin_ctp_sdk PROPERTIES
+        IMPORTED_LOCATION "${LUMIN_CTP_SDK_ROOT}/lib/libthosttraderapi_se.so")
+    find_package(Threads REQUIRED)
+    add_library(lumin_gateway_ctp STATIC
+        trade_gateway/business/src/business/futures/ctp/ctp.cpp)
+    target_include_directories(lumin_gateway_ctp PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business/include
+        ${LUMIN_CTP_SDK_ROOT}/include)
+    target_link_libraries(lumin_gateway_ctp PUBLIC lumin_trade_core lumin_ctp_sdk Threads::Threads ${CMAKE_DL_LIBS})
+    target_compile_definitions(lumin_gateway_ctp PRIVATE LUMIN_GATEWAY_WITH_CTP=1)
+    target_compile_options(lumin_gateway_ctp PRIVATE -Wall -Wextra -Wpedantic)
+    target_link_libraries(lumin-trade-gw PRIVATE lumin_gateway_ctp)
+    set_property(TARGET lumin-trade-gw APPEND PROPERTY BUILD_RPATH "${LUMIN_CTP_SDK_ROOT}/lib")
+    set_property(TARGET lumin-trade-gw APPEND PROPERTY INSTALL_RPATH "${LUMIN_CTP_SDK_ROOT}/lib")
+    target_compile_definitions(lumin-trade-gw PRIVATE LUMIN_GATEWAY_WITH_CTP=1)
+endif()
 
 # Optional query-side gRPC read endpoint. The source contract lives with the
 # shared comm schema; when the local toolchain has grpc++/protoc installed,
