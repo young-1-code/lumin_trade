@@ -67,7 +67,7 @@ modules/gateway/
 ├── sdk_source/
 │   ├── CTP-v3.7.0-Prod/                # 原始 SDK，只读供应物
 │   └── <vendor>-<version>/
-└── trade_gateway/business/
+└── trade_gateway/
     ├── core/                           # 不依赖任何 SDK
     └── adapter/                        # 兼容层和路由入口
 ```

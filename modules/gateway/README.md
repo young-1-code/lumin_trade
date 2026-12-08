@@ -4,7 +4,7 @@
 拆成两个进程,共用一套 byte_channel 帧平面与 comm 契约。`trade_gateway`
 承担引擎事件处理、回报与线级投影;`query_gateway` 只读消费投影并重建
 查询副本。原单进程 `trade_gateway` 的业务内核保留在
-`trade_gateway/business/`(第一阶段领域模型/状态机/Redis 状态镜像/风控)，并由
+`trade_gateway/`(第一阶段领域模型/状态机/Redis 状态镜像/风控)，并由
 `trade_gw_app.h` 通过 byte_channel 接入子单、撤单、预占和母单事件。`trade_gateway`
 不提供业务 gRPC；写命令统一由 trade-manager 路由，查询侧 gRPC 只在
 `query_gateway` 提供。
@@ -26,7 +26,11 @@ modules/gateway/
 ├── trade_gateway/
 │   ├── trade_gw_app.h      # 三通道接线 + fanout 投影 + RESYNC 触发
 │   ├── main.cpp            # lumin-trade-gw
-│   └── business/           # 第一阶段业务内核(自 master 迁入)
+│   ├── core/               # 订单状态、账户路由和回报归一化
+│   ├── risk/               # 基础风控
+│   ├── state/              # Redis 状态快照
+│   ├── adapter/            # 股票/期货统一适配接口
+│   └── business/           # LDP/CTP 厂商实现
 ├── query_gateway/
 │   ├── replica_store.h     # 母单/进度/T0/成交只读副本
 │   ├── query_gw_app.h      # fanout 消费 + boot 变化重订阅
@@ -61,7 +65,7 @@ cmake --build /tmp/lumin_gateway_build -j2
 `lumin.md.signal`。它先支持 AkShare 生成的离线 CSV/JSONL 回放，后续再把
 真实 LDP/CTP 行情适配器接入同一个发布接口。
 
-交易柜台适配器位于 `trade_gateway/business/business`：LDP 和 CTP 已按
+交易柜台适配器位于 `trade_gateway/business`：LDP 和 CTP 已按
 `IStockAdapter/IStockRuntime` 与 `IFuturesAdapter/IFuturesRuntime` 实现登录、登出、报单、撤单、委托主推、成交主推和委托查询。
 默认构建不加载厂商 SDK；Linux x86_64 部署构建时可分别打开
 `-DLUMIN_GATEWAY_WITH_LDP=ON`、`-DLUMIN_GATEWAY_WITH_CTP=ON`，并通过

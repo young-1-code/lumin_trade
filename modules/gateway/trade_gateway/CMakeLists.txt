@@ -4,16 +4,16 @@
 # 不再自带 project()/enable_testing()——构建与测试统一由 modules/gateway 顶层编排，
 # 避免嵌套工程重置 C++ 标准并把测试目标混进子目录。
 add_library(lumin_trade_core STATIC
-  trade_gateway/adapter/stock/stock.cpp
-  trade_gateway/adapter/futures/futures.cpp
-  trade_gateway/risk/risk.cpp
-  trade_gateway/state/state.cpp
-  trade_gateway/core/core.cpp
-  trade_gateway/core/account_manager.cpp
+  adapter/stock/stock.cpp
+  adapter/futures/futures.cpp
+  risk/risk.cpp
+  state/state.cpp
+  core/core.cpp
+  core/account_manager.cpp
 )
 # Headers and implementations live together by module. The package root is
-# still named trade_gateway so existing #include "trade_gateway/..." paths stay
+# the parent directory, so existing #include "trade_gateway/..." paths stay
 # stable for the gateway executable and tests.
-target_include_directories(lumin_trade_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(lumin_trade_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(lumin_trade_core PUBLIC lumin::redis_cache)
 target_compile_options(lumin_trade_core PRIVATE -Wall -Wextra -Wpedantic)

@@ -20,12 +20,12 @@
 
 ## 2. 当前代码与改造范围
 
-当前 `modules/gateway/trade_gateway/business/adapter` 只有 `ITradingAdapter` 和 `MockAdapter`，接口主要覆盖 `start/stop/place/cancel`，不支持动态登录、多账户、查询委托，也没有真实 SDK Runtime。
+当前 `modules/gateway/trade_gateway/adapter` 只有 `ITradingAdapter` 和 `MockAdapter`，接口主要覆盖 `start/stop/place/cancel`，不支持动态登录、多账户、查询委托，也没有真实 SDK Runtime。
 
 本次改造涉及：
 
 ```text
-modules/gateway/trade_gateway/business/
+modules/gateway/trade_gateway/
 modules/gateway/trade_gateway/trade_gw_app.h
 modules/gateway/common/
 modules/comm_base/comm/                 # 增加登录/登出命令与回报契约
@@ -41,7 +41,7 @@ config/trade_gateway.toml               # 仅保留非敏感的 SDK 运行参数
 按模块组织代码，不建立独立的顶层 `runtime/` 目录。Runtime 抽象属于对应资产类别的 adapter 模块，厂商 Runtime 实现放在对应厂商的 business 模块中。
 
 ```text
-modules/gateway/trade_gateway/business/
+modules/gateway/trade_gateway/
 ├── core/
 │   ├── gateway_core                 # 订单状态、账户路由、回报归一化
 │   ├── account_manager              # 多账户登录/登出和映射

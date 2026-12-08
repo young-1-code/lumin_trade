@@ -91,7 +91,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/tomlplusplus lumin_tom
 # trade_gateway 业务内核(第一阶段): 领域模型/订单状态机/Redis 状态镜像/基础风控。
 # 通道平面由上层 App 接线；业务桥接已经由 trade_gateway/child_bridge.h 接入，
 # 这里仍保持业务库可独立编译和测试。
-add_subdirectory(trade_gateway/business)
+add_subdirectory(trade_gateway)
 
 if(LUMIN_GATEWAY_WITH_LDP)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -111,9 +111,9 @@ if(LUMIN_GATEWAY_WITH_LDP)
     endforeach()
     find_package(Threads REQUIRED)
     add_library(lumin_gateway_ldp STATIC
-        trade_gateway/business/trade_gateway/business/stock/ldp/ldp.cpp)
+        trade_gateway/business/stock/ldp/ldp.cpp)
     target_include_directories(lumin_gateway_ldp PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business
+        ${CMAKE_CURRENT_SOURCE_DIR}
         ${LUMIN_LDP_SDK_ROOT}/include)
     target_link_libraries(lumin_gateway_ldp PUBLIC
         lumin_trade_core
@@ -145,9 +145,9 @@ if(LUMIN_GATEWAY_WITH_CTP)
         IMPORTED_LOCATION "${LUMIN_CTP_SDK_ROOT}/lib/libthosttraderapi_se.so")
     find_package(Threads REQUIRED)
     add_library(lumin_gateway_ctp STATIC
-        trade_gateway/business/trade_gateway/business/futures/ctp/ctp.cpp)
+        trade_gateway/business/futures/ctp/ctp.cpp)
     target_include_directories(lumin_gateway_ctp PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business
+        ${CMAKE_CURRENT_SOURCE_DIR}
         ${LUMIN_CTP_SDK_ROOT}/include)
     target_link_libraries(lumin_gateway_ctp PUBLIC lumin_trade_core lumin_ctp_sdk Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(lumin_gateway_ctp PRIVATE LUMIN_GATEWAY_WITH_CTP=1)
