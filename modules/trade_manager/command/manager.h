@@ -12,7 +12,7 @@
 #include <mutex>
 
 #include "comm/snowflake_id.h"
-#include "trade_manager/repository.h"
+#include "trade_manager/persistence/repository.h"
 
 namespace lumin::trade_manager {
 

@@ -1,5 +1,5 @@
-#include "trade_manager/ipc.h"
-#include "trade_manager/jobs.h"
+#include "trade_manager/ipc/ipc.h"
+#include "trade_manager/jobs/jobs.h"
 
 #include <cassert>
 #include <chrono>

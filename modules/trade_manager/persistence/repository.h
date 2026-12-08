@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "trade_manager/command.h"
+#include "trade_manager/command/command.h"
 
 namespace lumin::trade_manager {
 

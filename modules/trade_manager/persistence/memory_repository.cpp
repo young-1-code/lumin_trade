@@ -1,4 +1,4 @@
-#include "trade_manager/repository.h"
+#include "trade_manager/persistence/repository.h"
 
 #include <algorithm>
 #include <map>

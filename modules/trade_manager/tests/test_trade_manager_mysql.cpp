@@ -1,6 +1,6 @@
-#include "trade_manager/mysql_repository.h"
-#include "trade_manager/manager.h"
-#include "trade_manager/projector.h"
+#include "trade_manager/persistence/mysql_repository.h"
+#include "trade_manager/command/manager.h"
+#include "trade_manager/projection/projector.h"
 #include "comm/id_registry.h"
 
 #include <chrono>

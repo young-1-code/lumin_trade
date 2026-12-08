@@ -6,23 +6,24 @@
 
 交付一个可独立部署的 `lumin-trade-manager`：北向提供 gRPC 命令和历史查询，南向使用 byte_channel 对接 `trade_gateway`/`strategy_engine`，MySQL 保存命令、订单、成交、记账、结算、对账和绩效。它不写 Redis 运行态，不接柜台，不承担同步风控。
 
-## 2. 推荐目录
+## 2. 目录结构
 
 ```text
 modules/trade_manager/
 ├── CMakeLists.txt
-├── trade_manager/
-│   ├── api/                 gRPC service 与 request context
-│   ├── command/             校验、幂等、路由和状态
-│   ├── ipc/                 byte_channel publisher/subscriber
-│   ├── projection/          订单/成交/账务投影
-│   ├── persistence/         MySQL repository、事务和迁移
-│   ├── jobs/                导入、对账、结算、绩效
-│   └── health/              通道、数据库、队列和 checkpoint 指标
-├── main.cpp                     # lumin-trade-manager 进程入口
+├── api/                     # gRPC 服务
+├── command/                 # 命令类型、幂等、路由和管理器
+├── ipc/                     # byte_channel publisher/subscriber
+├── projection/              # 订单、成交与账务投影
+├── persistence/             # Repository 接口、内存和 MySQL 实现
+├── jobs/                    # 对账、结算与绩效
+├── main.cpp                 # lumin-trade-manager 进程入口
 ├── migrations/
 └── tests/
 ```
+
+每个功能目录共置头文件与实现文件，不再设置 `include/`、`src/` 或命名空间包装目录。
+头文件统一从 `modules/` 引用，例如 `#include "trade_manager/command/manager.h"`。
 
 第一版建议 C++20，与网关、策略引擎共用 `modules/comm_base/comm`、`byte_channel` 和 `flux-log`。MySQL 客户端封装只暴露 repository/transaction 接口，业务层不散落 SQL。
 

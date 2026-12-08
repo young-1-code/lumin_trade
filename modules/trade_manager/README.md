@@ -14,7 +14,24 @@
 
 当前第一阶段已提供可独立构建的核心实现：内存 repository、可选 MySQL repository、command/outbox 幂等、订单/成交/预占投影、历史订单/成交查询、Shared byte_channel/SPSC 接线、gRPC 服务适配器和 MySQL migration。没有 mysqlclient 的开发机仍可使用 memory 模式；生产配置使用 `storage_mode=mysql` 时不会静默回退。
 
-阶段四的盘后任务 MVP 位于 `trade_manager/jobs.h`：`TradeLifecycleJobs` 提供系统与柜台订单/成交对账、日终资金/持仓快照和平均成本口径绩效计算。任务只读历史事实，不进入下单热路径；对应的 `reconciliation_*`、`*_snapshot_eod` 和 `performance_daily` 表已加入 migration，后续 worker 可将返回结果幂等写入这些事实表。
+阶段四的盘后任务 MVP 位于 `jobs/jobs.h`：`TradeLifecycleJobs` 提供系统与柜台订单/成交对账、日终资金/持仓快照和平均成本口径绩效计算。任务只读历史事实，不进入下单热路径；对应的 `reconciliation_*`、`*_snapshot_eod` 和 `performance_daily` 表已加入 migration，后续 worker 可将返回结果幂等写入这些事实表。
+
+## 目录结构
+
+```text
+trade_manager/
+├── api/          # gRPC 接口
+├── command/      # 命令与管理器
+├── ipc/          # 进程间通信
+├── projection/   # 事实投影
+├── persistence/  # Repository 接口与实现
+├── jobs/         # 盘后任务
+├── main.cpp
+├── migrations/
+└── tests/
+```
+
+头文件与实现文件按功能共置；引用使用 `trade_manager/<功能>/<文件>`，C++ 命名空间保持不变。
 
 构建和测试：
 

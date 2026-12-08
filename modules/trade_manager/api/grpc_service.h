@@ -12,7 +12,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include "comm/snowflake_id.h"
-#include "trade_manager/manager.h"
+#include "trade_manager/command/manager.h"
 #include "trading.grpc.pb.h"
 
 namespace lumin::trade_manager {

@@ -22,17 +22,16 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log
                  ${CMAKE_CURRENT_BINARY_DIR}/lumin_flux_log)
 
 add_library(lumin_trade_manager_core STATIC
-    trade_manager/manager.cpp
-    trade_manager/jobs.cpp
-    trade_manager/memory_repository.cpp
-    trade_manager/mysql_repository.cpp
-    trade_manager/projector.cpp
-    trade_manager/ipc.cpp
+    command/manager.cpp
+    jobs/jobs.cpp
+    persistence/memory_repository.cpp
+    persistence/mysql_repository.cpp
+    projection/projector.cpp
+    ipc/ipc.cpp
 )
 add_library(lumin::trade_manager ALIAS lumin_trade_manager_core)
 target_compile_features(lumin_trade_manager_core PUBLIC cxx_std_20)
 target_include_directories(lumin_trade_manager_core
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
@@ -91,9 +90,9 @@ if(Protobuf_FOUND AND gRPC_FOUND AND TARGET protobuf::protoc AND TARGET gRPC::gr
     target_include_directories(lumin_trade_manager_proto PUBLIC ${LUMIN_TRADE_MANAGER_PROTO_DIR})
     target_link_libraries(lumin_trade_manager_proto PUBLIC gRPC::grpc++ protobuf::libprotobuf)
     target_compile_features(lumin_trade_manager_proto PUBLIC cxx_std_20)
-    add_library(lumin_trade_manager_grpc STATIC trade_manager/grpc_service.cpp)
+    add_library(lumin_trade_manager_grpc STATIC api/grpc_service.cpp)
     target_include_directories(lumin_trade_manager_grpc PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${LUMIN_TRADE_MANAGER_PROTO_DIR})
     target_link_libraries(lumin_trade_manager_grpc PUBLIC
         lumin::trade_manager
