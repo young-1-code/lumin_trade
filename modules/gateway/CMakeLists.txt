@@ -111,9 +111,9 @@ if(LUMIN_GATEWAY_WITH_LDP)
     endforeach()
     find_package(Threads REQUIRED)
     add_library(lumin_gateway_ldp STATIC
-        trade_gateway/business/src/business/stock/ldp/ldp.cpp)
+        trade_gateway/business/trade_gateway/business/stock/ldp/ldp.cpp)
     target_include_directories(lumin_gateway_ldp PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business
         ${LUMIN_LDP_SDK_ROOT}/include)
     target_link_libraries(lumin_gateway_ldp PUBLIC
         lumin_trade_core
@@ -145,9 +145,9 @@ if(LUMIN_GATEWAY_WITH_CTP)
         IMPORTED_LOCATION "${LUMIN_CTP_SDK_ROOT}/lib/libthosttraderapi_se.so")
     find_package(Threads REQUIRED)
     add_library(lumin_gateway_ctp STATIC
-        trade_gateway/business/src/business/futures/ctp/ctp.cpp)
+        trade_gateway/business/trade_gateway/business/futures/ctp/ctp.cpp)
     target_include_directories(lumin_gateway_ctp PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/trade_gateway/business
         ${LUMIN_CTP_SDK_ROOT}/include)
     target_link_libraries(lumin_gateway_ctp PUBLIC lumin_trade_core lumin_ctp_sdk Threads::Threads ${CMAKE_DL_LIBS})
     target_compile_definitions(lumin_gateway_ctp PRIVATE LUMIN_GATEWAY_WITH_CTP=1)
