@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <memory>
 
-#include "lumin/trade_manager/repository.h"
+#include "trade_manager/repository.h"
 
 namespace lumin::trade_manager {
 

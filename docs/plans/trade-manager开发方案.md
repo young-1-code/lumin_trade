@@ -11,7 +11,7 @@
 ```text
 modules/trade_manager/
 ├── CMakeLists.txt
-├── lumin/trade_manager/
+├── trade_manager/
 │   ├── api/                 gRPC service 与 request context
 │   ├── command/             校验、幂等、路由和状态
 │   ├── ipc/                 byte_channel publisher/subscriber

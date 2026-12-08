@@ -1,6 +1,6 @@
-#include "lumin/trade_manager/mysql_repository.h"
-#include "lumin/trade_manager/manager.h"
-#include "lumin/trade_manager/projector.h"
+#include "trade_manager/mysql_repository.h"
+#include "trade_manager/manager.h"
+#include "trade_manager/projector.h"
 #include "comm/id_registry.h"
 
 #include <chrono>

@@ -1,5 +1,5 @@
-#include "lumin/trade_manager/ipc.h"
-#include "lumin/trade_manager/mysql_repository.h"
+#include "trade_manager/ipc.h"
+#include "trade_manager/mysql_repository.h"
 #include "lumin/config/env.hpp"
 #include "lumin/config/grpc_security.hpp"
 
@@ -20,7 +20,7 @@
 #ifdef LUMIN_TRADE_MANAGER_HAS_GRPC
 #include <grpcpp/grpcpp.h>
 
-#include "lumin/trade_manager/grpc_service.h"
+#include "trade_manager/grpc_service.h"
 #include "../gateway/common/grpc_server_credentials.h"
 #endif
 

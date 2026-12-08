@@ -10,7 +10,7 @@
 #include <memory>
 #include <string>
 
-#include "lumin/trade_manager/repository.h"
+#include "trade_manager/repository.h"
 
 namespace lumin::trade_manager {
 

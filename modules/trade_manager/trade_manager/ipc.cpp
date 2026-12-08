@@ -1,4 +1,4 @@
-#include "lumin/trade_manager/ipc.h"
+#include "trade_manager/ipc.h"
 
 #include <algorithm>
 #include <chrono>

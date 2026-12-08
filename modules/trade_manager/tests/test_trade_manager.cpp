@@ -1,5 +1,5 @@
-#include "lumin/trade_manager/ipc.h"
-#include "lumin/trade_manager/jobs.h"
+#include "trade_manager/ipc.h"
+#include "trade_manager/jobs.h"
 
 #include <cassert>
 #include <chrono>

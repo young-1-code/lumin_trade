@@ -1,4 +1,4 @@
-#include "lumin/trade_manager/repository.h"
+#include "trade_manager/repository.h"
 
 #include <algorithm>
 #include <map>

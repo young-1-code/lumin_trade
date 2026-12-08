@@ -1,4 +1,4 @@
-#include "lumin/trade_manager/mysql_repository.h"
+#include "trade_manager/mysql_repository.h"
 
 #include <algorithm>
 #include <charconv>

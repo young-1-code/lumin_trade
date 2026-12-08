@@ -20,8 +20,8 @@
 
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/frame_subscriber.h"
-#include "lumin/trade_manager/manager.h"
-#include "lumin/trade_manager/projector.h"
+#include "trade_manager/manager.h"
+#include "trade_manager/projector.h"
 
 namespace lumin::trade_manager {
 

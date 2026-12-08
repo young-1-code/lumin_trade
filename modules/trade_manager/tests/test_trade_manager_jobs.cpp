@@ -1,6 +1,6 @@
-#include "lumin/trade_manager/jobs.h"
-#include "lumin/trade_manager/manager.h"
-#include "lumin/trade_manager/projector.h"
+#include "trade_manager/jobs.h"
+#include "trade_manager/manager.h"
+#include "trade_manager/projector.h"
 
 #include <cassert>
 #include <cstring>
