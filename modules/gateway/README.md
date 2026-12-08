@@ -32,8 +32,10 @@ modules/gateway/
 │   ├── adapter/            # 股票/期货统一适配接口
 │   └── business/           # LDP/CTP 厂商实现
 ├── query_gateway/
-│   ├── replica_store.h     # 母单/进度/T0/成交只读副本
-│   ├── query_gw_app.h      # fanout 消费 + boot 变化重订阅
+│   ├── replica_store.h     # 母单/进度/T0/成交只读副本数据结构
+│   ├── query_transport.h   # fanout Thread/Shared 接线、取帧和重订阅
+│   ├── query_projection.h  # 帧投影、RESYNC、epoch/version、账户过滤快照
+│   ├── query_gw_app.h      # 组合传输层与投影层，单线程 step 驱动
 │   └── main.cpp            # lumin-query-gw
 └── tests/                  # 通道平面/两个 App/e2e/业务内核回归
 ```
@@ -55,6 +57,13 @@ Web → BFF → trade-manager，trade-manager 再通过 `lumin.tm.*` byte_channe
 条回报镜像中只返回成交回报，`account_id=0` 查询全部账户；`limit=0` 默认
 100、最大 1000，使用响应中的 `epoch` 与最后一个 `report_seq` 继续分页。
 网关发生 RESYNC 后 epoch 会变化，调用方应丢弃旧游标重新查询。
+
+`query_gateway` 的职责边界与 `trade_gateway` 对齐：`QueryGwApp` 只负责进程级
+生命周期和单线程驱动；`QueryTransport` 管理 fanout 的 Thread/Shared 接线、两段式
+取帧、boot 变化后的重订阅；`QueryProjection` 管理 `ReplicaStore`、RESYNC 清空、
+查询 epoch/version 和账户过滤。gRPC 服务只读取投影层复制出的快照，不参与 IPC
+生命周期，也不直接修改副本。这样可以在不改变查询 API 的前提下替换传输实现或
+增加其他只读投影。
 
 macOS 可先安装 `brew install grpc protobuf`，再重新配置构建目录：
 
