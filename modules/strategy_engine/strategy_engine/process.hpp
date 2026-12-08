@@ -8,8 +8,8 @@
 
 #include "comm/wire/engine_gateway_msgs.h"
 #include "comm/wire/md_msgs.h"
-#include "lumin/strategy_engine/executor.hpp"
-#include "lumin/strategy_engine/state_store.hpp"
+#include "strategy_engine/executor.hpp"
+#include "strategy_engine/state_store.hpp"
 
 namespace lumin::strategy {
 

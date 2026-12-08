@@ -5,7 +5,7 @@
 
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/frame_subscriber.h"
-#include "lumin/strategy_engine/process.hpp"
+#include "strategy_engine/process.hpp"
 
 namespace lumin::strategy {
 

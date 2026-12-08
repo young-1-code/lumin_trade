@@ -1,4 +1,4 @@
-#include "lumin/strategy_engine/process.hpp"
+#include "strategy_engine/process.hpp"
 
 #include <algorithm>
 #include <chrono>

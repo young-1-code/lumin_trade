@@ -1,4 +1,4 @@
-#include "lumin/strategy_engine/executor.hpp"
+#include "strategy_engine/executor.hpp"
 
 #include <algorithm>
 #include <cstring>

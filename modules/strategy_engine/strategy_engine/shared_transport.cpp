@@ -1,4 +1,4 @@
-#include "lumin/strategy_engine/shared_transport.hpp"
+#include "strategy_engine/shared_transport.hpp"
 
 #include <cstring>
 
