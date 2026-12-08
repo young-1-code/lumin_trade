@@ -44,15 +44,15 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log
                  ${CMAKE_CURRENT_BINARY_DIR}/lumin_flux_log)
 
 add_library(lumin_strategy_engine STATIC
-    src/executor.cpp
-    src/process.cpp
-    src/shared_transport.cpp
-    src/state_store.cpp
+    lumin/strategy_engine/executor.cpp
+    lumin/strategy_engine/process.cpp
+    lumin/strategy_engine/shared_transport.cpp
+    lumin/strategy_engine/state_store.cpp
 )
 add_library(lumin::strategy_engine ALIAS lumin_strategy_engine)
 target_compile_features(lumin_strategy_engine PUBLIC cxx_std_17)
 target_include_directories(lumin_strategy_engine
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
@@ -64,7 +64,7 @@ target_include_directories(lumin_strategy_engine PRIVATE
 )
 target_compile_options(lumin_strategy_engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-add_executable(lumin-strategy-engine src/main.cpp)
+add_executable(lumin-strategy-engine main.cpp)
 target_link_libraries(lumin-strategy-engine PRIVATE lumin::strategy_engine flux lumin::tomlplusplus)
 target_compile_options(lumin-strategy-engine PRIVATE -Wall -Wextra -Wpedantic -Werror)
 if(LUMIN_REDIS_CACHE_WITH_HIREDIS)
