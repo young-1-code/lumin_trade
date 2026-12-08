@@ -3,8 +3,8 @@
 #include <string>
 #include <thread>
 
-#include "market_data/bar_pipeline.h"
-#include "market_data/replay_source.h"
+#include "market_data/bar/bar_pipeline.h"
+#include "market_data/replay/replay_source.h"
 
 int main(int argc, char** argv)
 {

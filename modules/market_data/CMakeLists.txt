@@ -15,9 +15,9 @@ set(FLUX_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log ${CMAKE_CURRENT_BINARY_DIR}/lumin_flux_log)
 
 add_library(lumin_market_data_lib STATIC
-    replay_source.cpp
-    bar_aggregator.cpp
-    bar_pipeline.cpp
+    replay/replay_source.cpp
+    bar/bar_aggregator.cpp
+    bar/bar_pipeline.cpp
 )
 find_package(Threads REQUIRED)
 add_library(lumin::market_data ALIAS lumin_market_data_lib)

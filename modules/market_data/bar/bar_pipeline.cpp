@@ -1,4 +1,4 @@
-#include "market_data/bar_pipeline.h"
+#include "market_data/bar/bar_pipeline.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -12,7 +12,7 @@
 #include <sys/file.h>
 #include <unistd.h>
 
-#include "market_data/bar_aggregator.h"
+#include "market_data/bar/bar_aggregator.h"
 
 namespace lumin::market_data {
 namespace {

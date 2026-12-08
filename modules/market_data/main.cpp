@@ -20,7 +20,7 @@
 #include "comm/codec/time.h"
 #include "lumin/config/env.hpp"
 #include "gateway/common/frame_publisher.h"
-#include "market_data/replay_gateway.h"
+#include "market_data/replay/replay_gateway.h"
 
 namespace {
 std::atomic<bool> stop{false};

@@ -1,4 +1,4 @@
-#include "market_data/bar_aggregator.h"
+#include "market_data/bar/bar_aggregator.h"
 
 #include <algorithm>
 #include <chrono>

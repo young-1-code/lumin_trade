@@ -16,7 +16,7 @@
 #include "comm/id_registry.h"
 #include "comm/wire/md_msgs.h"
 #include "gateway/common/frame_subscriber.h"
-#include "market_data/replay_gateway.h"
+#include "market_data/replay/replay_gateway.h"
 
 namespace {
 using App = lumin::market_data::ReplayGateway<SpscPublisher, SpscSubscriber, SpscPublisher, SpscSubscriber>;

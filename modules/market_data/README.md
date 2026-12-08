@@ -6,6 +6,19 @@ AkShare 日线数据和 AI 信号 fixture 编码成通信契约中的 `MdL1Snaps
 进程本身使用 C++20、`byte_channel` 和 `flux-log`，不在交易热路径中加载 Python 或
 AkShare；AkShare 只负责把在线数据下载成可审计、可重复回放的 CSV。
 
+## 目录结构
+
+```text
+market_data/
+├── replay/       # 回放源与行情/信号网关
+├── bar/          # 1 分钟 K 线聚合与输出
+├── main.cpp
+├── bar_replay.cpp
+└── tests/
+```
+
+头文件与实现文件按功能共置；引用使用 `market_data/<功能>/<文件>`。
+
 ## 数据格式
 
 行情 CSV 支持两种格式。AkShare 日线的兼容格式为：

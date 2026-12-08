@@ -5,9 +5,9 @@
 #include <limits>
 #include <unistd.h>
 
-#include "market_data/bar_pipeline.h"
+#include "market_data/bar/bar_pipeline.h"
 
-#include "market_data/bar_aggregator.h"
+#include "market_data/bar/bar_aggregator.h"
 
 namespace {
 constexpr int64_t kOpen = 1'795'656'600'000'000'000LL;  // 2026-11-26 09:30 +08
