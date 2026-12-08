@@ -48,32 +48,29 @@ trade-manager / strategy_engine
 
 ```text
 modules/gateway/
-├── adapter_api/                       # 与具体 SDK 无关的稳定 C++ 接口
-│   ├── include/gateway/adapter_api/
-│   │   ├── capabilities.hpp
-│   │   ├── config.hpp
-│   │   ├── identity.hpp
-│   │   ├── model.hpp
-│   │   ├── session.hpp
-│   │   └── factory.hpp
-│   └── src/
-├── adapters/
-│   ├── mock/                           # 当前 MockAdapter 的迁移目标
-│   ├── ctp/
-│   │   ├── v3_7/                       # 只包含 CTP 头文件和转换逻辑
-│   │   ├── ctp_session.cpp
-│   │   └── ctp_factory.cpp
-│   └── stock_vendor_x/                 # 后续接入
+├── common/                             # 双进程共享的通道平面
 ├── sdk_source/
-│   ├── CTP-v3.7.0-Prod/                # 原始 SDK，只读供应物
-│   └── <vendor>-<version>/
+│   ├── futures/                         # CTP、YIDA 等原始 SDK，只读供应物
+│   └── stock/                           # LDP、ATP、MACLI 等原始 SDK，只读供应物
 └── trade_gateway/
-    ├── core/                           # 不依赖任何 SDK
-    └── adapter/                        # 兼容层和路由入口
+    ├── domain/                          # 统一领域模型
+    ├── core/                            # 网关核心和账户路由
+    ├── risk/                            # 风控
+    ├── state/                           # 状态镜像与恢复
+    ├── adapter/                         # 股票/期货稳定抽象和 Mock 实现
+    │   ├── stock/
+    │   └── futures/
+    └── business/                        # 厂商 SDK 转换实现
+        ├── stock/ldp/
+        └── futures/ctp/
 ```
 
-`adapter_api` 不得 include `ThostFtdc*.h`。厂商头文件只能出现在对应 `adapters/<name>/` 的
-实现文件或私有头文件中。
+交易组件按功能目录组织，头文件与实现文件共置；组件内部不再创建
+`include/`、`src/` 或 `lumin/<组件>` 包装目录。`adapter/` 只定义账户适配接口，
+`business/` 负责具体 SDK 的字段转换和回调接入。
+
+统一适配接口不得 include `ThostFtdc*.h`。厂商头文件只能出现在对应
+`business/<product>/<vendor>/` 的实现文件或私有头文件中。
 
 ## 4. 稳定抽象接口
 

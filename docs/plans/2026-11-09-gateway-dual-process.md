@@ -8,7 +8,7 @@
 
 **Goal:** 建成 `modules/gateway/{trade_gateway,query_gateway}` 双进程的**通道平面骨架**：通道创建/陈旧 shm 恢复/订阅重试、统一帧收发、心跳与 3s 静默、boot_id 变化重订阅、fanout 线级投影、RESYNC 标记、query_gateway 只读副本——《通信数据结构设计》§2.5 恢复协议与《交易系统设计框架》V1.3 双网关拓扑的可运行落点。
 
-**Architecture:** header-only 公共库 `lumin_gw_common`（include 根 = `src/`，头文件 `gateway/common/*.h`）+ 两个可执行进程（`lumin-trade-gw` / `lumin-query-gw`）。App 类持有全部逻辑、main 只做接线与信号处理，测试以 Thread 模式直接驱动 App 的 `step()`。业务逻辑（风控闸/账本/Redis 状态镜像/gRPC）**全部不在本计划**——骨架只交付通道协议与进程壳，业务留接口钩子。
+**Architecture:** header-only 公共库 `lumin_gw_common`（include 根 = `modules/`，头文件 `gateway/common/*.h`）+ 两个可执行进程（`lumin-trade-gw` / `lumin-query-gw`）。App 类持有全部逻辑、main 只做接线与信号处理，测试以 Thread 模式直接驱动 App 的 `step()`。业务逻辑（风控闸/账本/Redis 状态镜像/gRPC）**全部不在本计划**——骨架只交付通道协议与进程壳，业务留接口钩子。
 
 **Tech Stack:** C++17（g++ 11.4）、CMake ≥3.22、byte_channel（header-only，只读依赖）、`modules/comm_base/comm`（已交付的 lumin::comm/lumin::wire/lumin::codec）。
 
@@ -56,7 +56,7 @@
 **Interfaces:**
 - Consumes: `lumin::comm`（add_subdirectory 引入，`LUMIN_COMM_BUILD_TESTS=OFF`）；byte_channel 头（include 路径 `../../comm_base/byte_channel/core/ipc` 与 `../../comm_base/byte_channel/core`，channel_comm.h 在 core/ 下）
 - Produces:
-  - CMake 工程 `lumin_gateway`：C++17 + 三告警旗；`set(LUMIN_COMM_BUILD_TESTS OFF)` 后 `add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm lumin_comm)`；INTERFACE 库 `lumin_gw_common` + ALIAS `lumin::gw`（include 根 = `src/`，即 `${CMAKE_CURRENT_SOURCE_DIR}/..`）；选项 `LUMIN_GATEWAY_BUILD_TESTS`（默认 ON）→ `enable_testing()` + `add_subdirectory(tests)`
+  - CMake 工程 `lumin_gateway`：C++17 + 三告警旗；`set(LUMIN_COMM_BUILD_TESTS OFF)` 后 `add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/comm lumin_comm)`；INTERFACE 库 `lumin_gw_common` + ALIAS `lumin::gw`（include 根 = `modules/`，即 `${CMAKE_CURRENT_SOURCE_DIR}/..`）；选项 `LUMIN_GATEWAY_BUILD_TESTS`（默认 ON）→ `enable_testing()` + `add_subdirectory(tests)`。交易组件按功能目录共置头文件和实现文件，不增加 `include/`、`src/` 或 `lumin/<组件>` 包装目录。
   - `lumin::gw::inline constexpr const char* kTopicEngEvt = "lumin.eng.evt"; kTopicGwReports = "lumin.gw.reports"; kTopicGwFanout = "lumin.gw.fanout"; kTopicMdSnapshot = "lumin.md.snapshot"; kTopicMdSignal = "lumin.md.signal";`（锚 §2.4）
   - 容量常量：`kCapEngEvt = 1<<21, kCapGwReports = 1<<21, kCapGwFanout = 1<<21, kCapMdSnapshot = 1<<22, kCapMdSignal = 1<<20;`；`kMaxFrameBody = 276;`（当前最大体 MdL1Snapshot）
   - `lumin::gw::uint64_t generate_boot_id();`（`codec::epoch_ns_now()`，进程本次启动时刻；boot.h，含 why 注释：锚 §2.2 心跳 boot_id 语义）

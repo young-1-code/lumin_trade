@@ -38,6 +38,9 @@ modules/gateway/
 └── tests/                  # 通道平面/两个 App/e2e/业务内核回归
 ```
 
+交易组件按功能目录组织，头文件与实现文件共置；组件内部不再创建
+`include/`、`src/` 或 `lumin/<组件>` 包装目录。
+
 `lumin-trade-gw` 只使用 byte_channel，不编译或监听业务 gRPC 端口。生产架构中
 Web → BFF → trade-manager，trade-manager 再通过 `lumin.tm.*` byte_channel
 投递到网关。查询侧的 gRPC 只由独立的 `lumin-query-gw` 提供，监听地址配置在
