@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "lumin/t0_strategy/t0_instance.hpp"
+#include "t0_strategy/strategy/t0_instance.hpp"
 #include "lumin/redis/redis_cache.hpp"
 
 namespace lumin::t0 {

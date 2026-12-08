@@ -1,4 +1,4 @@
-#include "lumin/t0_strategy/runtime.hpp"
+#include "t0_strategy/runtime/runtime.hpp"
 
 #include <bit>
 #include <algorithm>
@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <unistd.h>
 
-#include "lumin/t0_strategy/wire_adapter.hpp"
+#include "t0_strategy/transport/wire_adapter.hpp"
 
 namespace lumin::t0 {
 

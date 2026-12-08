@@ -36,18 +36,17 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log
                  ${CMAKE_CURRENT_BINARY_DIR}/lumin_flux_log)
 
 add_library(lumin_t0_strategy STATIC
-    src/grid.cpp
-    src/intent_guard.cpp
-    src/process.cpp
-    src/runtime.cpp
-    src/shared_transport.cpp
-    src/t0_instance.cpp
-    src/wire_adapter.cpp
+    strategy/grid.cpp
+    strategy/intent_guard.cpp
+    runtime/process.cpp
+    runtime/runtime.cpp
+    transport/shared_transport.cpp
+    strategy/t0_instance.cpp
+    transport/wire_adapter.cpp
 )
 add_library(lumin::t0_strategy ALIAS lumin_t0_strategy)
 target_compile_features(lumin_t0_strategy PUBLIC cxx_std_20)
 target_include_directories(lumin_t0_strategy
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core
@@ -57,7 +56,7 @@ target_link_libraries(lumin_t0_strategy PUBLIC lumin::redis_cache)
 target_compile_options(lumin_t0_strategy PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
 add_executable(lumin_t0_strategy_process
-    src/main.cpp
+    main.cpp
 )
 target_compile_features(lumin_t0_strategy_process PRIVATE cxx_std_20)
 target_link_libraries(lumin_t0_strategy_process PRIVATE lumin::t0_strategy lumin::tomlplusplus flux)

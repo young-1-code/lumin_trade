@@ -8,7 +8,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "lumin/t0_strategy/runtime.hpp"
+#include "t0_strategy/runtime/runtime.hpp"
 
 namespace lumin::t0 {
 

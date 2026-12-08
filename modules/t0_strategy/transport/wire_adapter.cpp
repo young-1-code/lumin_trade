@@ -1,4 +1,4 @@
-#include "lumin/t0_strategy/wire_adapter.hpp"
+#include "t0_strategy/transport/wire_adapter.hpp"
 
 #include <algorithm>
 #include <cstring>

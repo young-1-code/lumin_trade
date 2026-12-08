@@ -1,7 +1,7 @@
-#include "lumin/t0_strategy/t0_instance.hpp"
-#include "lumin/t0_strategy/runtime.hpp"
-#include "lumin/t0_strategy/process.hpp"
-#include "lumin/t0_strategy/shared_transport.hpp"
+#include "t0_strategy/strategy/t0_instance.hpp"
+#include "t0_strategy/runtime/runtime.hpp"
+#include "t0_strategy/runtime/process.hpp"
+#include "t0_strategy/transport/shared_transport.hpp"
 
 #include <cassert>
 #include <cstring>

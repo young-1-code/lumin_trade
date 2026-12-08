@@ -5,8 +5,8 @@
 #include <vector>
 
 #include "comm/wire/engine_gateway_msgs.h"
-#include "lumin/t0_strategy/grid.hpp"
-#include "lumin/t0_strategy/types.hpp"
+#include "t0_strategy/strategy/grid.hpp"
+#include "t0_strategy/strategy/types.hpp"
 
 namespace lumin::t0 {
 

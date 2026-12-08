@@ -1,5 +1,5 @@
-#include "lumin/t0_strategy/process.hpp"
-#include "lumin/t0_strategy/shared_transport.hpp"
+#include "t0_strategy/runtime/process.hpp"
+#include "t0_strategy/transport/shared_transport.hpp"
 #include "lumin/config/env.hpp"
 #ifdef LUMIN_T0_HAS_REDIS
 #include "lumin/redis/hiredis_client.hpp"

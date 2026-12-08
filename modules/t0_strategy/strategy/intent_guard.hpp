@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-#include "lumin/t0_strategy/types.hpp"
+#include "t0_strategy/strategy/types.hpp"
 
 namespace lumin::t0 {
 

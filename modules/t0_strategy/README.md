@@ -2,6 +2,19 @@
 
 一期 T0 策略核心实现。模块只处理当日 T+0 数据，跨日敞开和次日回收由外部组件维护。
 
+## 目录结构
+
+```text
+t0_strategy/
+├── strategy/    # 网格、意图校验、T0 实例和领域类型
+├── runtime/     # 事件循环与策略运行时
+├── transport/   # Shared byte_channel 与线协议转换
+├── main.cpp
+└── tests/
+```
+
+各功能目录共置头文件和实现文件；引用使用 `t0_strategy/<功能>/<文件>`，C++ 命名空间保持不变。
+
 ## 构建测试
 
 ```bash

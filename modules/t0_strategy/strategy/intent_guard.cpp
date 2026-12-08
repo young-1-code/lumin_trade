@@ -1,4 +1,4 @@
-#include "lumin/t0_strategy/intent_guard.hpp"
+#include "t0_strategy/strategy/intent_guard.hpp"
 
 #include <cstdlib>
 

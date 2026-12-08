@@ -1,6 +1,6 @@
-#include "lumin/t0_strategy/t0_instance.hpp"
-#include "lumin/t0_strategy/intent_guard.hpp"
-#include "lumin/t0_strategy/wire_adapter.hpp"
+#include "t0_strategy/strategy/t0_instance.hpp"
+#include "t0_strategy/strategy/intent_guard.hpp"
+#include "t0_strategy/transport/wire_adapter.hpp"
 #include "comm/snowflake_id.h"
 
 #include <algorithm>

@@ -1,5 +1,5 @@
-#include "lumin/t0_strategy/runtime.hpp"
-#include "lumin/t0_strategy/process.hpp"
+#include "t0_strategy/runtime/runtime.hpp"
+#include "t0_strategy/runtime/process.hpp"
 
 #include <cassert>
 #include <cstdlib>

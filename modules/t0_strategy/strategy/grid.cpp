@@ -1,4 +1,4 @@
-#include "lumin/t0_strategy/grid.hpp"
+#include "t0_strategy/strategy/grid.hpp"
 
 namespace lumin::t0 {
 namespace {

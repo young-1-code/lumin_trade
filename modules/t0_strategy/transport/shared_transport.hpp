@@ -5,7 +5,7 @@
 
 #include "gateway/common/frame_publisher.h"
 #include "gateway/common/frame_subscriber.h"
-#include "lumin/t0_strategy/process.hpp"
+#include "t0_strategy/runtime/process.hpp"
 
 namespace lumin::t0 {
 
