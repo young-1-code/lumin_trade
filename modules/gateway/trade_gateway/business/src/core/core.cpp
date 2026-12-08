@@ -257,25 +257,37 @@ void GatewayCore::on_report(const ExecutionReport& report)
 {
     std::lock_guard<std::mutex> lock(report_mutex_);
     if (!persistence_healthy_) return;
+    // Adapter report_seq values are local to an SDK session. Only the gateway
+    // sequence is durable and globally ordered across all accounts/vendors.
     ExecutionReport normalized = report;
-    if (normalized.report_seq == 0 || normalized.report_seq <= gateway_seq_) {
-        if (gateway_seq_ == std::numeric_limits<uint64_t>::max()) return;
-        normalized.report_seq = gateway_seq_ + 1;
-    }
+    if (gateway_seq_ == std::numeric_limits<uint64_t>::max()) return;
+    normalized.report_seq = gateway_seq_ + 1;
     if (!processed_reports_.insert(normalized.report_seq).second) return;
 
     auto next = snapshot();
+    // Every callback consumes one gateway sequence, including a stale,
+    // unknown, or malformed report that is safely discarded below. Persisting
+    // the sequence prevents the next callback from reusing it after restart.
+    next.gateway_seq = normalized.report_seq;
     next.processed_reports.insert(normalized.report_seq);
     auto i = next.orders.find(normalized.cl_ord_id);
     if (i == next.orders.end()) {
         next.last_event = StateEvent::kNone;
-        if (!commit(next)) processed_reports_.erase(normalized.report_seq);
+        if (!commit(next)) {
+            processed_reports_.erase(normalized.report_seq);
+        } else {
+            gateway_seq_ = next.gateway_seq;
+        }
         return;
     }
     if (!can_apply_report(i->second.status, normalized.type)) {
         // 乱序或终态回报安全丢弃；去重标记也要持久化，重启后不能再次应用。
         next.last_event = StateEvent::kNone;
-        if (!commit(next)) processed_reports_.erase(normalized.report_seq);
+        if (!commit(next)) {
+            processed_reports_.erase(normalized.report_seq);
+        } else {
+            gateway_seq_ = next.gateway_seq;
+        }
         return;
     }
 
@@ -287,7 +299,12 @@ void GatewayCore::on_report(const ExecutionReport& report)
             break;
         case ReportType::kFill: {
             if (normalized.quantity <= 0 || normalized.quantity > order.leaves_qty) {
-                processed_reports_.erase(normalized.report_seq);
+                next.last_event = StateEvent::kNone;
+                if (!commit(next)) {
+                    processed_reports_.erase(normalized.report_seq);
+                } else {
+                    gateway_seq_ = next.gateway_seq;
+                }
                 return;
             }
             const auto old = order.cum_qty;
@@ -312,7 +329,6 @@ void GatewayCore::on_report(const ExecutionReport& report)
             break;
     }
     order.last_report_seq = normalized.report_seq;
-    next.gateway_seq = gateway_seq_ + 1;
     if (!commit(next)) {
         processed_reports_.erase(normalized.report_seq);
         return;

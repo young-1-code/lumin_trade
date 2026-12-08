@@ -87,6 +87,74 @@ void test_multiple_stock_accounts_share_one_runtime()
     assert(!runtime->initialized());
 }
 
+void test_runtime_configuration_is_stable_until_shutdown()
+{
+    auto runtime = std::make_shared<FakeStockRuntime>();
+    AccountAdapterManager manager;
+    assert(manager.register_stock_runtime(Vendor::kMock, runtime).ok());
+
+    auto first = stock_login(FundAccountKey{AssetClass::kStock, 1101}, 1);
+    first.vendor = Vendor::kMock;
+    first.sdk_version = "fake-stock-v1";
+    first.runtime_path = "/opt/fake-stock-v1";
+    assert(manager.login(first).ok());
+
+    auto same = stock_login(FundAccountKey{AssetClass::kStock, 1102}, 2);
+    same.vendor = Vendor::kMock;
+    same.sdk_version = first.sdk_version;
+    same.runtime_path = first.runtime_path;
+    assert(manager.login(same).ok());
+    assert(runtime->init_count() == 1);
+
+    auto version_conflict = stock_login(FundAccountKey{AssetClass::kStock, 1103}, 3);
+    version_conflict.vendor = Vendor::kMock;
+    version_conflict.sdk_version = "fake-stock-v2";
+    version_conflict.runtime_path = first.runtime_path;
+    assert(manager.login(version_conflict).code == AdapterResultCode::kRuntimeConfigConflict);
+
+    auto path_conflict = stock_login(FundAccountKey{AssetClass::kStock, 1104}, 4);
+    path_conflict.vendor = Vendor::kMock;
+    path_conflict.sdk_version = first.sdk_version;
+    path_conflict.runtime_path = "/opt/fake-stock-v2";
+    assert(manager.login(path_conflict).code == AdapterResultCode::kRuntimeConfigConflict);
+
+    assert(manager.logout_all().ok());
+    assert(manager.shutdown_unused_runtimes().ok());
+    assert(!runtime->initialized());
+
+    auto after_shutdown = stock_login(FundAccountKey{AssetClass::kStock, 1105}, 5);
+    after_shutdown.vendor = Vendor::kMock;
+    after_shutdown.sdk_version = "fake-stock-v2";
+    after_shutdown.runtime_path = "/opt/fake-stock-v2";
+    assert(manager.login(after_shutdown).ok());
+    assert(runtime->init_count() == 2);
+    assert(manager.logout(after_shutdown.account).ok());
+    assert(manager.shutdown_unused_runtimes().ok());
+}
+
+void test_failed_login_does_not_pin_runtime()
+{
+    auto runtime = std::make_shared<FakeStockRuntime>();
+    AccountAdapterManager manager;
+    assert(manager.register_stock_runtime(Vendor::kMock, runtime).ok());
+
+    auto failed = stock_login(FundAccountKey{AssetClass::kStock, 1201}, 1);
+    failed.vendor = Vendor::kMock;
+    failed.stock.password.clear();
+    assert(manager.login(failed).code == AdapterResultCode::kInvalidRequest);
+    assert(runtime->initialized());
+    assert(manager.session_count() == 0);
+    assert(manager.shutdown_unused_runtimes().ok());
+    assert(!runtime->initialized());
+
+    auto recovered = stock_login(FundAccountKey{AssetClass::kStock, 1202}, 2);
+    recovered.vendor = Vendor::kMock;
+    recovered.sdk_version = "fake-stock-after-failure";
+    assert(manager.login(recovered).ok());
+    assert(manager.logout(recovered.account).ok());
+    assert(manager.shutdown_unused_runtimes().ok());
+}
+
 void test_futures_account_routes_futures_contract_fields()
 {
     auto runtime = std::make_shared<FakeFuturesRuntime>();
@@ -121,6 +189,8 @@ void test_futures_account_routes_futures_contract_fields()
 int main()
 {
     test_multiple_stock_accounts_share_one_runtime();
+    test_runtime_configuration_is_stable_until_shutdown();
+    test_failed_login_does_not_pin_runtime();
     test_futures_account_routes_futures_contract_fields();
     return 0;
 }

@@ -150,10 +150,17 @@ class FakeFuturesAdapter final : public IFuturesAdapter {
 
 InitResult FakeFuturesRuntime::init(const FuturesRuntimeConfig& config)
 {
-    if (initialized_) return result(AdapterResultCode::kOk);
     if (config.vendor != Vendor::kMock && config.vendor != Vendor::kCtp && config.vendor != Vendor::kYida) {
         return result(AdapterResultCode::kInvalidRequest, "vendor is not a futures SDK");
     }
+    if (initialized_) {
+        if (config.vendor != config_.vendor || config.sdk_version != config_.sdk_version ||
+            config.runtime_path != config_.runtime_path) {
+            return result(AdapterResultCode::kRuntimeConfigConflict, "futures runtime configuration conflict");
+        }
+        return result(AdapterResultCode::kOk);
+    }
+    config_ = config;
     initialized_ = true;
     ++init_count_;
     return result(AdapterResultCode::kOk);
@@ -168,6 +175,7 @@ std::unique_ptr<IFuturesAdapter> FakeFuturesRuntime::create_adapter(const FundAc
 ShutdownResult FakeFuturesRuntime::shutdown()
 {
     initialized_ = false;
+    config_ = FuturesRuntimeConfig{};
     return result(AdapterResultCode::kOk);
 }
 

@@ -168,11 +168,18 @@ class FakeStockAdapter final : public IStockAdapter {
 
 InitResult FakeStockRuntime::init(const StockRuntimeConfig& config)
 {
-    if (initialized_) return result(AdapterResultCode::kOk);
     if (config.vendor != Vendor::kMock && config.vendor != Vendor::kLdp &&
         config.vendor != Vendor::kAtp && config.vendor != Vendor::kMacli) {
         return result(AdapterResultCode::kInvalidRequest, "vendor is not a stock SDK");
     }
+    if (initialized_) {
+        if (config.vendor != config_.vendor || config.sdk_version != config_.sdk_version ||
+            config.runtime_path != config_.runtime_path) {
+            return result(AdapterResultCode::kRuntimeConfigConflict, "stock runtime configuration conflict");
+        }
+        return result(AdapterResultCode::kOk);
+    }
+    config_ = config;
     initialized_ = true;
     ++init_count_;
     return result(AdapterResultCode::kOk);
@@ -187,6 +194,7 @@ std::unique_ptr<IStockAdapter> FakeStockRuntime::create_adapter(const FundAccoun
 ShutdownResult FakeStockRuntime::shutdown()
 {
     initialized_ = false;
+    config_ = StockRuntimeConfig{};
     return result(AdapterResultCode::kOk);
 }
 

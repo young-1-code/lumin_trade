@@ -139,6 +139,7 @@ class FakeFuturesRuntime final : public IFuturesRuntime {
  private:
     bool initialized_{false};
     uint64_t init_count_{0};
+    FuturesRuntimeConfig config_{};
 };
 
 }  // namespace lumin::trade_gateway

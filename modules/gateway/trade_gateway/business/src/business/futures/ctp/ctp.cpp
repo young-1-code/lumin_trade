@@ -87,10 +87,43 @@ class CtpAdapter final : public IFuturesAdapter, private CThostFtdcTraderSpi {
         api_->RegisterFront(front_address_.data());
         api_->SubscribePrivateTopic(THOST_TERT_QUICK);
         api_->SubscribePublicTopic(THOST_TERT_QUICK);
+        // CTP's Init() is asynchronous and returns void. Connection and
+        // login failures are delivered through the SPI callbacks below.
         api_->Init();
+        {
+            std::unique_lock<std::mutex> lock(mutex_);
+            if (!cv_.wait_for(lock, std::chrono::seconds(15), [this] { return login_done_; })) {
+                session_requested_ = false;
+                state_ = AdapterState::kDisconnected;
+                return login_result_;
+            }
+            if (!login_result_.ok()) return login_result_;
+            settlement_done_ = false;
+            settlement_result_ = error(AdapterResultCode::kTimeout, 0, "CTP settlement confirmation timeout");
+        }
+
+        CThostFtdcSettlementInfoConfirmField settlement{};
+        copy_field(settlement.BrokerID, broker_id_);
+        copy_field(settlement.InvestorID, investor_id_);
+        const int settlement_request_id = [&] {
+            std::lock_guard<std::mutex> lock(mutex_);
+            return ++request_id_;
+        }();
+        const int settlement_rc = api_->ReqSettlementInfoConfirm(&settlement, settlement_request_id);
+        if (settlement_rc != 0) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            session_requested_ = false;
+            state_ = AdapterState::kDisconnected;
+            return error(AdapterResultCode::kRejected, static_cast<uint32_t>(settlement_rc),
+                         "CTP settlement confirmation rejected");
+        }
         std::unique_lock<std::mutex> lock(mutex_);
-        if (!cv_.wait_for(lock, std::chrono::seconds(15), [this] { return login_done_; })) return login_result_;
-        return login_result_;
+        if (!cv_.wait_for(lock, std::chrono::seconds(15), [this] { return settlement_done_; })) {
+            session_requested_ = false;
+            state_ = AdapterState::kDisconnected;
+            return settlement_result_;
+        }
+        return settlement_result_;
     }
 
     LogoutResult logout() override
@@ -217,6 +250,7 @@ class CtpAdapter final : public IFuturesAdapter, private CThostFtdcTraderSpi {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         state_ = AdapterState::kDisconnected;
+        session_requested_ = false;
         if (!login_done_) {
             login_done_ = true;
             login_result_ = error(AdapterResultCode::kRejected, static_cast<uint32_t>(reason), "CTP front disconnected");
@@ -224,6 +258,11 @@ class CtpAdapter final : public IFuturesAdapter, private CThostFtdcTraderSpi {
         if (!logout_done_) {
             logout_done_ = true;
             logout_result_ = error(AdapterResultCode::kRejected, static_cast<uint32_t>(reason), "CTP front disconnected");
+        }
+        if (!settlement_done_) {
+            settlement_done_ = true;
+            settlement_result_ = error(AdapterResultCode::kRejected, static_cast<uint32_t>(reason),
+                                       "CTP front disconnected during settlement confirmation");
         }
         cv_.notify_all();
     }
@@ -259,6 +298,7 @@ class CtpAdapter final : public IFuturesAdapter, private CThostFtdcTraderSpi {
     {
         if (!last) return;
         std::lock_guard<std::mutex> lock(mutex_);
+        if (!session_requested_) return;
         login_done_ = true;
         if (info != nullptr && info->ErrorID != 0) {
             session_requested_ = false;
@@ -268,8 +308,26 @@ class CtpAdapter final : public IFuturesAdapter, private CThostFtdcTraderSpi {
                 front_id_ = login->FrontID;
                 session_id_ = login->SessionID;
             }
-            state_ = AdapterState::kConnected;
+            state_ = AdapterState::kDisconnected;
             login_result_ = ok();
+        }
+        cv_.notify_all();
+    }
+
+    void OnRspSettlementInfoConfirm(CThostFtdcSettlementInfoConfirmField*, CThostFtdcRspInfoField* info,
+                                    int, bool last) override
+    {
+        if (!last) return;
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!session_requested_) return;
+        settlement_done_ = true;
+        if (info != nullptr && info->ErrorID != 0) {
+            session_requested_ = false;
+            state_ = AdapterState::kDisconnected;
+            settlement_result_ = error(AdapterResultCode::kRejected, static_cast<uint32_t>(info->ErrorID), info->ErrorMsg);
+        } else {
+            state_ = AdapterState::kConnected;
+            settlement_result_ = ok();
         }
         cv_.notify_all();
     }
@@ -444,8 +502,10 @@ class CtpAdapter final : public IFuturesAdapter, private CThostFtdcTraderSpi {
     bool login_done_{false};
     bool logout_done_{false};
     bool session_requested_{false};
+    bool settlement_done_{false};
     LoginResult login_result_;
     LogoutResult logout_result_;
+    LoginResult settlement_result_;
     int request_id_{0};
     uint64_t report_seq_{0};
     uint64_t active_query_id_{0};

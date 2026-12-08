@@ -93,6 +93,10 @@ LoginResult AccountAdapterManager::login(const AccountLoginRequest& request)
         StockRuntimeConfig config{request.vendor, request.sdk_version, request.runtime_path};
         const auto initialized = runtime->init(config);
         if (!initialized.ok()) return initialized;
+        // Keep the process-level configuration visible even when account
+        // login fails. This lets shutdown_unused_runtimes() release a runtime
+        // that was initialized speculatively for a failed session.
+        stock_runtime_versions_[key(request.vendor)] = request.sdk_version;
         session.stock_adapter = runtime->create_adapter(request.account);
         if (!session.stock_adapter) return fail(AdapterResultCode::kRuntimeUnavailable, "stock adapter creation failed");
         auto* adapter = session.stock_adapter.get();
@@ -111,7 +115,6 @@ LoginResult AccountAdapterManager::login(const AccountLoginRequest& request)
         login.trace_id = request.trace_id;
         const auto logged_in = adapter->login(login);
         if (!logged_in.ok()) return logged_in;
-        stock_runtime_versions_[key(request.vendor)] = request.sdk_version;
         session.state = AdapterState::kConnected;
     } else {
         const auto runtime = registry_->futures(request.vendor);
@@ -122,6 +125,7 @@ LoginResult AccountAdapterManager::login(const AccountLoginRequest& request)
         FuturesRuntimeConfig config{request.vendor, request.sdk_version, request.runtime_path};
         const auto initialized = runtime->init(config);
         if (!initialized.ok()) return initialized;
+        futures_runtime_versions_[key(request.vendor)] = request.sdk_version;
         session.futures_adapter = runtime->create_adapter(request.account);
         if (!session.futures_adapter) return fail(AdapterResultCode::kRuntimeUnavailable, "futures adapter creation failed");
         auto* adapter = session.futures_adapter.get();
@@ -140,7 +144,6 @@ LoginResult AccountAdapterManager::login(const AccountLoginRequest& request)
         login.trace_id = request.trace_id;
         const auto logged_in = adapter->login(login);
         if (!logged_in.ok()) return logged_in;
-        futures_runtime_versions_[key(request.vendor)] = request.sdk_version;
         session.state = AdapterState::kConnected;
     }
 

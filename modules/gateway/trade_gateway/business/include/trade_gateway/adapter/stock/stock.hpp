@@ -139,6 +139,7 @@ class FakeStockRuntime final : public IStockRuntime {
  private:
     bool initialized_{false};
     uint64_t init_count_{0};
+    StockRuntimeConfig config_{};
     PlaceMode place_mode_{PlaceMode::kAck};
     bool cancel_rejected_{false};
 };

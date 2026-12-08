@@ -108,6 +108,50 @@ std::shared_ptr<AccountAdapterManager> manager_for(
     return manager;
 }
 
+void test_report_sequence_is_global_across_accounts_and_asset_classes()
+{
+    auto stock_runtime = std::make_shared<FakeStockRuntime>();
+    auto futures_runtime = std::make_shared<FakeFuturesRuntime>();
+    auto manager = std::make_shared<AccountAdapterManager>();
+    assert(manager->register_stock_runtime(Vendor::kMock, stock_runtime).ok());
+    assert(manager->register_futures_runtime(Vendor::kMock, futures_runtime).ok());
+
+    AccountLoginRequest stock;
+    stock.account = {AssetClass::kStock, 71};
+    stock.vendor = Vendor::kMock;
+    stock.sdk_version = "fake-stock-v1";
+    stock.stock.account = stock.account;
+    stock.stock.user_id = "stock-user";
+    stock.stock.password = "secret";
+    assert(manager->login(stock).ok());
+
+    AccountLoginRequest futures;
+    futures.account = {AssetClass::kFutures, 72};
+    futures.vendor = Vendor::kMock;
+    futures.sdk_version = "fake-futures-v1";
+    futures.futures.account = futures.account;
+    futures.futures.user_id = "futures-user";
+    futures.futures.password = "secret";
+    assert(manager->login(futures).ok());
+
+    GatewayCore gateway(manager);
+    auto stock_order = request("global-stock");
+    stock_order.account_id = 71;
+    assert(gateway.place(stock_order) == 1);
+
+    auto futures_order = request("global-futures");
+    futures_order.account_id = 72;
+    futures_order.asset_class = AssetClass::kFutures;
+    futures_order.symbol = "IF2412";
+    assert(gateway.place(futures_order) == 2);
+
+    assert(gateway.reports().size() == 2);
+    assert(gateway.reports()[0].report_seq == 1);
+    assert(gateway.reports()[1].report_seq == 2);
+    assert(gateway.find(1)->status == OrderStatus::kReported);
+    assert(gateway.find(2)->status == OrderStatus::kReported);
+}
+
 void test_redis_recovery_and_idempotency()
 {
     MemoryRedis redis;
@@ -194,5 +238,6 @@ int main()
     test_corrupt_state_is_read_only();
     test_fill_cancel_and_risk_paths();
     test_cancel_rejection_and_report_sequence();
+    test_report_sequence_is_global_across_accounts_and_asset_classes();
     return 0;
 }
