@@ -14,6 +14,21 @@
 - `ParentStateMsg`、`ProgressSnapshotMsg`、`ChildOrderMsg`、`ChildCancelMsg` 和 `CtrlAck` 输出；
 - `StrategyProcess` 输入/输出传输抽象，以及可用于本地联调的 stdin 文本协议；配置文件的 `mode = "shared"` 接入真实 byte_channel Shared 通道。
 
+## 目录结构
+
+```text
+strategy_engine/
+├── execution/  # 拆单执行器
+├── runtime/    # 进程事件循环
+├── transport/  # Shared byte_channel 传输
+├── state/      # 状态快照与恢复
+├── domain/     # 领域类型
+├── main.cpp
+└── tests/
+```
+
+头文件与实现文件按功能共置；引用使用 `strategy_engine/<功能>/<文件>`，C++ 命名空间保持不变。
+
 进程构建和测试：
 
 ```bash

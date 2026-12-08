@@ -44,15 +44,14 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/flux-log
                  ${CMAKE_CURRENT_BINARY_DIR}/lumin_flux_log)
 
 add_library(lumin_strategy_engine STATIC
-    strategy_engine/executor.cpp
-    strategy_engine/process.cpp
-    strategy_engine/shared_transport.cpp
-    strategy_engine/state_store.cpp
+    execution/executor.cpp
+    runtime/process.cpp
+    transport/shared_transport.cpp
+    state/state_store.cpp
 )
 add_library(lumin::strategy_engine ALIAS lumin_strategy_engine)
 target_compile_features(lumin_strategy_engine PUBLIC cxx_std_17)
 target_include_directories(lumin_strategy_engine
-    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core/ipc
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../comm_base/byte_channel/core

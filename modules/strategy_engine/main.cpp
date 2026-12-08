@@ -1,4 +1,4 @@
-#include "strategy_engine/process.hpp"
+#include "strategy_engine/runtime/process.hpp"
 #include "lumin/config/env.hpp"
 
 #include <csignal>
@@ -14,8 +14,8 @@
 #include <flux/log.hpp>
 #include <flux/macros.hpp>
 
-#include "strategy_engine/shared_transport.hpp"
-#include "strategy_engine/state_store.hpp"
+#include "strategy_engine/transport/shared_transport.hpp"
+#include "strategy_engine/state/state_store.hpp"
 #ifdef LUMIN_STRATEGY_HAS_REDIS
 #include "lumin/redis/hiredis_client.hpp"
 #include "lumin/redis/redis_cache.hpp"

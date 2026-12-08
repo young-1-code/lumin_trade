@@ -1,11 +1,11 @@
-#include "strategy_engine/process.hpp"
+#include "strategy_engine/runtime/process.hpp"
 
 #include <cassert>
 #include <cstring>
 #include <memory>
 #include <vector>
 
-#include "strategy_engine/state_store.hpp"
+#include "strategy_engine/state/state_store.hpp"
 
 using namespace lumin::strategy;
 

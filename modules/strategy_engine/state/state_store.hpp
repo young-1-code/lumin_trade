@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "lumin/redis/cache.hpp"
-#include "strategy_engine/types.hpp"
+#include "strategy_engine/domain/types.hpp"
 
 namespace lumin::strategy {
 

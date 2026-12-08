@@ -1,4 +1,4 @@
-#include "strategy_engine/process.hpp"
+#include "strategy_engine/runtime/process.hpp"
 
 #include <algorithm>
 #include <chrono>

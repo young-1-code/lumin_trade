@@ -4,8 +4,8 @@
 #include <memory>
 #include <vector>
 
-#include "strategy_engine/state_store.hpp"
-#include "strategy_engine/types.hpp"
+#include "strategy_engine/state/state_store.hpp"
+#include "strategy_engine/domain/types.hpp"
 
 namespace lumin::strategy {
 

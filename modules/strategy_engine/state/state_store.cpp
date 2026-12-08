@@ -1,4 +1,4 @@
-#include "strategy_engine/state_store.hpp"
+#include "strategy_engine/state/state_store.hpp"
 
 #include <cstring>
 #include <limits>
