@@ -212,7 +212,7 @@ int run_default(const std::string& topic_suffix, bool demo, const std::string& e
 #endif
     if (demo) {
         lumin::trade_gateway::AccountLoginRequest login;
-        login.account = {lumin::trade_gateway::AssetClass::kStock, 7};
+        login.account = {lumin::trade_gateway::AssetClass::kStock, lumin::gw::TradeGwApp::kDemoAccountId};
         login.vendor = lumin::trade_gateway::Vendor::kMock;
         login.sdk_version = "fake-mock-v1";
         login.stock.account = login.account;

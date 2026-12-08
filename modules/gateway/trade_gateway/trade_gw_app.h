@@ -55,6 +55,12 @@ struct TradeGwConfig {
 
 class TradeGwApp {
  public:
+    // The process smoke and local portal fixture expose the first cash account
+    // as A1001. Keep the built-in mock account aligned with that northbound
+    // identifier so a real parent order can traverse the same child bridge and
+    // receive fills during an end-to-end run.
+    static constexpr uint32_t kDemoAccountId = 1001;
+
     using ChildOrderHandler = std::function<int(const wire::ChildOrderMsg&)>;
     using ChildCancelHandler = std::function<int(const wire::ChildCancelMsg&)>;
     using ReservationHandler = std::function<int(const wire::ResvRequest&, wire::ResvEvent&)>;
@@ -253,7 +259,7 @@ class TradeGwApp {
         wire::EntityCtrl create{};
         create.ctrl_id = 1;
         create.entity_id = 1001;
-        create.acct_id = 7;
+        create.acct_id = kDemoAccountId;
         create.prod_id = 1;
         std::strncpy(create.symbol, "600519", sizeof(create.symbol) - 1);
         create.entity = 1;
