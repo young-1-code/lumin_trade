@@ -11,7 +11,7 @@
 ```text
 modules/trade_manager/
 ├── CMakeLists.txt
-├── include/lumin/trade_manager/
+├── lumin/trade_manager/
 │   ├── api/                 gRPC service 与 request context
 │   ├── command/             校验、幂等、路由和状态
 │   ├── ipc/                 byte_channel publisher/subscriber
@@ -19,7 +19,7 @@ modules/trade_manager/
 │   ├── persistence/         MySQL repository、事务和迁移
 │   ├── jobs/                导入、对账、结算、绩效
 │   └── health/              通道、数据库、队列和 checkpoint 指标
-├── src/
+├── main.cpp                     # lumin-trade-manager 进程入口
 ├── migrations/
 └── tests/
 ```

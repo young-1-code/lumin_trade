@@ -21,7 +21,7 @@
 #include <grpcpp/grpcpp.h>
 
 #include "lumin/trade_manager/grpc_service.h"
-#include "../../gateway/common/grpc_server_credentials.h"
+#include "../gateway/common/grpc_server_credentials.h"
 #endif
 
 namespace {
